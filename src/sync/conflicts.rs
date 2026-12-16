@@ -306,7 +306,7 @@ pub fn cli_resolve(id: Option<&str>, choice: Option<Choice>) -> Result<()> {
 }
 
 /// Opens both versions with conflict markers in `$EDITOR`.
-fn edit_merge(v: &VaultConfig, c: &Conflict) -> Result<Option<Vec<u8>>> {
+pub fn edit_merge(v: &VaultConfig, c: &Conflict) -> Result<Option<Vec<u8>>> {
     let dir = v.path.join(".git").join("devcmd-edit");
     fs::create_dir_all(&dir)?;
     let file_name = c.path.rsplit('/').next().unwrap_or("note.md");

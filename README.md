@@ -143,6 +143,9 @@ devcmd tui ~/code/projekt
 | `4` Worktrees | alle Worktrees inkl. Status | `⏎` Shell im Worktree öffnen · `n` neu · `D`/`X` entfernen · `p` prune |
 | `5` Stash | Stashes + Inhalt | `⏎` apply · `o` pop · `n` neu · `D` drop |
 | `6` Server | eigener Server, gefundene Server, deren Repos, Live-Aktivität | `s` Server starten/stoppen · `S` Repo teilen · `c` klonen · `L` login · `r` neu scannen |
+| `7` Sync | synchronisierte Vaults (letzter Sync, Fehler) und offene Konflikte mit Wort-Diff | `c` aktuelle behalten · `o` andere übernehmen · `b` beide behalten · `e`/`⏎` im Editor zusammenführen · `s` jetzt synchronisieren |
+
+Offene Sync-Konflikte zeigt die TUI in jedem Tab oben rechts an (`▲ 2 sync conflicts`, anklickbar). Neue Konflikte erscheinen zusätzlich als Hinweis.
 
 Global: `j/k` bzw. Pfeile, `g/G`, `Tab` oder `h/l` wechselt den Bereich, `J/K` scrollt den Diff, `f` fetch, `p` pull, `P` push, `R` aktualisieren, `?` Hilfe, `q` beenden.
 

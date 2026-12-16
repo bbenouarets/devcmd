@@ -123,3 +123,86 @@ pub fn graph_spans(graph: &str) -> Vec<Span<'static>> {
         })
         .collect()
 }
+
+/// Colours `git diff --word-diff=plain` output: `[-removed-]` and `{+added+}`.
+pub fn word_diff(input: &str) -> Vec<Line<'static>> {
+    let removed = Style::new().fg(RED).add_modifier(Modifier::CROSSED_OUT);
+    let added = Style::new().fg(GREEN).add_modifier(Modifier::BOLD);
+    let mut out = Vec::new();
+    // Markers may span several lines, so the state is carried over.
+    let mut state: Option<bool> = None; // Some(false) = in removal, Some(true) = in addition
+    for raw in input.lines() {
+        let line = raw.replace('\t', "    ");
+        if state.is_none() && line.starts_with("@@") {
+            out.push(Line::styled(line, Style::new().fg(TEAL)));
+            continue;
+        }
+        let mut spans = Vec::new();
+        let mut buf = String::new();
+        let mut rest = line.as_str();
+        while !rest.is_empty() {
+            let (marker, next_state) = match state {
+                None => {
+                    let r = rest.find("[-").map(|i| (i, false));
+                    let a = rest.find("{+").map(|i| (i, true));
+                    match (r, a) {
+                        (Some(x), Some(y)) => (Some(if x.0 < y.0 { x } else { y }), None),
+                        (x, y) => (x.or(y), None),
+                    }
+                }
+                Some(false) => (rest.find("-]").map(|i| (i, false)), Some(())),
+                Some(true) => (rest.find("+}").map(|i| (i, true)), Some(())),
+            };
+            let style = match state {
+                None => text(),
+                Some(false) => removed,
+                Some(true) => added,
+            };
+            match marker {
+                Some((i, kind)) => {
+                    buf.push_str(&rest[..i]);
+                    if !buf.is_empty() {
+                        spans.push(Span::styled(std::mem::take(&mut buf), style));
+                    }
+                    rest = &rest[i + 2..];
+                    state = if next_state.is_some() { None } else { Some(kind) };
+                }
+                None => {
+                    spans.push(Span::styled(rest.to_string(), style));
+                    rest = "";
+                }
+            }
+        }
+        out.push(Line::from(spans));
+    }
+    if out.is_empty() {
+        out.push(Line::styled("No differences", subtle()));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plain(l: &Line) -> Vec<(String, bool, bool)> {
+        l.spans.iter().map(|s| (s.content.to_string(), s.style.fg == Some(RED), s.style.fg == Some(GREEN))).collect()
+    }
+
+    #[test]
+    fn word_diff_markers() {
+        let lines = word_diff("@@ -1 +1 @@\nStatus: [-In Review-]{+Fertig+} ok");
+        assert_eq!(lines.len(), 2);
+        assert_eq!(
+            plain(&lines[1]),
+            vec![("Status: ".into(), false, false), ("In Review".into(), true, false), ("Fertig".into(), false, true), (" ok".into(), false, false)]
+        );
+    }
+
+    #[test]
+    fn multi_line_addition() {
+        let lines = word_diff("a {+new\nline+} b");
+        assert_eq!(plain(&lines[1])[0], ("line".into(), false, true));
+        assert_eq!(plain(&lines[1])[1], (" b".into(), false, false));
+    }
+}

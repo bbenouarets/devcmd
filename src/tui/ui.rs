@@ -24,7 +24,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_header(f, app, header);
     draw_tabs(f, app, tabs);
     let body = body.inner(ratatui::layout::Margin { horizontal: 0, vertical: 0 });
-    if app.repo.is_none() && app.tab != Tab::Server {
+    if app.repo.is_none() && app.tab.needs_repo() {
         draw_no_repo(f, app, body);
     } else {
         match app.tab {
@@ -34,6 +34,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             Tab::Worktrees => draw_worktrees(f, app, body),
             Tab::Stash => draw_stash(f, app, body),
             Tab::Server => draw_server(f, app, body),
+            Tab::Sync => draw_sync(f, app, body),
         }
     }
     draw_footer(f, app, footer);
@@ -50,7 +51,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
 // ---------------------------------------------------------------- chrome
 
-fn draw_header(f: &mut Frame, app: &App, area: Rect) {
+fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
     let mut left = vec![Span::styled(" ◆ devcmd ", pill(ACCENT)), Span::raw(" ")];
     if app.repo.is_some() {
         left.push(Span::styled(app.repo_name.clone(), bold(TEXT)));
@@ -78,6 +79,11 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(Line::from(left)), area);
 
     let mut right = Vec::new();
+    if !app.conflicts.is_empty() {
+        let n = app.conflicts.len();
+        right.push(Span::styled(format!(" ▲ {n} sync conflict{} ", if n == 1 { "" } else { "s" }), pill(PEACH)));
+        right.push(Span::raw(" "));
+    }
     if !app.jobs.is_empty() {
         right.push(Span::styled(format!("{} {} ", SPINNER[app.spinner % SPINNER.len()], app.jobs.join(", ")), Style::new().fg(YELLOW)));
     }
@@ -85,6 +91,11 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         right.push(Span::styled(format!(" ● serving :{} ", s.options.port), pill(GREEN)));
     }
     if !right.is_empty() {
+        let total: u16 = right.iter().map(|s| s.content.chars().count() as u16).sum();
+        if !app.conflicts.is_empty() {
+            let w = right[0].content.chars().count() as u16;
+            app.hits.push((Rect::new(area.right().saturating_sub(total), area.y, w, 1), Hit::Tab(Tab::Sync)));
+        }
         f.render_widget(Paragraph::new(Line::from(right)).alignment(Alignment::Right), area);
     }
 }
@@ -96,6 +107,7 @@ fn draw_tabs(f: &mut Frame, app: &mut App, area: Rect) {
         let badge = match tab {
             Tab::Status if !app.status.files.is_empty() => format!(" {}", app.status.files.len()),
             Tab::Stash if !app.stashes.is_empty() => format!(" {}", app.stashes.len()),
+            Tab::Sync if !app.conflicts.is_empty() => format!(" {}", app.conflicts.len()),
             Tab::Worktrees if app.worktrees.len() > 1 => format!(" {}", app.worktrees.len()),
             _ => String::new(),
         };
@@ -220,11 +232,23 @@ fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
     let block = pane_block(title_line(&app.detail.title, extra, focused), focused).padding(Padding::left(1));
     let inner = block.inner(area);
     app.detail.height = inner.height as usize;
+    let total = if app.detail.wrap {
+        // Rows after wrapping, so scrolling reaches the end of long paragraphs.
+        let w = inner.width.max(1) as usize;
+        app.detail.rows = app.detail.lines.iter().map(|l| l.width().div_ceil(w).max(1)).sum();
+        app.detail.rows
+    } else {
+        total
+    };
     app.detail.scroll_by(0);
     let start = app.detail.scroll.min(total);
-    let end = (start + inner.height as usize).min(total);
-    let visible: Vec<Line> = app.detail.lines[start..end].to_vec();
-    f.render_widget(Paragraph::new(visible).block(block), area);
+    if app.detail.wrap {
+        f.render_widget(Paragraph::new(app.detail.lines.clone()).wrap(Wrap { trim: false }).scroll((start as u16, 0)).block(block), area);
+    } else {
+        let end = (start + inner.height as usize).min(total);
+        let visible: Vec<Line> = app.detail.lines[start..end].to_vec();
+        f.render_widget(Paragraph::new(visible).block(block), area);
+    }
     if total > inner.height as usize {
         let mut sb = ScrollbarState::new(total.saturating_sub(inner.height as usize)).position(start);
         f.render_stateful_widget(
@@ -517,6 +541,64 @@ fn draw_server(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(Paragraph::new(log).block(pane_block(title_line("Activity", None, false), false)), bottom);
 }
 
+fn draw_sync(f: &mut Frame, app: &mut App, area: Rect) {
+    let card_h = (app.vaults.len().clamp(1, 4) + 2) as u16;
+    let [top, rest] = Layout::vertical([Constraint::Length(card_h), Constraint::Min(4)]).areas(area);
+
+    let mut lines = Vec::new();
+    if app.vaults.is_empty() {
+        lines.push(Line::from(vec![
+            Span::styled(" No vaults synced yet. ", theme::text()),
+            Span::styled("devcmd vault add <path> [--server <host>]", Style::new().fg(ACCENT)),
+        ]));
+    }
+    for (v, st) in &app.vaults {
+        let open = app.conflicts.iter().filter(|(cv, _)| cv.path == v.path).count();
+        let (icon, color) = match (&st.last_error, open) {
+            (Some(_), _) => ("✗", RED),
+            (None, n) if n > 0 => ("▲", PEACH),
+            (None, _) if st.last_sync.is_some() => ("●", GREEN),
+            _ => ("○", SUBTLE),
+        };
+        let last = st.last_sync.map(|t| {
+            let (d, h) = crate::util::local_datetime(t);
+            format!("synced {d} {h}")
+        });
+        let mut spans = vec![
+            Span::styled(format!(" {icon} "), bold(color)),
+            Span::styled(format!("{:<16}", v.name), bold(TEXT)),
+            Span::styled(format!(" {}", last.unwrap_or_else(|| "never synced".into())), subtle()),
+        ];
+        if open > 0 {
+            spans.push(Span::styled(format!("  {open} conflict{}", if open == 1 { "" } else { "s" }), bold(PEACH)));
+        }
+        if let Some(e) = &st.last_error {
+            spans.push(Span::styled(format!("  {e}"), Style::new().fg(RED)));
+        } else {
+            spans.push(Span::styled(format!("  {}", v.path.display()), Style::new().fg(BORDER)));
+        }
+        lines.push(Line::from(spans));
+    }
+    let title = title_line("Vaults", Some("s sync now · service: devcmd vault install".into()), false);
+    f.render_widget(Paragraph::new(lines).block(pane_block(title, false)), top);
+
+    let (list_area, detail_area) = split(rest, 38);
+    let focused = app.focus == Focus::List;
+    let items: Vec<ListItem> = app
+        .conflicts
+        .iter()
+        .map(|(v, c)| {
+            let mut spans = vec![Span::styled(" ▲ ", bold(PEACH))];
+            spans.extend(path_spans(&c.path));
+            spans.push(Span::styled(format!("  {} · {} ↔ {}", v.name, c.current_device, c.other_device), subtle()));
+            ListItem::new(Line::from(spans))
+        })
+        .collect();
+    let block = pane_block(title_line("Conflicts", Some(format!("{}", app.conflicts.len())), focused), focused);
+    render_list(f, app, ListId::Conflicts, list_area, block, items, focused, "✓ No conflicts – everything is in sync");
+    draw_detail(f, app, detail_area);
+}
+
 fn activity_line(s: &str) -> Line<'static> {
     let (time, msg) = s.split_once(' ').unwrap_or(("", s));
     let color = if msg.contains("push") || msg.contains("created") {
@@ -659,7 +741,7 @@ fn draw_help(f: &mut Frame, app: &mut App) {
     let head = |t: &str| Line::styled(t.to_string(), bold(MAUVE));
     let global = vec![
         head("Navigation"),
-        row("1-6  [ ]", "switch tab"),
+        row("1-7  [ ]", "switch tab"),
         row("j/k  ↑/↓", "move selection"),
         row("g/G", "first / last"),
         row("tab  h/l", "switch pane"),
@@ -689,6 +771,7 @@ fn draw_help(f: &mut Frame, app: &mut App) {
         Tab::Branches => &[("X", "force delete")],
         Tab::Worktrees => &[("X", "force remove"), ("", ""), ("exit", "leave shell → back here")],
         Tab::Server => &[("⏎", "show repos / clone"), ("y", "copy token")],
+        Tab::Sync => &[("⏎", "merge in editor"), ("J/K", "scroll diff"), ("", ""), ("Versions", ""), ("current", "version in the vault now"), ("other", "version set aside"), ("both", "other saved next to the note")],
         _ => &[],
     };
     for (k, d) in extra {

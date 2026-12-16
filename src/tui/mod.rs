@@ -132,6 +132,16 @@ fn run_effect(terminal: &mut DefaultTerminal, app: &mut App, effect: Effect) -> 
                 app.after_change();
             }
         }
+        Effect::MergeConflict(vc) => {
+            let (v, c) = *vc;
+            let merged = suspend(terminal, || crate::sync::conflicts::edit_merge(&v, &c))?;
+            match merged {
+                Ok(Some(bytes)) => app.spawn_resolve(v, c, crate::sync::conflicts::Choice::Current, Some(bytes)),
+                Ok(None) => app.toast(Level::Info, "Merge cancelled"),
+                Err(e) => app.toast(Level::Error, e.to_string()),
+            }
+            app.refresh_sync(false);
+        }
     }
     Ok(())
 }
@@ -184,6 +194,17 @@ mod snapshot {
             app.tick();
             term.draw(|f| ui::draw(f, &mut app)).unwrap();
             println!("=== after key {k}\n{}", dump(&term));
+        }
+        // Let background jobs (push, resolve, …) finish before the final frame.
+        let start = std::time::Instant::now();
+        while !app.jobs.is_empty() && start.elapsed() < Duration::from_secs(15) {
+            std::thread::sleep(Duration::from_millis(100));
+            app.tick();
+        }
+        if !keys.is_empty() {
+            app.tick();
+            term.draw(|f| ui::draw(f, &mut app)).unwrap();
+            println!("=== final\n{}", dump(&term));
         }
     }
 }

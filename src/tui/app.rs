@@ -9,15 +9,19 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::ListState;
 
 use super::editor::Editor;
 use super::highlight;
+use super::theme;
 use crate::config::Config;
 use crate::discovery::Discovered;
 use crate::git::{self, Branch, FileChange, LogLine, Section, Stash, Status, Worktree};
 use crate::server::{self, Logger, RepoInfo, ServerHandle, ServerOptions};
+use crate::config::VaultConfig;
+use crate::sync::conflicts::{self, Choice, Conflict};
+use crate::sync::{self as vsync, SyncState};
 use crate::util;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,9 +32,10 @@ pub enum Tab {
     Worktrees,
     Stash,
     Server,
+    Sync,
 }
 
-pub const TABS: [Tab; 6] = [Tab::Status, Tab::Log, Tab::Branches, Tab::Worktrees, Tab::Stash, Tab::Server];
+pub const TABS: [Tab; 7] = [Tab::Status, Tab::Log, Tab::Branches, Tab::Worktrees, Tab::Stash, Tab::Server, Tab::Sync];
 
 impl Tab {
     pub fn title(self) -> &'static str {
@@ -41,7 +46,12 @@ impl Tab {
             Tab::Worktrees => "Worktrees",
             Tab::Stash => "Stash",
             Tab::Server => "Server",
+            Tab::Sync => "Sync",
         }
+    }
+    /// Tabs that only make sense inside a git repository.
+    pub fn needs_repo(self) -> bool {
+        !matches!(self, Tab::Server | Tab::Sync)
     }
     fn index(self) -> usize {
         TABS.iter().position(|t| *t == self).unwrap()
@@ -63,6 +73,7 @@ pub enum ListId {
     Stash,
     Servers,
     Repos,
+    Conflicts,
 }
 
 /// A clickable screen region, rebuilt on every frame.
@@ -119,11 +130,15 @@ pub struct Detail {
     pub lines: Vec<Line<'static>>,
     pub scroll: usize,
     pub height: usize,
+    /// Wrap long lines (prose); `rows` then holds the rendered row count.
+    pub wrap: bool,
+    pub rows: usize,
 }
 
 impl Detail {
     pub fn scroll_by(&mut self, delta: isize) {
-        let max = self.lines.len().saturating_sub(self.height.max(1));
+        let total = if self.wrap { self.rows.max(self.lines.len()) } else { self.lines.len() };
+        let max = total.saturating_sub(self.height.max(1));
         self.scroll = (self.scroll as isize + delta).clamp(0, max as isize) as usize;
     }
 }
@@ -159,6 +174,7 @@ pub enum ConfirmAction {
     DropStash(String),
     PopStash(String),
     CheckoutCommit(String),
+    TakeOther(Box<(VaultConfig, Conflict)>),
     Revert(String),
     GitInit,
 }
@@ -187,6 +203,7 @@ pub struct Toast {
 pub enum Effect {
     Shell(PathBuf),
     Command { dir: PathBuf, args: Vec<String>, refresh: bool },
+    MergeConflict(Box<(VaultConfig, Conflict)>),
 }
 
 pub enum JobResult {
@@ -241,6 +258,11 @@ pub struct App {
     pub remote_error: Option<String>,
     pub repo_pane: Pane,
     pub show_token: bool,
+
+    pub vaults: Vec<(VaultConfig, SyncState)>,
+    pub conflicts: Vec<(VaultConfig, Conflict)>,
+    pub conflict_pane: Pane,
+    last_sync_refresh: Instant,
 
     pub modal: Option<Modal>,
     pub help: bool,
@@ -301,6 +323,10 @@ impl App {
             remote_error: None,
             repo_pane: Pane::default(),
             show_token: false,
+            vaults: Vec::new(),
+            conflicts: Vec::new(),
+            conflict_pane: Pane::default(),
+            last_sync_refresh: Instant::now(),
             modal: None,
             help: false,
             toast: None,
@@ -326,6 +352,7 @@ impl App {
     // ------------------------------------------------------------ refresh
 
     pub fn refresh_all(&mut self) {
+        self.refresh_sync(false);
         self.refresh_status();
         if self.repo.is_some() {
             self.refresh_tab_data(Tab::Log);
@@ -353,6 +380,144 @@ impl App {
             Err(e) => self.toast(Level::Error, e.to_string()),
         }
         self.last_refresh = Instant::now();
+    }
+
+    /// Re-reads vaults and open conflicts. Returns true if something changed.
+    pub fn refresh_sync(&mut self, announce: bool) -> bool {
+        self.last_sync_refresh = Instant::now();
+        let vaults = Config::load().map(|c| c.vaults).unwrap_or_default();
+        let mut conflicts = Vec::new();
+        let mut states = Vec::new();
+        for v in vaults {
+            conflicts.extend(conflicts::list(&v.path).into_iter().map(|c| (v.clone(), c)));
+            states.push((v.clone(), vsync::load_state(&v.path)));
+        }
+        let ids = |l: &[(VaultConfig, Conflict)]| l.iter().map(|(_, c)| c.id.clone()).collect::<Vec<_>>();
+        let new: Vec<String> = conflicts.iter().filter(|(_, c)| !self.conflicts.iter().any(|(_, o)| o.id == c.id)).map(|(_, c)| c.path.clone()).collect();
+        let changed = ids(&conflicts) != ids(&self.conflicts)
+            || states.iter().map(|(_, s)| (s.last_sync, s.last_error.clone())).ne(self.vaults.iter().map(|(_, s)| (s.last_sync, s.last_error.clone())));
+        if announce && !new.is_empty() {
+            self.toast(Level::Error, format!("Sync conflict: {} – press 7", new.join(", ")));
+        }
+        let prev = self.conflicts.get(self.conflict_pane.selected()).map(|(_, c)| c.id.clone());
+        self.conflicts = conflicts;
+        self.vaults = states;
+        self.conflict_pane.set_len(self.conflicts.len());
+        if let Some(i) = prev.and_then(|id| self.conflicts.iter().position(|(_, c)| c.id == id)) {
+            self.conflict_pane.select(i);
+        }
+        if changed && self.tab == Tab::Sync {
+            self.reload_detail(false);
+        }
+        changed
+    }
+
+    fn selected_conflict(&self) -> Option<(VaultConfig, Conflict)> {
+        self.conflicts.get(self.conflict_pane.selected()).cloned()
+    }
+
+    fn load_conflict_detail(&mut self, force: bool) {
+        let Some((v, c)) = self.selected_conflict() else {
+            self.detail = Detail { title: "Conflict".into(), height: self.detail.height, ..Detail::default() };
+            return;
+        };
+        if self.detail.key == c.id && !force {
+            return;
+        }
+        let current = v.path.join(&c.path);
+        let current = if current.exists() { current } else { c.record_dir.join("current") };
+        let other = c.record_dir.join("other");
+        let (date, time) = util::local_datetime(c.created);
+        let mut lines = vec![
+            Line::from(vec![Span::styled("reason   ", theme::subtle()), Span::styled(c.reason.clone(), theme::bold(theme::PEACH))]),
+            Line::from(vec![Span::styled("when     ", theme::subtle()), Span::styled(format!("{date} {time}"), theme::text())]),
+            Line::from(vec![
+                Span::styled("current  ", theme::subtle()),
+                Span::styled(format!("─ {}", c.current_device), theme::bold(theme::RED)),
+                Span::styled("  (in the vault now)", theme::subtle()),
+            ]),
+            Line::from(vec![Span::styled("other    ", theme::subtle()), Span::styled(format!("+ {}", c.other_device), theme::bold(theme::GREEN))]),
+            Line::raw(""),
+        ];
+        let text = |p: &Path| std::fs::read(p).map(|b| !b.contains(&0) && std::str::from_utf8(&b).is_ok()).unwrap_or(false);
+        if text(&current) && text(&other) {
+            let out = std::process::Command::new("git")
+                .args(["diff", "--no-index", "--no-color", "--no-ext-diff", "--word-diff=plain"])
+                .arg("--")
+                .arg(&current)
+                .arg(&other)
+                .output();
+            match out {
+                Ok(o) => {
+                    let body = String::from_utf8_lossy(&o.stdout);
+                    let body: Vec<&str> = body.lines().skip_while(|l| !l.starts_with("@@")).collect();
+                    lines.extend(highlight::word_diff(&body.join("\n")));
+                }
+                Err(e) => lines.push(Line::styled(e.to_string(), theme::bold(theme::RED))),
+            }
+        } else {
+            let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+            lines.push(Line::styled(format!("Binary file – current {} bytes, other {} bytes", size(&current), size(&other)), theme::text()));
+            lines.push(Line::styled("Choose a version or keep both.", theme::subtle()));
+        }
+        let scroll = if self.detail.key == c.id { self.detail.scroll } else { 0 };
+        self.detail = Detail { key: c.id.clone(), title: format!("{} · {}", c.path, v.name), lines, scroll, height: self.detail.height, wrap: true, rows: 0 };
+    }
+
+    fn resolve_selected(&mut self, choice: Choice) {
+        let Some((v, c)) = self.selected_conflict() else { return };
+        if choice == Choice::Other {
+            let msg = format!("Replace {} with the version from {}?\n(The current version stays in the history.)", c.path, c.other_device);
+            self.confirm("Take other version", &msg, ConfirmAction::TakeOther(Box::new((v, c))), false);
+            return;
+        }
+        self.spawn_resolve(v, c, choice, None);
+    }
+
+    pub fn spawn_resolve(&mut self, v: VaultConfig, c: Conflict, choice: Choice, merged: Option<Vec<u8>>) {
+        let device = self.cfg.device_name();
+        self.spawn("resolve", move || match conflicts::apply(&v, &c, choice, merged, &device) {
+            Ok(msg) => JobResult::Done { msg: format!("{}: {msg}", c.path), refresh: true },
+            Err(e) => JobResult::Failed(e.to_string()),
+        });
+    }
+
+    fn sync_now(&mut self) {
+        let Ok(cfg) = Config::load() else { return };
+        if cfg.vaults.is_empty() {
+            return self.toast(Level::Info, "No vaults yet – add one with: devcmd vault add <path>");
+        }
+        let device = cfg.device_name();
+        self.spawn("sync", move || {
+            let mut msgs = Vec::new();
+            for v in &cfg.vaults {
+                match vsync::sync_once(v, &device, Duration::from_secs(30)) {
+                    Ok(o) => msgs.push(format!("{}: {}", v.name, o.summary().unwrap_or_else(|| "up to date".into()))),
+                    Err(e) => return JobResult::Failed(format!("{}: {e}", v.name)),
+                }
+            }
+            JobResult::Done { msg: msgs.join(" · "), refresh: true }
+        });
+    }
+
+    fn sync_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Char('c') => self.resolve_selected(Choice::Current),
+            KeyCode::Char('o') => self.resolve_selected(Choice::Other),
+            KeyCode::Char('b') => self.resolve_selected(Choice::Both),
+            KeyCode::Char('e') | KeyCode::Enter => {
+                if let Some(vc) = self.selected_conflict() {
+                    let p = vc.0.path.join(&vc.1.path);
+                    let text = std::fs::read(&p).map(|b| !b.contains(&0)).unwrap_or(true);
+                    if !text {
+                        return self.toast(Level::Info, "Binary file – choose c, o or b");
+                    }
+                    self.pending = Some(Effect::MergeConflict(Box::new(vc)));
+                }
+            }
+            KeyCode::Char('s') => self.sync_now(),
+            _ => {}
+        }
     }
 
     fn rebuild_status_rows(&mut self) {
@@ -411,7 +576,7 @@ impl App {
                     self.stashes = git::stashes(&repo)?;
                     self.stash_pane.set_len(self.stashes.len());
                 }
-                Tab::Server => {}
+                Tab::Server | Tab::Sync => {}
             }
             Ok(())
         })();
@@ -455,6 +620,9 @@ impl App {
     /// Loads the right-hand pane for the current selection.
     pub fn reload_detail(&mut self, force: bool) {
         self.detail_due = None;
+        if self.tab == Tab::Sync {
+            return self.load_conflict_detail(force);
+        }
         let Some(repo) = self.repo.clone() else {
             self.detail = Detail::default();
             return;
@@ -493,7 +661,7 @@ impl App {
                 }
                 None => ("".into(), "Stash".into(), Ok(String::new())),
             },
-            Tab::Server => return,
+            Tab::Server | Tab::Sync => return,
         };
         let same = key == self.detail.key;
         if same && !force {
@@ -504,7 +672,7 @@ impl App {
             Ok(text) => highlight::diff(&text),
             Err(e) => vec![Line::styled(e.to_string(), super::theme::bold(super::theme::RED))],
         };
-        self.detail = Detail { key, title, lines, scroll, height: self.detail.height };
+        self.detail = Detail { key, title, lines, scroll, height: self.detail.height, wrap: false, rows: 0 };
         self.detail.scroll_by(0);
     }
 
@@ -724,6 +892,9 @@ impl App {
             }
             dirty = true;
         }
+        if self.modal.is_none() && self.last_sync_refresh.elapsed() > Duration::from_secs(3) {
+            dirty |= self.refresh_sync(true);
+        }
         // Cheap periodic refresh so the view follows edits made elsewhere.
         if self.repo.is_some() && self.modal.is_none() && self.last_refresh.elapsed() > Duration::from_secs(3) {
             let before = files_signature(&self.status);
@@ -766,7 +937,7 @@ impl App {
         if self.global_key(key) {
             return;
         }
-        if self.repo.is_none() && self.tab != Tab::Server {
+        if self.repo.is_none() && self.tab.needs_repo() {
             if key.code == KeyCode::Char('i') {
                 self.confirm("Initialise repository", &format!("Run git init in {}?", self.cwd.display()), ConfirmAction::GitInit, false);
             }
@@ -779,6 +950,7 @@ impl App {
             Tab::Worktrees => self.worktrees_key(key),
             Tab::Stash => self.stash_key(key),
             Tab::Server => self.server_key(key),
+            Tab::Sync => self.sync_key(key),
         }
     }
 
@@ -788,7 +960,10 @@ impl App {
         }
         self.tab = tab;
         self.focus = Focus::List;
-        if tab == Tab::Server {
+        if tab == Tab::Sync {
+            self.refresh_sync(false);
+            self.reload_detail(true);
+        } else if tab == Tab::Server {
             self.rebuild_servers();
             self.load_repos_for_selection();
         } else {
@@ -802,7 +977,7 @@ impl App {
         match key.code {
             KeyCode::Char('q') => self.quit = true,
             KeyCode::Char('?') => self.help = true,
-            KeyCode::Char(c @ '1'..='6') => self.set_tab(TABS[(c as u8 - b'1') as usize]),
+            KeyCode::Char(c @ '1'..='7') => self.set_tab(TABS[(c as u8 - b'1') as usize]),
             KeyCode::Char(']') => self.set_tab(TABS[(self.tab.index() + 1) % TABS.len()]),
             KeyCode::Char('[') => self.set_tab(TABS[(self.tab.index() + TABS.len() - 1) % TABS.len()]),
             KeyCode::Tab | KeyCode::BackTab => self.focus = if self.focus == Focus::List { Focus::Detail } else { Focus::List },
@@ -813,13 +988,13 @@ impl App {
                 self.after_change();
                 self.toast(Level::Info, "Refreshed");
             }
-            KeyCode::Char('f') if self.repo.is_some() && self.tab != Tab::Server => {
+            KeyCode::Char('f') if self.repo.is_some() && self.tab.needs_repo() => {
                 self.spawn_git("fetch", "Fetched", |r| git::run_verbose(r, &["fetch", "--all", "--prune"]))
             }
-            KeyCode::Char('p') if self.repo.is_some() && !matches!(self.tab, Tab::Server | Tab::Worktrees) => {
+            KeyCode::Char('p') if self.repo.is_some() && self.tab.needs_repo() && self.tab != Tab::Worktrees => {
                 self.spawn_git("pull", "Pulled", |r| git::run_verbose(r, &["pull", "--ff-only"]))
             }
-            KeyCode::Char('P') if self.repo.is_some() && self.tab != Tab::Server => self.spawn_git("push", "Pushed", git::push),
+            KeyCode::Char('P') if self.repo.is_some() && self.tab.needs_repo() => self.spawn_git("push", "Pushed", git::push),
             KeyCode::Char('J') => self.detail.scroll_by(1),
             KeyCode::Char('K') => self.detail.scroll_by(-1),
             KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => self.detail.scroll_by(self.detail.height as isize / 2),
@@ -857,6 +1032,7 @@ impl App {
             Tab::Stash => ListId::Stash,
             Tab::Server if self.focus == Focus::Detail => ListId::Repos,
             Tab::Server => ListId::Servers,
+            Tab::Sync => ListId::Conflicts,
         }
     }
 
@@ -869,6 +1045,7 @@ impl App {
             ListId::Stash => &mut self.stash_pane,
             ListId::Servers => &mut self.server_pane,
             ListId::Repos => &mut self.repo_pane,
+            ListId::Conflicts => &mut self.conflict_pane,
         }
     }
 
@@ -1336,6 +1513,10 @@ impl App {
     }
 
     fn run_confirm(&mut self, action: ConfirmAction) {
+        if let ConfirmAction::TakeOther(vc) = action {
+            let (v, c) = *vc;
+            return self.spawn_resolve(v, c, Choice::Other, None);
+        }
         if let ConfirmAction::GitInit = action {
             let res = git::run_verbose(&self.cwd, &["init"]);
             if res.is_ok() {
@@ -1403,7 +1584,7 @@ impl App {
                 let res = git::run_verbose(&repo, &["revert", "--no-edit", &h]);
                 self.report(res, &format!("Reverted {h}"));
             }
-            ConfirmAction::GitInit => unreachable!(),
+            ConfirmAction::GitInit | ConfirmAction::TakeOther(_) => unreachable!(),
         }
     }
 
@@ -1475,8 +1656,8 @@ impl App {
     // ------------------------------------------------------------ hints
 
     pub fn hints(&self) -> Vec<Hint> {
-        if self.repo.is_none() && self.tab != Tab::Server {
-            return vec![hint("i", "git init", KeyCode::Char('i')), hint("6", "server", KeyCode::Char('6'))];
+        if self.repo.is_none() && self.tab.needs_repo() {
+            return vec![hint("i", "git init", KeyCode::Char('i')), hint("6", "server", KeyCode::Char('6')), hint("7", "sync", KeyCode::Char('7'))];
         }
         let mut h = match self.tab {
             Tab::Status => vec![
@@ -1517,6 +1698,13 @@ impl App {
                 hint("n", "new", KeyCode::Char('n')),
                 hint("D", "drop", KeyCode::Char('D')),
             ],
+            Tab::Sync => vec![
+                hint("c", "keep current", KeyCode::Char('c')),
+                hint("o", "take other", KeyCode::Char('o')),
+                hint("b", "keep both", KeyCode::Char('b')),
+                hint("e", "merge in editor", KeyCode::Char('e')),
+                hint("s", "sync now", KeyCode::Char('s')),
+            ],
             Tab::Server => vec![
                 hint("s", if self.server_running() { "stop server" } else { "start server" }, KeyCode::Char('s')),
                 hint("S", "share repo", KeyCode::Char('S')),
@@ -1526,7 +1714,7 @@ impl App {
                 hint("t", "token", KeyCode::Char('t')),
             ],
         };
-        if self.tab != Tab::Server {
+        if self.tab.needs_repo() {
             h.extend([hint("f", "fetch", KeyCode::Char('f')), hint("P", "push", KeyCode::Char('P'))]);
         }
         h
