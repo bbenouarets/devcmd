@@ -1,0 +1,327 @@
+//! Terminal user interface: event loop and terminal handling.
+
+mod app;
+mod editor;
+mod highlight;
+mod theme;
+mod ui;
+
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::Duration;
+
+use anyhow::Result;
+use ratatui::DefaultTerminal;
+use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, MouseEventKind};
+use ratatui::crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode};
+use ratatui::crossterm::{cursor, execute};
+
+use app::{App, Effect, Level};
+
+pub fn run(cwd: PathBuf) -> Result<()> {
+    let mut terminal = ratatui::init();
+    execute!(io::stdout(), EnableMouseCapture)?;
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = execute!(io::stdout(), DisableMouseCapture);
+        prev_hook(info);
+    }));
+
+    let mut app = App::new(cwd);
+    let result = event_loop(&mut terminal, &mut app);
+
+    let _ = execute!(io::stdout(), DisableMouseCapture);
+    ratatui::restore();
+    drop(app); // stops an embedded server
+    result
+}
+
+fn event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
+    let mut dirty = true;
+    loop {
+        if dirty {
+            terminal.draw(|f| ui::draw(f, app))?;
+            dirty = false;
+        }
+        if app.quit {
+            return Ok(());
+        }
+        if let Some(effect) = app.pending.take() {
+            run_effect(terminal, app, effect)?;
+            dirty = true;
+            continue;
+        }
+        // Idle: wake up rarely to save CPU. Busy (spinner, pending detail): tick fast.
+        let timeout = if app.needs_fast_tick() { Duration::from_millis(80) } else { Duration::from_millis(500) };
+        if event::poll(timeout)? {
+            match event::read()? {
+                Event::Key(k) => {
+                    app.on_key(k);
+                    dirty = true;
+                }
+                Event::Mouse(m) => {
+                    if !matches!(m.kind, MouseEventKind::Moved | MouseEventKind::Drag(_)) {
+                        app.on_mouse(m);
+                        dirty = true;
+                    }
+                }
+                Event::Resize(..) | Event::FocusGained => dirty = true,
+                _ => {}
+            }
+        }
+        dirty |= app.tick();
+    }
+}
+
+/// Temporarily hands the terminal to another program.
+fn suspend<R>(terminal: &mut DefaultTerminal, f: impl FnOnce() -> R) -> Result<R> {
+    execute!(io::stdout(), DisableMouseCapture, LeaveAlternateScreen, cursor::Show)?;
+    disable_raw_mode()?;
+    let r = f();
+    enable_raw_mode()?;
+    execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
+    terminal.clear()?;
+    Ok(r)
+}
+
+fn wait_enter() {
+    print!("\n\x1b[2mPress Enter to return to devcmd…\x1b[0m");
+    let _ = io::stdout().flush();
+    let mut s = String::new();
+    let _ = io::stdin().read_line(&mut s);
+}
+
+fn run_effect(terminal: &mut DefaultTerminal, app: &mut App, effect: Effect) -> Result<()> {
+    match effect {
+        Effect::Shell(dir) => {
+            let shell = std::env::var("SHELL").unwrap_or_else(|_| if cfg!(windows) { "cmd".into() } else { "sh".into() });
+            let res = suspend(terminal, || {
+                println!("\x1b[1;34mdevcmd\x1b[0m shell in \x1b[1m{}\x1b[0m — type \x1b[1mexit\x1b[0m to return\n", dir.display());
+                Command::new(&shell).current_dir(&dir).env("DEVCMD_WORKTREE", &dir).status()
+            })?;
+            if let Err(e) = res {
+                app.toast(Level::Error, format!("cannot start {shell}: {e}"));
+            }
+            app.after_change();
+        }
+        Effect::Command { dir, args, refresh } => {
+            let Some((prog, rest)) = args.split_first() else { return Ok(()) };
+            let ok = suspend(terminal, || {
+                // `$EDITOR` may contain arguments, e.g. "code --wait".
+                let mut parts = prog.split_whitespace();
+                let bin = parts.next().unwrap_or(prog);
+                let status = Command::new(bin).args(parts).args(rest).current_dir(&dir).status();
+                match status {
+                    Ok(s) if s.success() => true,
+                    Ok(_) => {
+                        wait_enter();
+                        false
+                    }
+                    Err(e) => {
+                        eprintln!("cannot run {bin}: {e}");
+                        wait_enter();
+                        false
+                    }
+                }
+            })?;
+            if !ok {
+                app.toast(Level::Error, "Command failed");
+            }
+            if refresh {
+                app.after_change();
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod snapshot {
+    use super::*;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn dump(term: &Terminal<TestBackend>) -> String {
+        let buf = term.backend().buffer();
+        let mut out = String::new();
+        for y in 0..buf.area.height {
+            let mut line = String::new();
+            for x in 0..buf.area.width {
+                line.push_str(buf[(x, y)].symbol());
+            }
+            out.push_str(line.trim_end());
+            out.push('\n');
+        }
+        out
+    }
+
+    /// `DEVCMD_SNAPSHOT=<repo> DEVCMD_KEYS="2,3" cargo test snapshot -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn render_tabs() {
+        let Ok(dir) = std::env::var("DEVCMD_SNAPSHOT") else { return };
+        let keys = std::env::var("DEVCMD_KEYS").unwrap_or_default();
+        let (w, h) = (140, 34);
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+        let mut app = App::new(PathBuf::from(dir));
+        std::thread::sleep(Duration::from_millis(1700));
+        app.tick();
+        term.draw(|f| ui::draw(f, &mut app)).unwrap();
+        println!("{}", dump(&term));
+        for k in keys.split(',').filter(|k| !k.is_empty()) {
+            let code = match k {
+                "enter" => KeyCode::Enter,
+                "esc" => KeyCode::Esc,
+                "tab" => KeyCode::Tab,
+                "down" => KeyCode::Down,
+                "space" => KeyCode::Char(' '),
+                s => KeyCode::Char(s.chars().next().unwrap()),
+            };
+            app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
+            std::thread::sleep(Duration::from_millis(100));
+            app.tick();
+            term.draw(|f| ui::draw(f, &mut app)).unwrap();
+            println!("=== after key {k}\n{}", dump(&term));
+        }
+    }
+}
+
+#[cfg(test)]
+mod flows {
+    use super::app::*;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use std::path::Path;
+    use std::process::Command;
+
+    fn press(app: &mut App, code: KeyCode) {
+        app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+    fn ctrl(app: &mut App, c: char) {
+        app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
+    }
+    fn typ(app: &mut App, s: &str) {
+        for c in s.chars() {
+            press(app, KeyCode::Char(c));
+        }
+    }
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let o = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn stage_commit_branch_worktree() {
+        let base = std::env::temp_dir().join(format!("devcmd-flow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["config", "user.name", "T"]);
+        git(&repo, &["config", "user.email", "t@x"]);
+        git(&repo, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+        std::fs::write(repo.join("b.txt"), "b\n").unwrap();
+
+        let mut app = App::new(repo.clone());
+        assert_eq!(app.status.files.len(), 2);
+        // Stage everything, commit with a two-line message.
+        press(&mut app, KeyCode::Char('a'));
+        assert!(app.status.files.iter().all(|f| f.section == crate::git::Section::Staged));
+        press(&mut app, KeyCode::Char('c'));
+        assert!(matches!(app.modal, Some(Modal::Commit { .. })));
+        typ(&mut app, "First commit");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Enter);
+        typ(&mut app, "Body with ümlauts");
+        ctrl(&mut app, 's');
+        assert!(app.modal.is_none(), "commit dialog should close");
+        assert_eq!(git(&repo, &["log", "-1", "--format=%B"]), "First commit\n\nBody with ümlauts");
+        assert!(app.status.files.is_empty());
+
+        // Single-file staging with space.
+        std::fs::write(repo.join("a.txt"), "changed\n").unwrap();
+        std::fs::write(repo.join("c.txt"), "c\n").unwrap();
+        press(&mut app, KeyCode::Char('R'));
+        press(&mut app, KeyCode::Char(' '));
+        assert_eq!(git(&repo, &["diff", "--cached", "--name-only"]), "a.txt");
+
+        // New branch from the branches tab.
+        press(&mut app, KeyCode::Char('3'));
+        press(&mut app, KeyCode::Char('n'));
+        typ(&mut app, "feature/x");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(git(&repo, &["branch", "--show-current"]), "feature/x");
+
+        // Worktree for a new branch at the default location.
+        press(&mut app, KeyCode::Char('4'));
+        press(&mut app, KeyCode::Char('n'));
+        typ(&mut app, "hotfix");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Enter);
+        let wt = base.join("repo-hotfix");
+        assert!(wt.join("a.txt").exists(), "worktree created at {}", wt.display());
+        assert_eq!(app.worktrees.len(), 2);
+
+        // Stash with message, then pop it.
+        press(&mut app, KeyCode::Char('5'));
+        press(&mut app, KeyCode::Char('n'));
+        typ(&mut app, "wip");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.stashes.len(), 1);
+        press(&mut app, KeyCode::Char('o'));
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.stashes.len(), 0);
+        assert!(repo.join("c.txt").exists());
+
+        // Remove the worktree again (confirm dialog).
+        press(&mut app, KeyCode::Char('4'));
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('D'));
+        press(&mut app, KeyCode::Char('y'));
+        assert!(!wt.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn mouse() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        let base = std::env::temp_dir().join(format!("devcmd-mouse-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        git(&base, &["init", "-q", "-b", "main"]);
+        for f in ["x", "y", "z"] {
+            std::fs::write(base.join(f), f).unwrap();
+        }
+        let mut app = App::new(base.clone());
+        let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        let click = |app: &mut App, x: u16, y: u16| {
+            app.on_mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: x, row: y, modifiers: KeyModifiers::NONE })
+        };
+        term.draw(|f| super::ui::draw(f, &mut app)).unwrap();
+        // Row 3 is the first list row (header), row 4 the first file.
+        click(&mut app, 5, 5);
+        assert_eq!(app.status_pane.selected(), 2);
+        // Clicking a section header must not select it.
+        click(&mut app, 5, 3);
+        assert_eq!(app.status_pane.selected(), 2);
+        // Footer hint "a all" stages everything.
+        let (rect, _) = *app.hits.iter().find(|(_, h)| matches!(h, Hit::Key(KeyCode::Char('a'), _))).unwrap();
+        click(&mut app, rect.x, rect.y);
+        assert!(app.status.files.iter().all(|f| f.section == crate::git::Section::Staged));
+        // Tab bar.
+        term.draw(|f| super::ui::draw(f, &mut app)).unwrap();
+        let (rect, _) = *app.hits.iter().find(|(_, h)| matches!(h, Hit::Tab(Tab::Server))).unwrap();
+        click(&mut app, rect.x + 1, rect.y);
+        assert_eq!(app.tab, Tab::Server);
+        // Wheel over the list moves the selection.
+        app.on_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        term.draw(|f| super::ui::draw(f, &mut app)).unwrap();
+        app.on_mouse(MouseEvent { kind: MouseEventKind::ScrollDown, column: 5, row: 5, modifiers: KeyModifiers::NONE });
+        assert_eq!(app.status_pane.selected(), 3);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

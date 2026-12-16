@@ -1,0 +1,1552 @@
+//! Application state, input handling and actions of the TUI.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::layout::{Position, Rect};
+use ratatui::text::Line;
+use ratatui::widgets::ListState;
+
+use super::editor::Editor;
+use super::highlight;
+use crate::config::Config;
+use crate::discovery::Discovered;
+use crate::git::{self, Branch, FileChange, LogLine, Section, Stash, Status, Worktree};
+use crate::server::{self, Logger, RepoInfo, ServerHandle, ServerOptions};
+use crate::util;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Status,
+    Log,
+    Branches,
+    Worktrees,
+    Stash,
+    Server,
+}
+
+pub const TABS: [Tab; 6] = [Tab::Status, Tab::Log, Tab::Branches, Tab::Worktrees, Tab::Stash, Tab::Server];
+
+impl Tab {
+    pub fn title(self) -> &'static str {
+        match self {
+            Tab::Status => "Status",
+            Tab::Log => "Log",
+            Tab::Branches => "Branches",
+            Tab::Worktrees => "Worktrees",
+            Tab::Stash => "Stash",
+            Tab::Server => "Server",
+        }
+    }
+    fn index(self) -> usize {
+        TABS.iter().position(|t| *t == self).unwrap()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    List,
+    Detail,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListId {
+    Status,
+    Log,
+    Branches,
+    Worktrees,
+    Stash,
+    Servers,
+    Repos,
+}
+
+/// A clickable screen region, rebuilt on every frame.
+#[derive(Debug, Clone, Copy)]
+pub enum Hit {
+    Tab(Tab),
+    List(ListId),
+    Detail,
+    Key(KeyCode, KeyModifiers),
+    Editor,
+}
+
+#[derive(Debug, Default)]
+pub struct Pane {
+    pub state: ListState,
+    pub len: usize,
+}
+
+impl Pane {
+    pub fn selected(&self) -> usize {
+        self.state.selected().unwrap_or(0).min(self.len.saturating_sub(1))
+    }
+    pub fn set_len(&mut self, len: usize) {
+        self.len = len;
+        if len == 0 {
+            self.state.select(None);
+        } else {
+            self.state.select(Some(self.state.selected().unwrap_or(0).min(len - 1)));
+        }
+    }
+    pub fn select(&mut self, i: usize) {
+        if self.len > 0 {
+            self.state.select(Some(i.min(self.len - 1)));
+        }
+    }
+    pub fn move_by(&mut self, delta: isize) {
+        if self.len > 0 {
+            let i = (self.selected() as isize + delta).clamp(0, self.len as isize - 1);
+            self.state.select(Some(i as usize));
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusRow {
+    Header(Section, usize),
+    File(usize),
+}
+
+#[derive(Default)]
+pub struct Detail {
+    pub key: String,
+    pub title: String,
+    pub lines: Vec<Line<'static>>,
+    pub scroll: usize,
+    pub height: usize,
+}
+
+impl Detail {
+    pub fn scroll_by(&mut self, delta: isize) {
+        let max = self.lines.len().saturating_sub(self.height.max(1));
+        self.scroll = (self.scroll as isize + delta).clamp(0, max as isize) as usize;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerEntry {
+    pub name: String,
+    pub url: String,
+    pub local: bool,
+    pub auth: bool,
+    pub has_token: bool,
+}
+
+pub enum InputAction {
+    NewBranch,
+    BranchAt(String),
+    WorktreeBranch,
+    WorktreePath { branch: String },
+    StashSave,
+    Login { url: String },
+    Share { url: String },
+    ClonePath { url: String },
+}
+
+pub enum ConfirmAction {
+    Discard(FileChange),
+    DiscardAll,
+    DeleteBranch { name: String, force: bool },
+    Merge(String),
+    Rebase(String),
+    RemoveWorktree { path: String, force: bool },
+    PruneWorktrees,
+    DropStash(String),
+    PopStash(String),
+    CheckoutCommit(String),
+    Revert(String),
+    GitInit,
+}
+
+pub enum Modal {
+    Input { title: String, editor: Editor, action: InputAction, hint: String },
+    Confirm { title: String, message: String, action: ConfirmAction, danger: bool },
+    Commit { editor: Editor, amend: bool },
+    Output { title: String, lines: Vec<Line<'static>>, scroll: usize },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Info,
+    Success,
+    Error,
+}
+
+pub struct Toast {
+    pub text: String,
+    pub level: Level,
+    pub until: Instant,
+}
+
+/// Work that needs the real terminal (TUI is suspended meanwhile).
+pub enum Effect {
+    Shell(PathBuf),
+    Command { dir: PathBuf, args: Vec<String>, refresh: bool },
+}
+
+pub enum JobResult {
+    Done { msg: String, refresh: bool },
+    Failed(String),
+    Discovered(Vec<Discovered>),
+    RemoteRepos { url: String, result: Result<Vec<RepoInfo>, String> },
+}
+
+pub struct Hint {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub code: KeyCode,
+    pub mods: KeyModifiers,
+}
+
+const fn hint(key: &'static str, label: &'static str, code: KeyCode) -> Hint {
+    Hint { key, label, code, mods: KeyModifiers::NONE }
+}
+
+pub struct App {
+    pub cwd: PathBuf,
+    pub repo: Option<PathBuf>,
+    pub repo_name: String,
+    pub cfg: Config,
+    pub tab: Tab,
+    pub focus: Focus,
+
+    pub status: Status,
+    pub status_rows: Vec<StatusRow>,
+    pub status_pane: Pane,
+    pub log: Vec<LogLine>,
+    pub log_all: bool,
+    pub log_pane: Pane,
+    pub branches: Vec<Branch>,
+    pub branch_pane: Pane,
+    pub worktrees: Vec<Worktree>,
+    pub wt_pane: Pane,
+    pub stashes: Vec<Stash>,
+    pub stash_pane: Pane,
+    pub detail: Detail,
+    detail_due: Option<Instant>,
+
+    pub server: Option<ServerHandle>,
+    pub server_log: Arc<Mutex<VecDeque<String>>>,
+    server_log_len: usize,
+    pub servers: Vec<ServerEntry>,
+    discovered: Vec<Discovered>,
+    pub server_pane: Pane,
+    pub remote_repos: Vec<RepoInfo>,
+    pub remote_repos_url: Option<String>,
+    pub remote_error: Option<String>,
+    pub repo_pane: Pane,
+    pub show_token: bool,
+
+    pub modal: Option<Modal>,
+    pub help: bool,
+    pub toast: Option<Toast>,
+    pub jobs: Vec<String>,
+    tx: Sender<(String, JobResult)>,
+    rx: Receiver<(String, JobResult)>,
+    pub spinner: usize,
+
+    pub hits: Vec<(Rect, Hit)>,
+    pub list_areas: Vec<(ListId, Rect)>,
+    pub editor_area: Rect,
+    last_click: Option<(Instant, u16, u16)>,
+    last_refresh: Instant,
+    commit_draft: String,
+    pub pending: Option<Effect>,
+    pub quit: bool,
+}
+
+impl App {
+    pub fn new(cwd: PathBuf) -> Self {
+        let (tx, rx) = channel();
+        let repo = git::repo_root(&cwd).ok();
+        let repo_name = repo
+            .as_ref()
+            .and_then(|r| r.file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| cwd.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+        let mut app = Self {
+            cwd,
+            tab: if repo.is_some() { Tab::Status } else { Tab::Server },
+            repo,
+            repo_name,
+            cfg: Config::load().unwrap_or_default(),
+            focus: Focus::List,
+            status: Status::default(),
+            status_rows: Vec::new(),
+            status_pane: Pane::default(),
+            log: Vec::new(),
+            log_all: false,
+            log_pane: Pane::default(),
+            branches: Vec::new(),
+            branch_pane: Pane::default(),
+            worktrees: Vec::new(),
+            wt_pane: Pane::default(),
+            stashes: Vec::new(),
+            stash_pane: Pane::default(),
+            detail: Detail::default(),
+            detail_due: None,
+            server: None,
+            server_log: Arc::new(Mutex::new(VecDeque::new())),
+            server_log_len: 0,
+            servers: Vec::new(),
+            discovered: Vec::new(),
+            server_pane: Pane::default(),
+            remote_repos: Vec::new(),
+            remote_repos_url: None,
+            remote_error: None,
+            repo_pane: Pane::default(),
+            show_token: false,
+            modal: None,
+            help: false,
+            toast: None,
+            jobs: Vec::new(),
+            tx,
+            rx,
+            spinner: 0,
+            hits: Vec::new(),
+            list_areas: Vec::new(),
+            editor_area: Rect::default(),
+            last_click: None,
+            last_refresh: Instant::now(),
+            commit_draft: String::new(),
+            pending: None,
+            quit: false,
+        };
+        app.refresh_all();
+        app.rebuild_servers();
+        app.scan_network();
+        app
+    }
+
+    // ------------------------------------------------------------ refresh
+
+    pub fn refresh_all(&mut self) {
+        self.refresh_status();
+        if self.repo.is_some() {
+            self.refresh_tab_data(Tab::Log);
+            self.refresh_tab_data(Tab::Branches);
+            self.refresh_tab_data(Tab::Worktrees);
+            self.refresh_tab_data(Tab::Stash);
+        }
+        self.reload_detail(true);
+    }
+
+    fn refresh_status(&mut self) {
+        let Some(repo) = self.repo.clone() else { return };
+        match git::status(&repo) {
+            Ok(st) => {
+                // Keep the selection on the same file if possible.
+                let prev = self.selected_file().map(|f| (f.path.clone(), f.section));
+                self.status = st;
+                self.rebuild_status_rows();
+                if let Some((path, section)) = prev
+                    && let Some(i) = self.status_rows.iter().position(|r| matches!(r, StatusRow::File(i) if self.status.files[*i].path == path && self.status.files[*i].section == section)) {
+                        self.status_pane.select(i);
+                    }
+                self.fix_status_selection(1);
+            }
+            Err(e) => self.toast(Level::Error, e.to_string()),
+        }
+        self.last_refresh = Instant::now();
+    }
+
+    fn rebuild_status_rows(&mut self) {
+        let mut rows = Vec::new();
+        let mut last = None;
+        for (i, f) in self.status.files.iter().enumerate() {
+            if last != Some(f.section) {
+                let count = self.status.files.iter().filter(|x| x.section == f.section).count();
+                rows.push(StatusRow::Header(f.section, count));
+                last = Some(f.section);
+            }
+            rows.push(StatusRow::File(i));
+        }
+        self.status_rows = rows;
+        self.status_pane.set_len(self.status_rows.len());
+    }
+
+    /// Moves the status selection off section headers.
+    fn fix_status_selection(&mut self, dir: isize) {
+        let len = self.status_rows.len();
+        if len == 0 {
+            return;
+        }
+        let mut i = self.status_pane.selected() as isize;
+        while (0..len as isize).contains(&i) && matches!(self.status_rows[i as usize], StatusRow::Header(..)) {
+            i += dir;
+        }
+        if !(0..len as isize).contains(&i) {
+            // Nothing in that direction: search the other way.
+            i = self.status_pane.selected() as isize;
+            while (0..len as isize).contains(&i) && matches!(self.status_rows[i as usize], StatusRow::Header(..)) {
+                i -= dir;
+            }
+        }
+        self.status_pane.select(i.clamp(0, len as isize - 1) as usize);
+    }
+
+    fn refresh_tab_data(&mut self, tab: Tab) {
+        let Some(repo) = self.repo.clone() else { return };
+        let res: Result<()> = (|| {
+            match tab {
+                Tab::Status => self.refresh_status(),
+                Tab::Log => {
+                    self.log = git::log(&repo, self.log_all, 1000)?;
+                    self.log_pane.set_len(self.log.len());
+                }
+                Tab::Branches => {
+                    self.branches = git::branches(&repo)?;
+                    self.branch_pane.set_len(self.branches.len());
+                }
+                Tab::Worktrees => {
+                    self.worktrees = git::worktrees(&repo)?;
+                    self.wt_pane.set_len(self.worktrees.len());
+                }
+                Tab::Stash => {
+                    self.stashes = git::stashes(&repo)?;
+                    self.stash_pane.set_len(self.stashes.len());
+                }
+                Tab::Server => {}
+            }
+            Ok(())
+        })();
+        if let Err(e) = res {
+            self.toast(Level::Error, e.to_string());
+        }
+    }
+
+    /// Re-reads everything that a git operation may have changed.
+    pub fn after_change(&mut self) {
+        self.refresh_all();
+    }
+
+    pub fn selected_file(&self) -> Option<&FileChange> {
+        match self.status_rows.get(self.status_pane.selected())? {
+            StatusRow::File(i) => self.status.files.get(*i),
+            StatusRow::Header(..) => None,
+        }
+    }
+
+    fn selected_commit(&self) -> Option<String> {
+        self.log.get(self.log_pane.selected())?.commit.as_ref().map(|c| c.hash.clone())
+    }
+
+    fn selected_branch(&self) -> Option<&Branch> {
+        self.branches.get(self.branch_pane.selected())
+    }
+
+    fn selected_worktree(&self) -> Option<&Worktree> {
+        self.worktrees.get(self.wt_pane.selected())
+    }
+
+    fn selected_stash(&self) -> Option<&Stash> {
+        self.stashes.get(self.stash_pane.selected())
+    }
+
+    fn schedule_detail(&mut self) {
+        self.detail_due = Some(Instant::now() + Duration::from_millis(60));
+    }
+
+    /// Loads the right-hand pane for the current selection.
+    pub fn reload_detail(&mut self, force: bool) {
+        self.detail_due = None;
+        let Some(repo) = self.repo.clone() else {
+            self.detail = Detail::default();
+            return;
+        };
+        let (key, title, content): (String, String, Result<String>) = match self.tab {
+            Tab::Status => match self.selected_file().cloned() {
+                Some(f) => (format!("{}{:?}", f.path, f.section), format!("{} · {}", f.path, f.section.title()), git::file_diff(&repo, &f)),
+                None => ("".into(), "Diff".into(), Ok(String::new())),
+            },
+            Tab::Log => match self.selected_commit() {
+                Some(h) => (h.clone(), format!("Commit {h}"), git::show(&repo, &h)),
+                None => ("".into(), "Commit".into(), Ok(String::new())),
+            },
+            Tab::Branches => match self.selected_branch() {
+                Some(b) => {
+                    let name = b.name.clone();
+                    (name.clone(), format!("History of {name}"), git::run(&repo, &["log", "--no-color", "--graph", "-n", "200", "--format=%h %s  (%ar, %an)", &name, "--"]))
+                }
+                None => ("".into(), "History".into(), Ok(String::new())),
+            },
+            Tab::Worktrees => match self.selected_worktree() {
+                Some(w) if !w.bare && !w.prunable => {
+                    let p = PathBuf::from(&w.path);
+                    let st = git::run(&p, &["status", "--short", "--branch"]).unwrap_or_default();
+                    let log = git::run(&p, &["log", "--no-color", "-n", "30", "--format=%h %s  (%ar)"]).unwrap_or_default();
+                    (w.path.clone(), format!("Worktree · {}", w.branch.clone().unwrap_or_else(|| w.head.clone())), Ok(format!("{}\n\n{st}\n{log}", w.path)))
+                }
+                Some(w) => (w.path.clone(), "Worktree".into(), Ok(if w.prunable { "missing on disk – press p to prune".into() } else { "bare repository".into() })),
+                None => ("".into(), "Worktree".into(), Ok(String::new())),
+            },
+            Tab::Stash => match self.selected_stash() {
+                Some(s) => {
+                    let r = s.reference.clone();
+                    let content = git::run(&repo, &["stash", "show", "--no-color", "-p", "--include-untracked", &r]).or_else(|_| git::run(&repo, &["stash", "show", "--no-color", "-p", &r]));
+                    (r.clone(), format!("Stash {r}"), content)
+                }
+                None => ("".into(), "Stash".into(), Ok(String::new())),
+            },
+            Tab::Server => return,
+        };
+        let same = key == self.detail.key;
+        if same && !force {
+            return;
+        }
+        let scroll = if same { self.detail.scroll } else { 0 };
+        let lines = match content {
+            Ok(text) => highlight::diff(&text),
+            Err(e) => vec![Line::styled(e.to_string(), super::theme::bold(super::theme::RED))],
+        };
+        self.detail = Detail { key, title, lines, scroll, height: self.detail.height };
+        self.detail.scroll_by(0);
+    }
+
+    // ------------------------------------------------------------ server
+
+    pub fn server_running(&self) -> bool {
+        self.server.is_some()
+    }
+
+    fn toggle_server(&mut self) {
+        if let Some(h) = self.server.take() {
+            h.stop();
+            self.toast(Level::Info, "Server stopped");
+        } else {
+            let token = match self.cfg.ensure_token() {
+                Ok(t) => t,
+                Err(e) => return self.toast(Level::Error, e.to_string()),
+            };
+            let opts = ServerOptions {
+                root: self.cfg.repo_root(),
+                bind: std::net::Ipv4Addr::UNSPECIFIED.into(),
+                port: self.cfg.server.port,
+                token: Some(token),
+                read_only: false,
+                name: self.cfg.server_name(),
+                announce: true,
+                log_fetches: true,
+            };
+            match server::start(opts, Logger::Buffer(self.server_log.clone())) {
+                Ok(h) => {
+                    let url = h.urls().into_iter().next().unwrap_or_default();
+                    Logger::Buffer(self.server_log.clone()).log(format!("server listening on {url}"));
+                    self.server = Some(h);
+                    self.toast(Level::Success, format!("Serving on {url}"));
+                }
+                Err(e) => self.toast(Level::Error, format!("{e:#}")),
+            }
+        }
+        self.rebuild_servers();
+        self.load_repos_for_selection();
+    }
+
+    fn rebuild_servers(&mut self) {
+        let prev = self.servers.get(self.server_pane.selected()).map(|s| s.url.clone());
+        let mut list = Vec::new();
+        let local_ip = util::primary_ip().map(|i| i.to_string()).unwrap_or_else(|| "127.0.0.1".into());
+        list.push(ServerEntry {
+            name: format!("{} (this machine)", self.cfg.server_name()),
+            url: format!("http://{local_ip}:{}", self.cfg.server.port),
+            local: true,
+            auth: true,
+            has_token: true,
+        });
+        let own_name = self.cfg.server_name();
+        for d in &self.discovered {
+            if d.name == own_name && d.port == self.cfg.server.port {
+                continue;
+            }
+            let url = d.url();
+            let has_token = util::host_port(&url).and_then(|hp| self.cfg.token_for(&hp)).is_some();
+            list.push(ServerEntry { name: d.name.clone(), url, local: false, auth: d.auth, has_token });
+        }
+        for (hp, k) in &self.cfg.servers {
+            let url = format!("http://{hp}");
+            if !list.iter().any(|s| s.url == url) {
+                list.push(ServerEntry { name: k.name.clone().unwrap_or_else(|| hp.clone()), url, local: false, auth: true, has_token: true });
+            }
+        }
+        self.servers = list;
+        self.server_pane.set_len(self.servers.len());
+        if let Some(url) = prev
+            && let Some(i) = self.servers.iter().position(|s| s.url == url) {
+                self.server_pane.select(i);
+            }
+    }
+
+    pub fn selected_server(&self) -> Option<&ServerEntry> {
+        self.servers.get(self.server_pane.selected())
+    }
+
+    fn scan_network(&mut self) {
+        if self.jobs.iter().any(|j| j == "scan") {
+            return;
+        }
+        self.spawn("scan", || match crate::discovery::discover(Duration::from_millis(1500)) {
+            Ok(found) => JobResult::Discovered(found),
+            Err(e) => JobResult::Failed(format!("network scan failed: {e}")),
+        });
+    }
+
+    fn load_repos_for_selection(&mut self) {
+        let Some(s) = self.selected_server().cloned() else { return };
+        if s.local {
+            self.remote_repos = server::list_repos(&self.cfg.repo_root());
+            self.remote_repos_url = Some(s.url);
+            self.remote_error = None;
+            self.repo_pane.set_len(self.remote_repos.len());
+            return;
+        }
+        let token = util::host_port(&s.url).and_then(|hp| self.cfg.token_for(&hp));
+        let url = s.url.clone();
+        self.remote_repos_url = Some(url.clone());
+        self.remote_repos.clear();
+        self.repo_pane.set_len(0);
+        self.remote_error = None;
+        self.spawn("repos", move || {
+            let result = server::fetch_info(&url, token.as_deref()).map(|i| i.repos).map_err(|e| e.to_string());
+            JobResult::RemoteRepos { url, result }
+        });
+    }
+
+    // ------------------------------------------------------------ jobs & toasts
+
+    pub fn spawn(&mut self, label: &str, f: impl FnOnce() -> JobResult + Send + 'static) {
+        let tx = self.tx.clone();
+        let label = label.to_string();
+        self.jobs.push(label.clone());
+        std::thread::spawn(move || {
+            let r = f();
+            let _ = tx.send((label, r));
+        });
+    }
+
+    fn spawn_git(&mut self, label: &str, ok: &'static str, f: impl FnOnce(&Path) -> Result<String> + Send + 'static) {
+        let Some(repo) = self.repo.clone() else { return };
+        self.spawn(label, move || match f(&repo) {
+            Ok(out) => JobResult::Done { msg: last_line(&out).map(|l| format!("{ok} – {l}")).unwrap_or_else(|| ok.to_string()), refresh: true },
+            Err(e) => JobResult::Failed(e.to_string()),
+        });
+    }
+
+    pub fn toast(&mut self, level: Level, text: impl Into<String>) {
+        let secs = if level == Level::Error { 8 } else { 4 };
+        self.toast = Some(Toast { text: text.into(), level, until: Instant::now() + Duration::from_secs(secs) });
+    }
+
+    fn report(&mut self, res: Result<String>, ok: &str) {
+        match res {
+            Ok(_) => {
+                self.toast(Level::Success, ok.to_string());
+                self.after_change();
+            }
+            Err(e) => {
+                self.show_error(&e.to_string());
+                self.after_change();
+            }
+        }
+    }
+
+    fn show_error(&mut self, text: &str) {
+        if text.lines().count() > 2 {
+            self.modal = Some(Modal::Output {
+                title: "git output".into(),
+                lines: text.lines().map(|l| Line::raw(l.to_string())).collect(),
+                scroll: 0,
+            });
+        } else {
+            self.toast(Level::Error, text.replace('\n', " "));
+        }
+    }
+
+    /// Called regularly from the event loop. Returns true if a redraw is needed.
+    pub fn tick(&mut self) -> bool {
+        let mut dirty = false;
+        while let Ok((label, result)) = self.rx.try_recv() {
+            if let Some(i) = self.jobs.iter().position(|j| *j == label) {
+                self.jobs.remove(i);
+            }
+            dirty = true;
+            match result {
+                JobResult::Done { msg, refresh } => {
+                    self.toast(Level::Success, msg);
+                    if refresh {
+                        self.after_change();
+                    }
+                }
+                JobResult::Failed(e) => self.show_error(&e),
+                JobResult::Discovered(found) => {
+                    self.discovered = found;
+                    self.rebuild_servers();
+                }
+                JobResult::RemoteRepos { url, result } => {
+                    if self.remote_repos_url.as_deref() == Some(&url) {
+                        match result {
+                            Ok(r) => {
+                                self.remote_repos = r;
+                                self.remote_error = None;
+                            }
+                            Err(e) => self.remote_error = Some(e),
+                        }
+                        self.repo_pane.set_len(self.remote_repos.len());
+                    }
+                }
+            }
+        }
+        if !self.jobs.is_empty() {
+            self.spinner = self.spinner.wrapping_add(1);
+            dirty = true;
+        }
+        if self.toast.as_ref().is_some_and(|t| Instant::now() > t.until) {
+            self.toast = None;
+            dirty = true;
+        }
+        if self.detail_due.is_some_and(|d| Instant::now() >= d) {
+            self.reload_detail(false);
+            dirty = true;
+        }
+        let log_len = self.server_log.lock().map(|l| l.len()).unwrap_or(0);
+        if log_len != self.server_log_len {
+            self.server_log_len = log_len;
+            if self.tab == Tab::Server {
+                // A push may have created a repository.
+                if self.selected_server().is_some_and(|s| s.local) {
+                    self.remote_repos = server::list_repos(&self.cfg.repo_root());
+                    self.repo_pane.set_len(self.remote_repos.len());
+                }
+            }
+            dirty = true;
+        }
+        // Cheap periodic refresh so the view follows edits made elsewhere.
+        if self.repo.is_some() && self.modal.is_none() && self.last_refresh.elapsed() > Duration::from_secs(3) {
+            let before = files_signature(&self.status);
+            let head = (self.status.branch.clone(), self.status.ahead, self.status.behind);
+            self.refresh_status();
+            if files_signature(&self.status) != before || head != (self.status.branch.clone(), self.status.ahead, self.status.behind) {
+                dirty = true;
+            }
+            if self.tab == Tab::Status {
+                let old = self.detail.lines.len();
+                self.reload_detail(true);
+                dirty |= old != self.detail.lines.len();
+            }
+        }
+        dirty
+    }
+
+    pub fn needs_fast_tick(&self) -> bool {
+        !self.jobs.is_empty() || self.detail_due.is_some()
+    }
+
+    // ------------------------------------------------------------ input
+
+    pub fn on_key(&mut self, key: KeyEvent) {
+        if key.kind == KeyEventKind::Release {
+            return;
+        }
+        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && self.modal.is_none() {
+            self.quit = true;
+            return;
+        }
+        if self.modal.is_some() {
+            self.modal_key(key);
+            return;
+        }
+        if self.help {
+            self.help = false;
+            return;
+        }
+        if self.global_key(key) {
+            return;
+        }
+        if self.repo.is_none() && self.tab != Tab::Server {
+            if key.code == KeyCode::Char('i') {
+                self.confirm("Initialise repository", &format!("Run git init in {}?", self.cwd.display()), ConfirmAction::GitInit, false);
+            }
+            return;
+        }
+        match self.tab {
+            Tab::Status => self.status_key(key),
+            Tab::Log => self.log_key(key),
+            Tab::Branches => self.branches_key(key),
+            Tab::Worktrees => self.worktrees_key(key),
+            Tab::Stash => self.stash_key(key),
+            Tab::Server => self.server_key(key),
+        }
+    }
+
+    fn set_tab(&mut self, tab: Tab) {
+        if self.tab == tab {
+            return;
+        }
+        self.tab = tab;
+        self.focus = Focus::List;
+        if tab == Tab::Server {
+            self.rebuild_servers();
+            self.load_repos_for_selection();
+        } else {
+            self.refresh_tab_data(tab);
+            self.reload_detail(false);
+        }
+    }
+
+    fn global_key(&mut self, key: KeyEvent) -> bool {
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        match key.code {
+            KeyCode::Char('q') => self.quit = true,
+            KeyCode::Char('?') => self.help = true,
+            KeyCode::Char(c @ '1'..='6') => self.set_tab(TABS[(c as u8 - b'1') as usize]),
+            KeyCode::Char(']') => self.set_tab(TABS[(self.tab.index() + 1) % TABS.len()]),
+            KeyCode::Char('[') => self.set_tab(TABS[(self.tab.index() + TABS.len() - 1) % TABS.len()]),
+            KeyCode::Tab | KeyCode::BackTab => self.focus = if self.focus == Focus::List { Focus::Detail } else { Focus::List },
+            KeyCode::Char('h') | KeyCode::Left if !shift => self.focus = Focus::List,
+            KeyCode::Char('l') | KeyCode::Right if !shift => self.focus = Focus::Detail,
+            KeyCode::Esc if self.focus == Focus::Detail => self.focus = Focus::List,
+            KeyCode::Char('R') => {
+                self.after_change();
+                self.toast(Level::Info, "Refreshed");
+            }
+            KeyCode::Char('f') if self.repo.is_some() && self.tab != Tab::Server => {
+                self.spawn_git("fetch", "Fetched", |r| git::run_verbose(r, &["fetch", "--all", "--prune"]))
+            }
+            KeyCode::Char('p') if self.repo.is_some() && !matches!(self.tab, Tab::Server | Tab::Worktrees) => {
+                self.spawn_git("pull", "Pulled", |r| git::run_verbose(r, &["pull", "--ff-only"]))
+            }
+            KeyCode::Char('P') if self.repo.is_some() && self.tab != Tab::Server => self.spawn_git("push", "Pushed", git::push),
+            KeyCode::Char('J') => self.detail.scroll_by(1),
+            KeyCode::Char('K') => self.detail.scroll_by(-1),
+            KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => self.detail.scroll_by(self.detail.height as isize / 2),
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => self.detail.scroll_by(-(self.detail.height as isize / 2)),
+            _ => {
+                if self.focus == Focus::Detail && self.tab != Tab::Server {
+                    return self.detail_key(key);
+                }
+                return self.list_nav(key);
+            }
+        }
+        true
+    }
+
+    fn detail_key(&mut self, key: KeyEvent) -> bool {
+        let page = self.detail.height.max(2) as isize - 1;
+        match key.code {
+            KeyCode::Down | KeyCode::Char('j') => self.detail.scroll_by(1),
+            KeyCode::Up | KeyCode::Char('k') => self.detail.scroll_by(-1),
+            KeyCode::PageDown | KeyCode::Char(' ') => self.detail.scroll_by(page),
+            KeyCode::PageUp => self.detail.scroll_by(-page),
+            KeyCode::Char('g') | KeyCode::Home => self.detail.scroll = 0,
+            KeyCode::Char('G') | KeyCode::End => self.detail.scroll_by(isize::MAX / 2),
+            _ => return false,
+        }
+        true
+    }
+
+    fn current_list(&self) -> ListId {
+        match self.tab {
+            Tab::Status => ListId::Status,
+            Tab::Log => ListId::Log,
+            Tab::Branches => ListId::Branches,
+            Tab::Worktrees => ListId::Worktrees,
+            Tab::Stash => ListId::Stash,
+            Tab::Server if self.focus == Focus::Detail => ListId::Repos,
+            Tab::Server => ListId::Servers,
+        }
+    }
+
+    pub fn pane_mut(&mut self, id: ListId) -> &mut Pane {
+        match id {
+            ListId::Status => &mut self.status_pane,
+            ListId::Log => &mut self.log_pane,
+            ListId::Branches => &mut self.branch_pane,
+            ListId::Worktrees => &mut self.wt_pane,
+            ListId::Stash => &mut self.stash_pane,
+            ListId::Servers => &mut self.server_pane,
+            ListId::Repos => &mut self.repo_pane,
+        }
+    }
+
+    fn list_nav(&mut self, key: KeyEvent) -> bool {
+        let page = 10;
+        let delta: isize = match key.code {
+            KeyCode::Down | KeyCode::Char('j') => 1,
+            KeyCode::Up | KeyCode::Char('k') => -1,
+            KeyCode::PageDown => page,
+            KeyCode::PageUp => -page,
+            KeyCode::Home | KeyCode::Char('g') => isize::MIN / 2,
+            KeyCode::End | KeyCode::Char('G') => isize::MAX / 2,
+            _ => return false,
+        };
+        self.move_selection(self.current_list(), delta);
+        true
+    }
+
+    fn move_selection(&mut self, id: ListId, delta: isize) {
+        self.pane_mut(id).move_by(delta);
+        self.after_selection(id, delta.signum());
+    }
+
+    fn after_selection(&mut self, id: ListId, dir: isize) {
+        match id {
+            ListId::Status => self.fix_status_selection(if dir == 0 { 1 } else { dir }),
+            ListId::Servers => {
+                self.load_repos_for_selection();
+                return;
+            }
+            ListId::Repos => return,
+            _ => {}
+        }
+        self.schedule_detail();
+    }
+
+    // ------------------------------------------------------------ tab keys
+
+    fn status_key(&mut self, key: KeyEvent) {
+        let Some(repo) = self.repo.clone() else { return };
+        match key.code {
+            KeyCode::Char(' ') | KeyCode::Enter => {
+                let Some(f) = self.selected_file().cloned() else { return };
+                let res = match f.section {
+                    Section::Staged => git::unstage(&repo, &[&f.path]),
+                    _ => git::stage(&repo, &[&f.path]),
+                };
+                if let Err(e) = res {
+                    self.show_error(&e.to_string());
+                }
+                // Stay at the same row so files can be staged in a row.
+                let idx = self.status_pane.selected();
+                self.refresh_status();
+                self.status_pane.select(idx);
+                self.fix_status_selection(1);
+                self.reload_detail(true);
+            }
+            KeyCode::Char('a') => {
+                let all_staged = self.status.files.iter().all(|f| f.section == Section::Staged);
+                let res = if all_staged { git::unstage_all(&repo) } else { git::stage_all(&repo) };
+                self.report(res.map(|_| String::new()), if all_staged { "Unstaged everything" } else { "Staged everything" });
+            }
+            KeyCode::Char('d') => {
+                if let Some(f) = self.selected_file().cloned() {
+                    let what = if f.section == Section::Untracked { "Delete the untracked file" } else { "Discard all changes to" };
+                    self.confirm("Discard changes", &format!("{what} {}?", f.path), ConfirmAction::Discard(f), true);
+                }
+            }
+            KeyCode::Char('D') => self.confirm("Discard everything", "Reset all tracked files and delete untracked files?", ConfirmAction::DiscardAll, true),
+            KeyCode::Char('c') => self.open_commit(false),
+            KeyCode::Char('A') => self.open_commit(true),
+            KeyCode::Char('s') => self.input("Stash changes", "Message (optional)", "", InputAction::StashSave),
+            KeyCode::Char('e') => {
+                if let Some(f) = self.selected_file() {
+                    let editor = std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| "vi".into());
+                    self.pending = Some(Effect::Command { dir: repo.clone(), args: vec![editor, f.path.clone()], refresh: true });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn open_commit(&mut self, amend: bool) {
+        let staged = self.status.files.iter().any(|f| f.section == Section::Staged);
+        if !staged && !amend {
+            if self.status.files.is_empty() {
+                return self.toast(Level::Info, "Nothing to commit");
+            }
+            self.toast(Level::Info, "Nothing staged – press a to stage everything or ␣ for single files");
+            return;
+        }
+        let text = if amend && self.commit_draft.is_empty() {
+            self.repo.as_ref().and_then(|r| git::last_commit_message(r)).unwrap_or_default()
+        } else {
+            self.commit_draft.clone()
+        };
+        let editor = Editor::new(&text, true).with_placeholder("Summary line, blank line, details…");
+        self.modal = Some(Modal::Commit { editor, amend });
+    }
+
+    fn log_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Enter => self.focus = Focus::Detail,
+            KeyCode::Char('a') => {
+                self.log_all = !self.log_all;
+                self.refresh_tab_data(Tab::Log);
+                self.reload_detail(false);
+                self.toast(Level::Info, if self.log_all { "Showing all branches" } else { "Showing current branch" });
+            }
+            KeyCode::Char('b') => {
+                if let Some(h) = self.selected_commit() {
+                    self.input("New branch", &format!("Branch name (starting at {h})"), "", InputAction::BranchAt(h));
+                }
+            }
+            KeyCode::Char('c') => {
+                if let Some(h) = self.selected_commit() {
+                    self.confirm("Checkout commit", &format!("Check out {h}? (detached HEAD)"), ConfirmAction::CheckoutCommit(h), false);
+                }
+            }
+            KeyCode::Char('r') => {
+                if let Some(h) = self.selected_commit() {
+                    self.confirm("Revert commit", &format!("Create a commit that reverts {h}?"), ConfirmAction::Revert(h), false);
+                }
+            }
+            KeyCode::Char('y') => {
+                if let Some(h) = self.selected_commit() {
+                    copy_to_clipboard(&h);
+                    self.toast(Level::Info, format!("Copied {h}"));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn branches_key(&mut self, key: KeyEvent) {
+        let Some(repo) = self.repo.clone() else { return };
+        let b = self.selected_branch().cloned();
+        match key.code {
+            KeyCode::Enter | KeyCode::Char(' ') => {
+                if let Some(b) = b {
+                    if b.current {
+                        return self.toast(Level::Info, format!("Already on {}", b.name));
+                    }
+                    let res = git::switch(&repo, &b);
+                    self.report(res, &format!("Switched to {}", b.name));
+                }
+            }
+            KeyCode::Char('n') => self.input("New branch", "Branch name (from HEAD)", "", InputAction::NewBranch),
+            KeyCode::Char('D') | KeyCode::Char('X') => {
+                if let Some(b) = b.filter(|b| !b.remote && !b.current) {
+                    let force = key.code == KeyCode::Char('X');
+                    let msg = if force { format!("Force delete {} (even if unmerged)?", b.name) } else { format!("Delete branch {}?", b.name) };
+                    self.confirm("Delete branch", &msg, ConfirmAction::DeleteBranch { name: b.name, force }, true);
+                }
+            }
+            KeyCode::Char('m') => {
+                if let Some(b) = b.filter(|b| !b.current) {
+                    self.confirm("Merge", &format!("Merge {} into {}?", b.name, self.status.branch), ConfirmAction::Merge(b.name), false);
+                }
+            }
+            KeyCode::Char('r') => {
+                if let Some(b) = b.filter(|b| !b.current) {
+                    self.confirm("Rebase", &format!("Rebase {} onto {}?", self.status.branch, b.name), ConfirmAction::Rebase(b.name), false);
+                }
+            }
+            KeyCode::Char('w') => {
+                if let Some(b) = b {
+                    let local = if b.remote { b.name.split_once('/').map(|(_, n)| n.to_string()).unwrap_or(b.name.clone()) } else { b.name.clone() };
+                    if let Some(wt) = &b.worktree {
+                        return self.toast(Level::Info, format!("{local} is already checked out in {wt}"));
+                    }
+                    let path = git::default_worktree_path(&repo, &local);
+                    self.input("New worktree", &format!("Path for worktree of {local}"), &path.to_string_lossy(), InputAction::WorktreePath { branch: local });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn worktrees_key(&mut self, key: KeyEvent) {
+        let w = self.selected_worktree().cloned();
+        match key.code {
+            KeyCode::Enter | KeyCode::Char('o') => {
+                if let Some(w) = w.filter(|w| !w.prunable) {
+                    self.pending = Some(Effect::Shell(PathBuf::from(w.path)));
+                }
+            }
+            KeyCode::Char('n') => self.input("New worktree", "Branch (existing or new)", "", InputAction::WorktreeBranch),
+            KeyCode::Char('D') | KeyCode::Char('X') => {
+                if let Some(w) = w.filter(|w| !w.main) {
+                    let force = key.code == KeyCode::Char('X');
+                    let msg = if force { format!("Force remove {} (discarding local changes)?", w.path) } else { format!("Remove worktree {}?", w.path) };
+                    self.confirm("Remove worktree", &msg, ConfirmAction::RemoveWorktree { path: w.path, force }, true);
+                }
+            }
+            KeyCode::Char('p') => self.confirm("Prune worktrees", "Remove administrative data of worktrees missing on disk?", ConfirmAction::PruneWorktrees, false),
+            KeyCode::Char('y') => {
+                if let Some(w) = w {
+                    copy_to_clipboard(&w.path);
+                    self.toast(Level::Info, format!("Copied {}", w.path));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn stash_key(&mut self, key: KeyEvent) {
+        let Some(repo) = self.repo.clone() else { return };
+        let s = self.selected_stash().cloned();
+        match key.code {
+            KeyCode::Enter | KeyCode::Char('a') => {
+                if let Some(s) = s {
+                    let res = git::run_verbose(&repo, &["stash", "apply", &s.reference]);
+                    self.report(res, &format!("Applied {}", s.reference));
+                }
+            }
+            KeyCode::Char('o') => {
+                if let Some(s) = s {
+                    self.confirm("Pop stash", &format!("Apply and drop {}?", s.reference), ConfirmAction::PopStash(s.reference), false);
+                }
+            }
+            KeyCode::Char('D') => {
+                if let Some(s) = s {
+                    self.confirm("Drop stash", &format!("Delete {} ({})?", s.reference, s.message), ConfirmAction::DropStash(s.reference), true);
+                }
+            }
+            KeyCode::Char('n') | KeyCode::Char('s') => self.input("Stash changes", "Message (optional)", "", InputAction::StashSave),
+            _ => {}
+        }
+    }
+
+    fn server_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Char('s') => self.toggle_server(),
+            KeyCode::Char('r') => {
+                self.scan_network();
+                self.load_repos_for_selection();
+                self.toast(Level::Info, "Scanning network…");
+            }
+            KeyCode::Char('t') => self.show_token = !self.show_token,
+            KeyCode::Char('y') => {
+                if let Some(t) = self.cfg.server.token.clone() {
+                    copy_to_clipboard(&t);
+                    self.toast(Level::Info, "Token copied");
+                }
+            }
+            KeyCode::Enter => {
+                if self.focus == Focus::List {
+                    self.load_repos_for_selection();
+                    self.focus = Focus::Detail;
+                } else {
+                    self.clone_selected();
+                }
+            }
+            KeyCode::Char('c') => self.clone_selected(),
+            KeyCode::Char('L') => {
+                if let Some(s) = self.selected_server().filter(|s| !s.local).cloned() {
+                    self.input("Login", &format!("Token for {}", s.name), "", InputAction::Login { url: s.url });
+                }
+            }
+            KeyCode::Char('S') => {
+                if self.repo.is_none() {
+                    return self.toast(Level::Error, "Open devcmd inside a git repository to share it");
+                }
+                if let Some(s) = self.selected_server().cloned() {
+                    if s.local && !self.server_running() {
+                        self.toast(Level::Info, "Tip: start the local server with s so others can reach it");
+                    }
+                    let name = format!("{}.git", util::slug(&self.repo_name));
+                    self.input("Share repository", &format!("Repository name on {}", s.name), &name, InputAction::Share { url: s.url });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn clone_selected(&mut self) {
+        let Some(base) = self.remote_repos_url.clone() else { return };
+        let Some(r) = self.remote_repos.get(self.repo_pane.selected()).cloned() else { return };
+        let dir = self.repo.as_ref().and_then(|r| r.parent()).unwrap_or(&self.cwd).to_path_buf();
+        let target = dir.join(r.name.trim_end_matches(".git").rsplit('/').next().unwrap_or("repo"));
+        self.input("Clone repository", &format!("Clone {} into", r.name), &target.to_string_lossy(), InputAction::ClonePath { url: format!("{base}/{}", r.name) });
+    }
+
+    // ------------------------------------------------------------ modals
+
+    fn input(&mut self, title: &str, hint: &str, value: &str, action: InputAction) {
+        self.modal = Some(Modal::Input { title: title.into(), editor: Editor::new(value, false), action, hint: hint.into() });
+    }
+
+    fn confirm(&mut self, title: &str, message: &str, action: ConfirmAction, danger: bool) {
+        self.modal = Some(Modal::Confirm { title: title.into(), message: message.into(), action, danger });
+    }
+
+    fn modal_key(&mut self, key: KeyEvent) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let Some(modal) = self.modal.as_mut() else { return };
+        match modal {
+            Modal::Output { scroll, lines, .. } => match key.code {
+                KeyCode::Down | KeyCode::Char('j') => *scroll = (*scroll + 1).min(lines.len().saturating_sub(1)),
+                KeyCode::Up | KeyCode::Char('k') => *scroll = scroll.saturating_sub(1),
+                _ => self.modal = None,
+            },
+            Modal::Confirm { .. } => match key.code {
+                KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                    if let Some(Modal::Confirm { action, .. }) = self.modal.take() {
+                        self.run_confirm(action);
+                    }
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => self.modal = None,
+                _ => {}
+            },
+            Modal::Input { editor, .. } => match key.code {
+                KeyCode::Esc => self.modal = None,
+                KeyCode::Enter => {
+                    if let Some(Modal::Input { editor, action, .. }) = self.modal.take() {
+                        self.run_input(action, editor.text().trim().to_string());
+                    }
+                }
+                _ => {
+                    editor.handle_key(key);
+                }
+            },
+            Modal::Commit { editor, amend } => match key.code {
+                KeyCode::Esc => {
+                    self.commit_draft = editor.text();
+                    if *amend && self.repo.as_ref().and_then(|r| git::last_commit_message(r)).as_deref() == Some(self.commit_draft.as_str()) {
+                        self.commit_draft.clear();
+                    }
+                    self.modal = None;
+                }
+                KeyCode::Char('s') if ctrl => self.submit_commit(),
+                KeyCode::Enter if ctrl || key.modifiers.contains(KeyModifiers::ALT) => self.submit_commit(),
+                KeyCode::Char('a') if ctrl => {
+                    *amend = !*amend;
+                    if *amend && editor.is_empty()
+                        && let Some(m) = self.repo.as_ref().and_then(|r| git::last_commit_message(r)) {
+                            editor.set_text(&m);
+                        }
+                }
+                _ => {
+                    editor.handle_key(key);
+                }
+            },
+        }
+    }
+
+    fn submit_commit(&mut self) {
+        let Some(Modal::Commit { editor, amend }) = &self.modal else { return };
+        if editor.is_empty() {
+            return self.toast(Level::Error, "Commit message is empty");
+        }
+        let (msg, amend) = (editor.text(), *amend);
+        let Some(repo) = self.repo.clone() else { return };
+        self.modal = None;
+        if git::config_bool(&repo, "commit.gpgsign") {
+            // Signing may need a pinentry prompt: run in the real terminal.
+            let mut args = vec!["git".to_string(), "commit".into(), "--cleanup=strip".into(), "-m".into(), msg.clone()];
+            if amend {
+                args.push("--amend".into());
+            }
+            self.commit_draft.clear();
+            self.pending = Some(Effect::Command { dir: repo, args, refresh: true });
+            return;
+        }
+        match git::commit(&repo, &msg, amend) {
+            Ok(out) => {
+                self.commit_draft.clear();
+                let first = out.lines().next().unwrap_or("Committed").to_string();
+                self.toast(Level::Success, first);
+                self.after_change();
+            }
+            Err(e) => {
+                self.commit_draft = msg;
+                self.show_error(&e.to_string());
+            }
+        }
+    }
+
+    fn run_input(&mut self, action: InputAction, value: String) {
+        let repo = self.repo.clone();
+        match action {
+            InputAction::NewBranch | InputAction::BranchAt(_) if value.is_empty() => {}
+            InputAction::NewBranch => {
+                let Some(repo) = repo else { return };
+                let res = git::run_verbose(&repo, &["switch", "-c", &value]);
+                self.report(res, &format!("Created and switched to {value}"));
+            }
+            InputAction::BranchAt(rev) => {
+                let Some(repo) = repo else { return };
+                let res = git::run_verbose(&repo, &["branch", &value, &rev]);
+                self.report(res, &format!("Created branch {value} at {rev}"));
+            }
+            InputAction::WorktreeBranch => {
+                let Some(repo) = repo else { return };
+                if value.is_empty() {
+                    return;
+                }
+                let path = git::default_worktree_path(&repo, &value);
+                self.input("New worktree", &format!("Path for worktree of {value}"), &path.to_string_lossy(), InputAction::WorktreePath { branch: value });
+            }
+            InputAction::WorktreePath { branch } => {
+                let Some(repo) = repo else { return };
+                if value.is_empty() {
+                    return;
+                }
+                let res = git::add_worktree(&repo, &value, &branch);
+                self.report(res, &format!("Worktree for {branch} created at {value}"));
+                if self.tab != Tab::Worktrees {
+                    self.set_tab(Tab::Worktrees);
+                }
+                if let Some(i) = self.worktrees.iter().position(|w| w.path == value || w.branch.as_deref() == Some(&branch)) {
+                    self.wt_pane.select(i);
+                    self.reload_detail(false);
+                }
+            }
+            InputAction::StashSave => {
+                let Some(repo) = repo else { return };
+                let mut args = vec!["stash", "push", "--include-untracked"];
+                if !value.is_empty() {
+                    args.extend(["-m", &value]);
+                }
+                let res = git::run_verbose(&repo, &args);
+                self.report(res, "Changes stashed");
+            }
+            InputAction::Login { url } => {
+                if value.is_empty() {
+                    return;
+                }
+                match server::fetch_info(&url, Some(&value)) {
+                    Ok(info) => {
+                        if let Some(hp) = util::host_port(&url) {
+                            self.cfg.servers.insert(hp, crate::config::KnownServer { token: value, name: Some(info.name.clone()) });
+                            if let Err(e) = self.cfg.save() {
+                                return self.toast(Level::Error, e.to_string());
+                            }
+                        }
+                        self.toast(Level::Success, format!("Logged in to {}", info.name));
+                        self.rebuild_servers();
+                        self.load_repos_for_selection();
+                    }
+                    Err(e) => self.toast(Level::Error, e.to_string()),
+                }
+            }
+            InputAction::Share { url } => {
+                let name = if value.ends_with(".git") { value } else { format!("{value}.git") };
+                if !util::valid_repo_name(&name) {
+                    return self.toast(Level::Error, format!("Invalid repository name {name}"));
+                }
+                let remote_url = format!("{url}/{name}");
+                let remote = if self.selected_server().is_some_and(|s| s.local) { "lan".to_string() } else { util::slug(&self.selected_server().map(|s| s.name.clone()).unwrap_or_else(|| "lan".into())) };
+                self.spawn_git("share", "Shared", move |r| git::share(r, &remote, &remote_url).map(|_| format!("remote '{remote}' → {remote_url}")));
+            }
+            InputAction::ClonePath { url } => {
+                if value.is_empty() {
+                    return;
+                }
+                let target = PathBuf::from(&value);
+                self.spawn("clone", move || match git::clone(&url, &target) {
+                    Ok(_) => JobResult::Done { msg: format!("Cloned into {}", target.display()), refresh: false },
+                    Err(e) => JobResult::Failed(e.to_string()),
+                });
+            }
+        }
+    }
+
+    fn run_confirm(&mut self, action: ConfirmAction) {
+        if let ConfirmAction::GitInit = action {
+            let res = git::run_verbose(&self.cwd, &["init"]);
+            if res.is_ok() {
+                self.repo = git::repo_root(&self.cwd).ok();
+                self.tab = Tab::Status;
+            }
+            return self.report(res, "Initialised empty repository");
+        }
+        let Some(repo) = self.repo.clone() else { return };
+        match action {
+            ConfirmAction::Discard(f) => {
+                let res = git::discard(&repo, &f).map(|_| String::new());
+                self.report(res, &format!("Discarded {}", f.path));
+            }
+            ConfirmAction::DiscardAll => {
+                let res = git::run_verbose(&repo, &["reset", "--hard", "-q"]).and_then(|_| git::run_verbose(&repo, &["clean", "-fd", "-q"]));
+                self.report(res, "Working tree reset");
+            }
+            ConfirmAction::DeleteBranch { name, force } => {
+                let res = git::run_verbose(&repo, &["branch", if force { "-D" } else { "-d" }, &name]);
+                if res.as_ref().is_err_and(|e| e.to_string().contains("not fully merged")) {
+                    self.toast(Level::Error, format!("{name} is not fully merged – press X to force delete"));
+                    return;
+                }
+                self.report(res, &format!("Deleted {name}"));
+            }
+            ConfirmAction::Merge(b) => {
+                let res = git::run_verbose(&repo, &["merge", "--no-edit", &b]);
+                self.report(res, &format!("Merged {b}"));
+            }
+            ConfirmAction::Rebase(b) => {
+                let res = git::run_verbose(&repo, &["rebase", &b]);
+                self.report(res, &format!("Rebased onto {b}"));
+            }
+            ConfirmAction::RemoveWorktree { path, force } => {
+                let mut args = vec!["worktree", "remove"];
+                if force {
+                    args.push("--force");
+                }
+                args.push(&path);
+                let res = git::run_verbose(&repo, &args);
+                if res.as_ref().is_err_and(|e| e.to_string().contains("--force")) {
+                    self.toast(Level::Error, "Worktree has local changes – press X to force remove");
+                    return;
+                }
+                self.report(res, "Worktree removed");
+            }
+            ConfirmAction::PruneWorktrees => {
+                let res = git::run_verbose(&repo, &["worktree", "prune", "-v"]);
+                self.report(res, "Pruned worktrees");
+            }
+            ConfirmAction::DropStash(r) => {
+                let res = git::run_verbose(&repo, &["stash", "drop", &r]);
+                self.report(res, &format!("Dropped {r}"));
+            }
+            ConfirmAction::PopStash(r) => {
+                let res = git::run_verbose(&repo, &["stash", "pop", &r]);
+                self.report(res, &format!("Popped {r}"));
+            }
+            ConfirmAction::CheckoutCommit(h) => {
+                let res = git::run_verbose(&repo, &["switch", "--detach", &h]);
+                self.report(res, &format!("HEAD is now at {h}"));
+            }
+            ConfirmAction::Revert(h) => {
+                let res = git::run_verbose(&repo, &["revert", "--no-edit", &h]);
+                self.report(res, &format!("Reverted {h}"));
+            }
+            ConfirmAction::GitInit => unreachable!(),
+        }
+    }
+
+    // ------------------------------------------------------------ mouse
+
+    pub fn on_mouse(&mut self, m: MouseEvent) {
+        let pos = Position::new(m.column, m.row);
+        let hit = self.hits.iter().rev().find(|(r, _)| r.contains(pos)).map(|(r, h)| (*r, *h));
+        match m.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                let double = self.last_click.is_some_and(|(t, x, y)| t.elapsed() < Duration::from_millis(400) && x == m.column && y == m.row);
+                self.last_click = Some((Instant::now(), m.column, m.row));
+                if self.help {
+                    self.help = false;
+                    return;
+                }
+                let Some((rect, hit)) = hit else { return };
+                match hit {
+                    Hit::Key(code, mods) => self.on_key(KeyEvent { code, modifiers: mods, kind: KeyEventKind::Press, state: KeyEventState::NONE }),
+                    Hit::Editor => match self.modal.as_mut() {
+                        Some(Modal::Commit { editor, .. }) | Some(Modal::Input { editor, .. }) => editor.click(self.editor_area, m.column, m.row),
+                        _ => {}
+                    },
+                    _ if self.modal.is_some() => {}
+                    Hit::Tab(t) => self.set_tab(t),
+                    Hit::Detail => self.focus = Focus::Detail,
+                    Hit::List(id) => {
+                        let inner_y = rect.y;
+                        let offset = self.pane_mut(id).state.offset();
+                        let row = (m.row - inner_y) as usize + offset;
+                        if row >= self.pane_mut(id).len {
+                            return;
+                        }
+                        if id == ListId::Status && matches!(self.status_rows.get(row), Some(StatusRow::Header(..))) {
+                            return;
+                        }
+                        self.focus = if id == ListId::Repos { Focus::Detail } else { Focus::List };
+                        let changed = self.pane_mut(id).selected() != row;
+                        self.pane_mut(id).select(row);
+                        if changed {
+                            self.after_selection(id, 0);
+                        }
+                        if double {
+                            self.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                        }
+                    }
+                }
+            }
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                let delta = if m.kind == MouseEventKind::ScrollDown { 3 } else { -3 };
+                match self.modal.as_mut() {
+                    Some(Modal::Output { scroll, lines, .. }) => {
+                        *scroll = (*scroll as isize + delta).clamp(0, lines.len().saturating_sub(1) as isize) as usize;
+                        return;
+                    }
+                    Some(_) => return,
+                    None => {}
+                }
+                match hit.map(|(_, h)| h) {
+                    Some(Hit::Detail) => self.detail.scroll_by(delta),
+                    Some(Hit::List(id)) => self.move_selection(id, delta.signum()),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ------------------------------------------------------------ hints
+
+    pub fn hints(&self) -> Vec<Hint> {
+        if self.repo.is_none() && self.tab != Tab::Server {
+            return vec![hint("i", "git init", KeyCode::Char('i')), hint("6", "server", KeyCode::Char('6'))];
+        }
+        let mut h = match self.tab {
+            Tab::Status => vec![
+                hint("␣", "stage/unstage", KeyCode::Char(' ')),
+                hint("a", "all", KeyCode::Char('a')),
+                hint("c", "commit", KeyCode::Char('c')),
+                hint("A", "amend", KeyCode::Char('A')),
+                hint("d", "discard", KeyCode::Char('d')),
+                hint("e", "edit", KeyCode::Char('e')),
+                hint("s", "stash", KeyCode::Char('s')),
+            ],
+            Tab::Log => vec![
+                hint("⏎", "details", KeyCode::Enter),
+                hint("a", if self.log_all { "current branch" } else { "all branches" }, KeyCode::Char('a')),
+                hint("b", "branch here", KeyCode::Char('b')),
+                hint("c", "checkout", KeyCode::Char('c')),
+                hint("r", "revert", KeyCode::Char('r')),
+                hint("y", "copy hash", KeyCode::Char('y')),
+            ],
+            Tab::Branches => vec![
+                hint("⏎", "switch", KeyCode::Enter),
+                hint("n", "new", KeyCode::Char('n')),
+                hint("w", "worktree", KeyCode::Char('w')),
+                hint("m", "merge", KeyCode::Char('m')),
+                hint("r", "rebase", KeyCode::Char('r')),
+                hint("D", "delete", KeyCode::Char('D')),
+            ],
+            Tab::Worktrees => vec![
+                hint("⏎", "open shell", KeyCode::Enter),
+                hint("n", "new", KeyCode::Char('n')),
+                hint("D", "remove", KeyCode::Char('D')),
+                hint("p", "prune", KeyCode::Char('p')),
+                hint("y", "copy path", KeyCode::Char('y')),
+            ],
+            Tab::Stash => vec![
+                hint("⏎", "apply", KeyCode::Enter),
+                hint("o", "pop", KeyCode::Char('o')),
+                hint("n", "new", KeyCode::Char('n')),
+                hint("D", "drop", KeyCode::Char('D')),
+            ],
+            Tab::Server => vec![
+                hint("s", if self.server_running() { "stop server" } else { "start server" }, KeyCode::Char('s')),
+                hint("S", "share repo", KeyCode::Char('S')),
+                hint("c", "clone", KeyCode::Char('c')),
+                hint("L", "login", KeyCode::Char('L')),
+                hint("r", "rescan", KeyCode::Char('r')),
+                hint("t", "token", KeyCode::Char('t')),
+            ],
+        };
+        if self.tab != Tab::Server {
+            h.extend([hint("f", "fetch", KeyCode::Char('f')), hint("P", "push", KeyCode::Char('P'))]);
+        }
+        h
+    }
+}
+
+fn last_line(s: &str) -> Option<String> {
+    s.lines().rev().map(str::trim).find(|l| !l.is_empty()).map(str::to_string)
+}
+
+fn files_signature(st: &Status) -> Vec<(String, Section, char)> {
+    st.files.iter().map(|f| (f.path.clone(), f.section, f.code)).collect()
+}
+
+/// Copies text via OSC 52 – works in most modern terminals, also over SSH.
+fn copy_to_clipboard(text: &str) {
+    use base64::Engine;
+    use std::io::Write;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(text);
+    let mut out = std::io::stdout();
+    let _ = write!(out, "\x1b]52;c;{b64}\x07");
+    let _ = out.flush();
+}
