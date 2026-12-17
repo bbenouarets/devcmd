@@ -1,7 +1,9 @@
+mod build;
 mod config;
 mod discovery;
 mod git;
 mod notify;
+mod peers;
 mod server;
 mod sync;
 mod tui;
@@ -18,7 +20,13 @@ use clap::{Parser, Subcommand};
 use config::{Config, KnownServer};
 
 #[derive(Parser)]
-#[command(name = "devcmd", version, about = "Developer toolbox: LAN git server, Obsidian vault sync and a git TUI", long_about = None)]
+#[command(
+    name = "devcmd",
+    version,
+    about = "Developer toolbox: git between your devices, Obsidian vault sync and a git TUI",
+    long_about = None,
+    after_help = "Getting started:\n  devcmd pair            on the first device: shows a 6-digit code\n  devcmd pair <code>     on the second device: links both for good\n  devcmd share           publish the current repository on this device\n  devcmd clone <device>/<repo>\n  devcmd vault add <folder>\n  devcmd build --on <device>   build Go/Rust/C# there (after `devcmd builder on` on it)\n\nEvery installation is server and client; a small background service keeps\neverything reachable and in sync."
+)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Cmd>,
@@ -31,75 +39,152 @@ enum Cmd {
         /// Repository to open (defaults to the current directory)
         path: Option<PathBuf>,
     },
-    /// Serve bare repositories to the local network over git's smart HTTP protocol
+    /// Link this device with another one: without a code, show one; with the
+    /// code shown on the other device, connect to it
+    Pair {
+        /// Code shown on the other device
+        code: Option<String>,
+        /// Address of the other device (if it cannot be found automatically)
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Show this device, paired devices and devices nearby
+    Devices,
+    /// Remove the link to a paired device (on both sides)
+    Unpair { device: String },
+    /// Publish the current repository (on this device, or --to a paired one)
+    Share {
+        /// Paired device to publish to (default: this device)
+        #[arg(long)]
+        to: Option<String>,
+        /// Name of the git remote to create
+        #[arg(long, default_value = "lan")]
+        remote: String,
+        /// Repository name (default: directory name)
+        #[arg(long)]
+        name: Option<String>,
+        /// Old syntax: server host or URL
+        #[arg(hide = true)]
+        server: Option<String>,
+    },
+    /// Clone a repository: `devcmd clone <device>/<repo> [dir]`
+    Clone { source: String, dir: Option<PathBuf> },
+    /// List repositories of a device (default: this device)
+    Repos { device: Option<String> },
+    /// Build the project here on a paired device (Go, Rust, C#); the
+    /// binaries come back to .devcmd/out/<device>/
+    Build(BuildArgs),
+    /// Run the tests of the project on a paired device
+    Test(BuildArgs),
+    /// Run the project on a paired device (arguments after -- go to the program)
+    Run(BuildArgs),
+    /// Run any command in the project on a paired device:
+    /// devcmd remote --on <device> -- <command>
+    Remote {
+        /// Device to run on (default: the only device that accepts builds)
+        #[arg(long)]
+        on: Option<String>,
+        /// The command (one argument is run by the shell)
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
+    /// Let paired devices build on this device (off by default)
+    #[command(subcommand)]
+    Builder(BuilderCmd),
+    /// Keep folders such as Obsidian vaults in sync across devices
+    #[command(subcommand)]
+    Vault(VaultCmd),
+    /// The background service (server + sync); installed automatically
+    #[command(subcommand)]
+    Service(ServiceCmd),
+    /// Run a standalone server (advanced; the background service already serves)
+    #[command(hide = true)]
     Serve {
-        /// Port to listen on (default: 9420 or config value)
         #[arg(short, long)]
         port: Option<u16>,
-        /// Address to bind to
         #[arg(short, long, default_value = "0.0.0.0")]
         bind: IpAddr,
-        /// Directory holding the bare repositories
         #[arg(short, long)]
         root: Option<PathBuf>,
-        /// Name announced on the network (default: host name)
         #[arg(short, long)]
         name: Option<String>,
-        /// Disable authentication (everyone in the network can read and push)
         #[arg(long)]
         no_auth: bool,
-        /// Refuse pushes
         #[arg(long)]
         read_only: bool,
-        /// Do not announce the server via mDNS
         #[arg(long)]
         no_mdns: bool,
     },
-    /// Find devcmd servers in the local network
+    /// Find devcmd devices in the network
+    #[command(hide = true)]
     Discover {
-        /// Seconds to listen for announcements
         #[arg(short, long, default_value_t = 2.0)]
         timeout: f64,
     },
-    /// List repositories of a server (local root when no server is given)
-    Repos { server: Option<String> },
-    /// Store the token of a remote devcmd server
+    /// Store the token of a server manually (advanced; prefer `devcmd pair`)
+    #[command(hide = true)]
     Login { server: String, token: String },
-    /// Show (or regenerate) the token of the local server
+    /// Show (or regenerate) the token of this device's server (advanced)
+    #[command(hide = true)]
     Token {
         #[arg(long)]
         regenerate: bool,
     },
-    /// Publish the current repository to a devcmd server and add it as remote
-    Share {
-        /// Server (name from `discover`, host, host:port or URL; default: local server)
-        server: Option<String>,
-        /// Name of the git remote to create
-        #[arg(long, default_value = "lan")]
-        remote: String,
-        /// Repository name on the server (default: directory name)
-        #[arg(long)]
-        name: Option<String>,
-    },
-    /// Clone a repository from a devcmd server: `devcmd clone server/repo [dir]`
-    Clone { source: String, dir: Option<PathBuf> },
-    /// Keep folders such as Obsidian vaults in sync across devices
-    #[command(subcommand)]
-    Vault(VaultCmd),
     /// git credential helper (used internally by git)
     #[command(hide = true)]
     Credential { action: String },
 }
 
+#[derive(clap::Args)]
+struct BuildArgs {
+    /// Device to build on (default: the only device that accepts builds)
+    #[arg(long)]
+    on: Option<String>,
+    /// Optimised build (cargo --release, dotnet -c Release, go -trimpath -s -w)
+    #[arg(short, long)]
+    release: bool,
+    /// Language, if it cannot be detected
+    #[arg(long, value_enum)]
+    lang: Option<build::Lang>,
+    /// Extra arguments for the build tool (for `run`: for the program)
+    #[arg(last = true)]
+    args: Vec<String>,
+}
+
+#[derive(Subcommand)]
+enum BuilderCmd {
+    /// Accept builds from paired devices
+    On,
+    /// Stop accepting builds
+    Off,
+    /// Show whether builds are accepted, toolchains and workspace usage
+    Status,
+    /// Delete the build workspaces of other devices on this device
+    Clean,
+}
+
+#[derive(Subcommand)]
+enum ServiceCmd {
+    /// Install and start the background service
+    Install,
+    /// Stop and remove the background service
+    Uninstall,
+    /// Show whether service and server are running
+    Status,
+    /// Run the service in the foreground (logs on stdout)
+    Run,
+}
+
 #[derive(Subcommand)]
 enum VaultCmd {
-    /// Start syncing a folder (existing vault, or an empty folder to receive one)
+    /// Start syncing a folder. Joins the vault of the same name on a paired
+    /// device if there is one, otherwise this device hosts it.
     Add {
         path: PathBuf,
-        /// Server holding the vaults (default: this machine)
-        #[arg(short, long)]
-        server: Option<String>,
-        /// Name of the vault on the server (default: folder name)
+        /// Device that holds the vault (default: found automatically)
+        #[arg(short, long, alias = "server")]
+        from: Option<String>,
+        /// Name of the vault (default: folder name)
         #[arg(short, long)]
         name: Option<String>,
     },
@@ -109,20 +194,6 @@ enum VaultCmd {
     Remove { name: String },
     /// Sync now (all vaults or one)
     Sync { name: Option<String> },
-    /// Run the sync service in the foreground
-    Daemon {
-        /// Also run the devcmd git server in the same process
-        #[arg(long)]
-        serve: bool,
-    },
-    /// Install the sync service to start automatically (systemd / launchd / task scheduler)
-    Install {
-        /// The service also runs the git server (use this on the machine that hosts the vaults)
-        #[arg(long)]
-        serve: bool,
-    },
-    /// Remove the installed sync service
-    Uninstall,
     /// List conflicts that need a decision
     Conflicts,
     /// Compare both versions of a conflict
@@ -147,6 +218,23 @@ enum VaultCmd {
         #[arg(long)]
         both: bool,
     },
+    /// Old name of `devcmd service run`
+    #[command(hide = true)]
+    Daemon {
+        #[arg(long)]
+        serve: bool,
+    },
+    /// Old name of `devcmd service install`
+    #[command(hide = true)]
+    Install {
+        #[arg(long)]
+        serve: bool,
+        #[arg(long)]
+        no_serve: bool,
+    },
+    /// Old name of `devcmd service uninstall`
+    #[command(hide = true)]
+    Uninstall,
 }
 
 fn main() {
@@ -158,23 +246,41 @@ fn main() {
 
 fn real_main() -> Result<()> {
     let cli = Cli::parse();
+    // Every installation is server and client: make sure the service runs.
+    if !matches!(cli.command, Some(Cmd::Service(_) | Cmd::Credential { .. } | Cmd::Serve { .. }) | Some(Cmd::Vault(VaultCmd::Daemon { .. } | VaultCmd::Uninstall))) {
+        sync::service::ensure();
+    }
     match cli.command {
         None => tui::run(std::env::current_dir()?),
         Some(Cmd::Tui { path }) => tui::run(path.map_or_else(std::env::current_dir, Ok)?),
+        Some(Cmd::Pair { code: Some(code), host }) => {
+            println!("Looking for the device showing {}…", peers::format_code(&peers::normalize_code(&code)));
+            let p = peers::join(&code, host.as_deref())?;
+            println!("\x1b[32m✓\x1b[0m Paired with \x1b[1m{}\x1b[0m ({}). The link stays, also when its address changes.", p.name, p.addr);
+            println!("  Clone from it:  devcmd clone {}/<repo>     Its repositories:  devcmd repos {}", p.slug, p.slug);
+            Ok(())
+        }
+        Some(Cmd::Pair { code: None, .. }) => pair_wait(),
+        Some(Cmd::Devices) => devices(),
+        Some(Cmd::Unpair { device }) => {
+            let p = peers::unpair(&device)?;
+            println!("✓ {} is no longer paired.", p.name);
+            Ok(())
+        }
         Some(Cmd::Serve { port, bind, root, name, no_auth, read_only, no_mdns }) => {
             serve(port, bind, root, name, no_auth, read_only, no_mdns)
         }
         Some(Cmd::Discover { timeout }) => {
             let found = discovery::discover(Duration::from_secs_f64(timeout))?;
             if found.is_empty() {
-                println!("No devcmd servers found. (Is mDNS/UDP 5353 allowed by the firewall?)");
+                println!("No devcmd devices found. (Is mDNS/UDP 5353 allowed by the firewall?)");
             }
             for s in found {
-                println!("{:<24} {:<28} {}", s.name, s.url(), if s.auth { "token" } else { "open" });
+                println!("{:<24} {}", s.name, s.url());
             }
             Ok(())
         }
-        Some(Cmd::Repos { server }) => repos(server),
+        Some(Cmd::Repos { device }) => repos(device),
         Some(Cmd::Login { server, token }) => {
             let url = resolve_server(&server)?;
             let hp = util::host_port(&url).ok_or_else(|| anyhow!("invalid server {server}"))?;
@@ -194,17 +300,157 @@ fn real_main() -> Result<()> {
             println!("{token}");
             Ok(())
         }
-        Some(Cmd::Share { server, remote, name }) => share(server, &remote, name),
+        Some(Cmd::Share { to, remote, name, server }) => share(to, server, &remote, name),
         Some(Cmd::Clone { source, dir }) => clone(&source, dir),
+        Some(Cmd::Build(a)) => remote_build(build::Action::Build, a),
+        Some(Cmd::Test(a)) => remote_build(build::Action::Test, a),
+        Some(Cmd::Run(a)) => remote_build(build::Action::Run, a),
+        Some(Cmd::Remote { on, command }) => {
+            remote_build(build::Action::Exec, BuildArgs { on, release: false, lang: None, args: command })
+        }
+        Some(Cmd::Builder(cmd)) => builder(cmd),
         Some(Cmd::Vault(cmd)) => vault(cmd),
+        Some(Cmd::Service(cmd)) => match cmd {
+            ServiceCmd::Install => sync::service::install(),
+            ServiceCmd::Uninstall => sync::service::uninstall(),
+            ServiceCmd::Status => sync::service::status(),
+            ServiceCmd::Run => sync::daemon(false),
+        },
         Some(Cmd::Credential { action }) => credential(&action),
     }
+}
+
+/// `devcmd pair` without a code: show one and wait for the other device.
+fn pair_wait() -> Result<()> {
+    let mut cfg = Config::load()?;
+    cfg.ensure_device_id()?;
+    let token = cfg.ensure_token()?;
+    let known: Vec<String> = cfg.peers.iter().map(|p| p.id.clone()).collect();
+    // Normally the background service answers; otherwise serve for the moment.
+    let up = std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], cfg.server.port)), Duration::from_millis(300)).is_ok();
+    let _temp = if up { None } else { Some(server::start(own_server_options(&cfg, token), server::Logger::Buffer(Default::default()))?) };
+    let code = peers::start_pairing()?;
+    println!("Pairing code for \x1b[1m{}\x1b[0m:\n", cfg.device_name());
+    println!("      \x1b[1;34m{}\x1b[0m\n", peers::format_code(&code));
+    println!("On the other device run:  devcmd pair {code}");
+    println!("(or press j in the Devices tab of the TUI). Valid for {} minutes – waiting…", peers::PAIR_SECS / 60);
+    loop {
+        std::thread::sleep(Duration::from_millis(500));
+        if let Ok(c) = Config::load()
+            && let Some(p) = c.peers.iter().find(|p| !known.contains(&p.id))
+        {
+            println!("\x1b[32m✓\x1b[0m Paired with \x1b[1m{}\x1b[0m ({}).", p.name, p.addr);
+            return Ok(());
+        }
+        if peers::pairing_secs_left().is_none() {
+            bail!("no device paired – the code expired or was entered wrong too often. Run `devcmd pair` again.");
+        }
+    }
+}
+
+/// Server settings of this installation (service, TUI fallback, pairing).
+pub fn own_server_options(cfg: &Config, token: String) -> server::ServerOptions {
+    server::ServerOptions {
+        root: cfg.repo_root(),
+        bind: std::net::Ipv4Addr::UNSPECIFIED.into(),
+        port: cfg.server.port,
+        token: Some(token),
+        read_only: false,
+        name: cfg.device_name(),
+        announce: true,
+        log_fetches: true,
+        peers: true,
+        device_id: cfg.device.id.clone(),
+    }
+}
+
+fn devices() -> Result<()> {
+    let mut cfg = Config::load()?;
+    let my_id = cfg.ensure_device_id()?;
+    let up = std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], cfg.server.port)), Duration::from_millis(300)).is_ok();
+    println!(
+        "\x1b[1m{}\x1b[0m  (this device)  {}",
+        cfg.device_name(),
+        if up { format!("\x1b[32m● online\x1b[0m  port {}", cfg.server.port) } else { "\x1b[33m○ server not running\x1b[0m – devcmd service install".into() }
+    );
+    let found = peers::refresh(&mut cfg);
+    println!();
+    if cfg.peers.is_empty() {
+        println!("No paired devices yet. Run `devcmd pair` on one device and `devcmd pair <code>` on the other.");
+    } else {
+        println!("Paired devices:");
+    }
+    for p in &cfg.peers {
+        let (url, token) = peers::api(&cfg, Some(p));
+        match server::http("GET", &url, "/api/info", token.as_deref(), None, Duration::from_secs(2)) {
+            Ok((200, body)) => {
+                let info = serde_json::from_str::<server::ServerInfo>(&body).ok();
+                let n = info.as_ref().map(|i| i.repos.len()).unwrap_or(0);
+                let builds = match info.and_then(|i| i.build) {
+                    Some(b) if b.accept => format!(" · builds {} ({})", b.platform(), if b.tools.is_empty() { "no toolchains".into() } else { b.tools.join(", ") }),
+                    _ => String::new(),
+                };
+                println!("  \x1b[32m●\x1b[0m {:<20} {:<22} online · {n} repositories{builds}", p.name, p.addr);
+            }
+            Ok((401, _)) => println!("  \x1b[31m●\x1b[0m {:<20} {:<22} refuses access – pair again", p.name, p.addr),
+            _ => println!("  \x1b[2m○ {:<20} {:<22} offline\x1b[0m", p.name, p.addr),
+        }
+    }
+    let nearby: Vec<_> = found.iter().filter(|d| !d.id.is_empty() && d.id != my_id && cfg.peers.iter().all(|p| p.id != d.id)).collect();
+    if !nearby.is_empty() {
+        println!("\nNearby, not paired:");
+        for d in nearby {
+            println!("  ◆ {:<20} {}:{}", d.name, d.addr, d.port);
+        }
+        println!("  Pair: `devcmd pair` there, then `devcmd pair <code>` here.");
+    }
+    Ok(())
+}
+
+fn remote_build(action: build::Action, a: BuildArgs) -> Result<()> {
+    let code = build::run(build::Opts { on: a.on, action, release: a.release, lang: a.lang, args: a.args })?;
+    if code != 0 {
+        std::process::exit(if (1..=255).contains(&code) { code } else { 1 });
+    }
+    Ok(())
+}
+
+fn builder(cmd: BuilderCmd) -> Result<()> {
+    let mut cfg = Config::load()?;
+    match cmd {
+        BuilderCmd::On | BuilderCmd::Off => {
+            cfg.build.accept = matches!(cmd, BuilderCmd::On);
+            cfg.save()?;
+        }
+        BuilderCmd::Clean => {
+            let freed = build::clean()?;
+            println!("✓ Build workspaces removed ({:.1} MB freed)", freed as f64 / 1048576.0);
+            return Ok(());
+        }
+        BuilderCmd::Status => {}
+    }
+    let info = build::local_info(cfg.build.accept);
+    if info.accept {
+        println!("\x1b[32m●\x1b[0m \x1b[1m{}\x1b[0m accepts builds from paired devices ({})", cfg.device_name(), info.platform());
+    } else {
+        println!("○ \x1b[1m{}\x1b[0m does not accept builds – enable with `devcmd builder on`", cfg.device_name());
+    }
+    let tools = |t: &str| if info.tools.iter().any(|x| x == t) { "\x1b[32m✓\x1b[0m" } else { "\x1b[2m–\x1b[0m" };
+    println!("  toolchains  {} go   {} cargo   {} dotnet", tools("go"), tools("cargo"), tools("dotnet"));
+    let (n, bytes) = build::workspace_usage();
+    if n > 0 {
+        println!("  workspaces  {n} ({:.1} MB) – free with `devcmd builder clean`", bytes as f64 / 1048576.0);
+    }
+    if info.accept && matches!(cmd, BuilderCmd::On) {
+        println!("\nOn a paired device:  devcmd build --on {}", util::slug(&cfg.device_name()));
+    }
+    Ok(())
 }
 
 fn vault(cmd: VaultCmd) -> Result<()> {
     use sync::conflicts::{self, Choice};
     match cmd {
-        VaultCmd::Add { path, server, name } => vault_add(path, server, name),
+        VaultCmd::Add { path, from, name } => vault_add(path, from, name),
         VaultCmd::List => {
             let cfg = Config::load()?;
             if cfg.vaults.is_empty() {
@@ -261,7 +507,7 @@ fn vault(cmd: VaultCmd) -> Result<()> {
             Ok(())
         }
         VaultCmd::Daemon { serve } => sync::daemon(serve),
-        VaultCmd::Install { serve } => sync::service::install(serve),
+        VaultCmd::Install { .. } => sync::service::install(),
         VaultCmd::Uninstall => sync::service::uninstall(),
         VaultCmd::Conflicts => conflicts::cli_list(),
         VaultCmd::Diff { id, lines } => conflicts::cli_diff(&id, lines),
@@ -277,14 +523,11 @@ fn vault(cmd: VaultCmd) -> Result<()> {
     }
 }
 
-fn vault_add(path: PathBuf, server: Option<String>, name: Option<String>) -> Result<()> {
+fn vault_add(path: PathBuf, from: Option<String>, name: Option<String>) -> Result<()> {
     std::fs::create_dir_all(&path)?;
     let path = path.canonicalize()?;
     let mut cfg = Config::load()?;
-    let base = match server {
-        Some(s) => resolve_server(&s)?,
-        None => local_server_url(&cfg),
-    };
+    cfg.ensure_device_id()?;
     let name = name.unwrap_or_else(|| path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "vault".into()));
     let slug = util::slug(&name);
     let repo = format!("vaults/{slug}.git");
@@ -294,24 +537,67 @@ fn vault_add(path: PathBuf, server: Option<String>, name: Option<String>) -> Res
     if cfg.vaults.iter().any(|v| v.name == name && v.path != path) {
         bail!("a different folder is already synced as '{name}' – choose another --name");
     }
-    let remote = format!("{base}/{repo}");
+    let (remote, host) = match from {
+        // Old syntax: a server address instead of a paired device.
+        Some(f) if cfg.peer(&f).is_none() && (f.contains(':') || f.contains('.')) => {
+            let base = resolve_server(&f)?;
+            (format!("{base}/{repo}"), base)
+        }
+        Some(f) => (peers::remote_url(&cfg, Some(&f), &repo)?, cfg.peer(&f).map(|p| p.name.clone()).unwrap_or_else(|| "this device".into())),
+        None => match find_vault_host(&mut cfg, &repo)? {
+            Some(p) => (peers::remote_url(&cfg, Some(&p.slug), &repo)?, p.name),
+            None => (peers::remote_url(&cfg, None, &repo)?, "this device".into()),
+        },
+    };
     let device = cfg.device_name();
     sync::setup(&path, &remote, &device)?;
     cfg.vaults.retain(|v| v.path != path);
     let vc = config::VaultConfig { name: name.clone(), path: path.clone(), remote: remote.clone() };
     cfg.vaults.push(vc.clone());
     cfg.save()?;
-    println!("✓ Vault '{name}' → {remote}");
+    println!("✓ Vault '{name}' syncs via {host}");
     match sync::sync_once(&vc, &device, Duration::from_secs(30)) {
         Ok(o) => println!("✓ First sync: {}", o.summary().unwrap_or_else(|| "up to date".into())),
-        Err(e) => println!("\x1b[33m!\x1b[0m First sync failed ({e}).\n  It is retried automatically once the service runs."),
+        Err(e) => println!("\x1b[33m!\x1b[0m First sync failed ({e}).\n  The background service keeps trying."),
     }
     let open = sync::conflicts::list(&path).len();
     if open > 0 {
         println!("\x1b[33m{open} conflict(s) need a decision\x1b[0m – devcmd vault resolve");
     }
-    println!("\nKeep it in sync automatically:  devcmd vault install{}", if util::is_local_host(util::host_port(&base).unwrap_or_default().split(':').next().unwrap_or("")) { " --serve   (this machine hosts the vaults)" } else { "" });
+    if host == "this device" && !cfg.peers.is_empty() {
+        println!("On your other devices:  devcmd vault add <folder> --name {name}");
+    } else if cfg.peers.is_empty() {
+        println!("Pair another device to sync with it:  devcmd pair");
+    }
     Ok(())
+}
+
+/// The paired device that already holds `repo` (a vault), if any.
+fn find_vault_host(cfg: &mut Config, repo: &str) -> Result<Option<config::Peer>> {
+    if server::list_repos(&cfg.repo_root()).iter().any(|r| r.name == repo) {
+        return Ok(None);
+    }
+    if cfg.peers.is_empty() {
+        return Ok(None);
+    }
+    peers::refresh(cfg);
+    let mut hosts = Vec::new();
+    for p in &cfg.peers {
+        let (url, token) = peers::api(cfg, Some(p));
+        if let Ok(info) = server::fetch_info(&url, token.as_deref())
+            && info.repos.iter().any(|r| r.name == repo)
+        {
+            hosts.push(p.clone());
+        }
+    }
+    match hosts.len() {
+        0 => Ok(None),
+        1 => Ok(hosts.pop()),
+        _ => bail!(
+            "the vault exists on several devices ({}) – choose one with --from",
+            hosts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
+        ),
+    }
 }
 
 fn serve(
@@ -334,6 +620,8 @@ fn serve(
         name: name.unwrap_or_else(|| cfg.server_name()),
         announce: !no_mdns,
         log_fetches: true,
+        peers: false,
+        device_id: None,
     };
     let handle = server::start(opts, server::Logger::Stdout)?;
     let o = &handle.options;
@@ -350,7 +638,7 @@ fn serve(
         }
         None => println!("  auth     \x1b[33mdisabled – everyone in the network has access\x1b[0m"),
     }
-    println!("  Publish a repo:     devcmd share {}   (or: git push http://…/<name>.git)\n", o.name);
+    println!("  Publish a repo:     git push http://…/<name>.git\n");
     handle.wait();
     Ok(())
 }
@@ -367,58 +655,74 @@ fn resolve_server(spec: &str) -> Result<String> {
     Ok(util::server_base_url(spec))
 }
 
-fn local_server_url(cfg: &Config) -> String {
-    let ip = util::primary_ip().map(|i| i.to_string()).unwrap_or_else(|| "127.0.0.1".into());
-    format!("http://{ip}:{}", cfg.server.port)
-}
-
-fn repos(server: Option<String>) -> Result<()> {
-    let cfg = Config::load()?;
-    let (repos, base) = match server {
-        None => (server::list_repos(&cfg.repo_root()), local_server_url(&cfg)),
-        Some(s) => {
-            let url = resolve_server(&s)?;
-            let token = util::host_port(&url).and_then(|hp| cfg.token_for(&hp));
-            (server::fetch_info(&url, token.as_deref())?.repos, url)
-        }
+fn repos(device: Option<String>) -> Result<()> {
+    let mut cfg = Config::load()?;
+    let (repos, base) = match device {
+        None => (server::list_repos(&cfg.repo_root()), "this device".to_string()),
+        Some(d) => match cfg.peer(&d).cloned() {
+            Some(p) => {
+                peers::refresh(&mut cfg);
+                let p = cfg.peer(&p.id).cloned().unwrap_or(p);
+                let (url, token) = peers::api(&cfg, Some(&p));
+                (server::fetch_info(&url, token.as_deref()).with_context(|| format!("{} is not reachable", p.name))?.repos, p.slug.clone())
+            }
+            None => {
+                let url = resolve_server(&d)?;
+                let token = util::host_port(&url).and_then(|hp| cfg.token_for(&hp));
+                (server::fetch_info(&url, token.as_deref())?.repos, url)
+            }
+        },
     };
     if repos.is_empty() {
-        println!("No repositories.");
+        println!("No repositories on {base}.");
     }
     for r in repos {
-        println!("{:<28} {}/{}   {}", r.name, base, r.name, r.last_commit.unwrap_or_default());
+        let clone = if base == "this device" { format!("devcmd clone {}/{}", util::slug(&cfg.device_name()), r.name.trim_end_matches(".git")) } else { format!("devcmd clone {base}/{}", r.name.trim_end_matches(".git")) };
+        println!("{:<28} {:<44} {}", r.name, clone, r.last_commit.unwrap_or_default());
     }
     Ok(())
 }
 
-fn share(server: Option<String>, remote: &str, name: Option<String>) -> Result<()> {
+fn share(to: Option<String>, legacy: Option<String>, remote: &str, name: Option<String>) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let root = git::repo_root(&cwd).context("not inside a git repository")?;
-    let cfg = Config::load()?;
-    let base = match server {
-        Some(s) => resolve_server(&s)?,
-        None => local_server_url(&cfg),
-    };
+    let mut cfg = Config::load()?;
     let name = name.unwrap_or_else(|| root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "repo".into()));
     let name = if name.ends_with(".git") { name } else { format!("{name}.git") };
     if !util::valid_repo_name(&name) {
         bail!("invalid repository name '{name}' (use letters, digits, '.', '_' and '-')");
     }
-    let url = format!("{base}/{name}");
+    let target = to.or(legacy);
+    let url = match target.as_deref() {
+        Some(t) if cfg.peer(t).is_none() && (t.contains(':') || t.contains('.')) => format!("{}/{name}", resolve_server(t)?),
+        Some(t) => {
+            peers::refresh(&mut cfg);
+            peers::remote_url(&cfg, Some(t), &name)?
+        }
+        None => peers::remote_url(&cfg, None, &name)?,
+    };
     println!("Publishing {} → {url}", root.display());
     let out = git::share(&root, remote, &url)?;
     println!("{out}\n✓ Remote '{remote}' → {url}");
+    if target.is_none() {
+        println!("  Other devices:  devcmd clone {}/{}", util::slug(&cfg.device_name()), name.trim_end_matches(".git"));
+    }
     Ok(())
 }
 
 fn clone(source: &str, dir: Option<PathBuf>) -> Result<()> {
+    let mut cfg = Config::load()?;
     let url = if source.contains("://") {
         source.to_string()
     } else {
-        let (server, repo) = source.rsplit_once('/').ok_or_else(|| anyhow!("expected server/repo, e.g. devcmd clone my-pc/app"))?;
-        let base = resolve_server(server)?;
+        let (device, repo) = source.rsplit_once('/').ok_or_else(|| anyhow!("expected device/repo, e.g. devcmd clone laptop/app"))?;
         let repo = if repo.ends_with(".git") { repo.to_string() } else { format!("{repo}.git") };
-        format!("{base}/{repo}")
+        if cfg.peer(device).is_some() || peers::remote_url(&cfg, Some(device), &repo).is_ok() {
+            peers::refresh(&mut cfg);
+            peers::remote_url(&cfg, Some(device), &repo)?
+        } else {
+            format!("{}/{repo}", resolve_server(device)?)
+        }
     };
     let target = dir.unwrap_or_else(|| {
         let last = url.rsplit('/').next().unwrap_or("repo");

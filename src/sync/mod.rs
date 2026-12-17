@@ -193,7 +193,7 @@ pub fn setup(path: &Path, remote_url: &str, device: &str) -> Result<()> {
     } else {
         git(path, &["remote", "add", REMOTE, remote_url])?;
     }
-    crate::git::install_credential_helper(path, remote_url)?;
+    crate::peers::link_repo(path, remote_url)?;
     Ok(())
 }
 
@@ -492,24 +492,56 @@ pub fn daemon(serve: bool) -> Result<()> {
     let mtime = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
     let mut cfg_mtime = mtime(&cfg_path);
 
-    let _server = if serve {
-        let token = cfg.ensure_token()?;
-        let opts = crate::server::ServerOptions {
-            root: cfg.repo_root(),
-            bind: std::net::Ipv4Addr::UNSPECIFIED.into(),
-            port: cfg.server.port,
-            token: Some(token),
-            read_only: false,
-            name: cfg.server_name(),
-            announce: true,
-            log_fetches: false,
-        };
-        let h = crate::server::start(opts, crate::server::Logger::Stdout)?;
-        log(format!("git server listening on {}", h.urls().join(", ")));
-        Some(h)
-    } else {
-        None
+    // Every installation serves (unless `[server] serve = false`) and is at the
+    // same time a client: its vaults sync with this or any paired device.
+    let device_id = cfg.ensure_device_id()?;
+    let _ = crate::peers::write_gitconfig(&cfg);
+    let mut server: Option<crate::server::ServerHandle> = None;
+    let mut server_retry: Option<Instant> = None;
+    let update_server = |cfg: &mut Config, server: &mut Option<crate::server::ServerHandle>, retry: &mut Option<Instant>| {
+        let want = serve || cfg.server.serve;
+        if !want {
+            if let Some(h) = server.take() {
+                h.stop();
+                log("git server stopped");
+            }
+            return;
+        }
+        if server.is_some() || retry.is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
+            return;
+        }
+        let started = cfg.ensure_token().and_then(|token| {
+            crate::server::start(
+                crate::server::ServerOptions {
+                    root: cfg.repo_root(),
+                    bind: std::net::Ipv4Addr::UNSPECIFIED.into(),
+                    port: cfg.server.port,
+                    token: Some(token),
+                    read_only: false,
+                    name: cfg.server_name(),
+                    announce: true,
+                    log_fetches: false,
+                    peers: true,
+                    device_id: Some(device_id.clone()),
+                },
+                crate::server::Logger::Stdout,
+            )
+        });
+        match started {
+            Ok(h) => {
+                log(format!("git server listening on {}", h.urls().join(", ")));
+                *server = Some(h);
+                *retry = None;
+            }
+            Err(e) => {
+                if retry.is_none() {
+                    log(format!("git server could not start: {e:#} – retrying every 30 s"));
+                }
+                *retry = Some(Instant::now());
+            }
+        }
     };
+    update_server(&mut cfg, &mut server, &mut server_retry);
 
     let device = cfg.device_name();
     log(format!("devcmd sync running as '{device}' for {} vault(s)", cfg.vaults.len()));
@@ -517,8 +549,34 @@ pub fn daemon(serve: bool) -> Result<()> {
         log("no vaults configured yet – add one with `devcmd vault add <path>` (picked up automatically)");
     }
     let mut states: HashMap<PathBuf, VaultState> = HashMap::new();
+    // Follows the paired devices through address changes.
+    let mut browser = crate::discovery::Browser::new().map_err(|e| log(format!("device discovery disabled: {e}"))).ok();
+    let mut browser_since = Instant::now();
+    let mut rediscover = false;
 
     loop {
+        // A fresh browse queries the network again: regularly, and soon after a
+        // sync failed (the other device may have a new address).
+        let age = browser_since.elapsed();
+        if browser.is_some() && (age > Duration::from_secs(120) || (rediscover && age > Duration::from_secs(15))) {
+            drop(browser.take());
+            browser = crate::discovery::Browser::new().ok();
+            browser_since = Instant::now();
+            rediscover = false;
+        }
+        if let Some(b) = &browser {
+            let found = b.poll();
+            if !found.is_empty() {
+                let mut fresh = Config::load().unwrap_or_else(|_| cfg.clone());
+                if crate::peers::apply_discovered(&mut fresh, &found) {
+                    for d in found.iter().filter(|d| fresh.peers.iter().any(|p| p.id == d.id)) {
+                        log(format!("device {} at {}:{}", d.name, d.addr, d.port));
+                    }
+                    let _ = fresh.save();
+                    let _ = crate::peers::write_gitconfig(&fresh);
+                }
+            }
+        }
         if mtime(&cfg_path) != cfg_mtime {
             cfg_mtime = mtime(&cfg_path);
             if let Ok(c) = Config::load() {
@@ -526,6 +584,7 @@ pub fn daemon(serve: bool) -> Result<()> {
                 log(format!("configuration reloaded: {} vault(s)", cfg.vaults.len()));
             }
         }
+        update_server(&mut cfg, &mut server, &mut server_retry);
         let s = cfg.sync.clone();
         for vault in &cfg.vaults {
             let state = states.entry(vault.path.clone()).or_insert_with(|| {
@@ -574,6 +633,19 @@ pub fn daemon(serve: bool) -> Result<()> {
             if !(dirty || fetch_due) {
                 continue;
             }
+            // A paired device that does not answer: skip quickly instead of
+            // waiting for git's connect timeout, and look for its new address.
+            if let Some(addr) = peer_addr(&cfg, &vault.remote)
+                && !reachable(&addr)
+            {
+                if !state.failing {
+                    log(format!("[{}] {} not reachable at {addr} – waiting for it", vault.name, vault.remote.trim_start_matches(crate::peers::SCHEME).split('/').next().unwrap_or("")));
+                }
+                state.failing = true;
+                state.last_fetch = Some(Instant::now());
+                rediscover = true;
+                continue;
+            }
             match sync_once(vault, &device, Duration::ZERO) {
                 Ok(outcome) => {
                     if state.failing {
@@ -590,6 +662,7 @@ pub fn daemon(serve: bool) -> Result<()> {
                         log(format!("[{}] sync failed: {}", vault.name, first_line(&e.to_string())));
                     }
                     state.failing = true;
+                    rediscover = true;
                 }
             }
             state.last_fetch = Some(Instant::now());
@@ -605,4 +678,18 @@ pub fn daemon(serve: bool) -> Result<()> {
         }
         std::thread::sleep(Duration::from_secs(s.check_secs.max(1)));
     }
+}
+
+/// Current `host:port` of the paired device behind a `devcmd://` remote.
+fn peer_addr(cfg: &Config, remote: &str) -> Option<String> {
+    let slug = remote.strip_prefix(crate::peers::SCHEME)?.split('/').next()?;
+    cfg.peers.iter().find(|p| p.slug == slug).map(|p| p.addr.clone()).filter(|a| !a.is_empty())
+}
+
+fn reachable(addr: &str) -> bool {
+    use std::net::ToSocketAddrs;
+    addr.to_socket_addrs()
+        .ok()
+        .and_then(|mut a| a.next())
+        .is_some_and(|a| std::net::TcpStream::connect_timeout(&a, Duration::from_secs(1)).is_ok())
 }

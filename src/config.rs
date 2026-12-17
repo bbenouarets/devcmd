@@ -12,11 +12,20 @@ pub const DEFAULT_PORT: u16 = 9420;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// Settings for the local git server (`devcmd serve`).
+    /// Identity of this installation.
+    pub device: DeviceConfig,
+    /// Settings for the git server every installation runs.
     pub server: ServerConfig,
-    /// Settings of the vault sync service.
+    /// Settings of the vault sync.
     pub sync: SyncConfig,
-    /// Tokens for remote devcmd servers, keyed by `host:port`.
+    /// The background service.
+    pub service: ServiceConfig,
+    /// Remote builds for paired devices.
+    pub build: BuildConfig,
+    /// Devices linked with `devcmd pair`.
+    #[serde(rename = "peer")]
+    pub peers: Vec<Peer>,
+    /// Tokens for servers added manually with `devcmd login`, keyed by `host:port`.
     pub servers: BTreeMap<String, KnownServer>,
     /// Synchronised folders (Obsidian vaults).
     #[serde(rename = "vault")]
@@ -62,11 +71,61 @@ pub struct ServerConfig {
     pub token: Option<String>,
     /// Name announced on the network (defaults to the host name).
     pub name: Option<String>,
+    /// The background service runs this server (default). Every installation
+    /// is server and client at the same time.
+    pub serve: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServiceConfig {
+    /// Install the background service automatically on first use.
+    pub auto: bool,
+}
+
+impl Default for ServiceConfig {
+    fn default() -> Self {
+        Self { auto: true }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BuildConfig {
+    /// Paired devices may build, test and run projects here
+    /// (`devcmd builder on`). Off by default: it runs their code.
+    pub accept: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeviceConfig {
+    /// Stable random id; identifies this device to its peers even when its
+    /// name or IP address changes.
+    pub id: Option<String>,
+    /// Display name (defaults to the host name).
+    pub name: Option<String>,
+}
+
+/// A device linked with `devcmd pair`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Peer {
+    pub id: String,
+    pub name: String,
+    /// Host part of `devcmd://<slug>/…` remote URLs. Fixed at pairing time.
+    pub slug: String,
+    /// Token we present to the peer's server.
+    pub token: String,
+    /// Token the peer presents to our server.
+    pub grant: String,
+    /// Last known `host:port`, kept up to date via mDNS.
+    pub addr: String,
 }
 
 impl Default for ServerConfig {
     fn default() -> Self {
-        Self { root: None, port: DEFAULT_PORT, token: None, name: None }
+        Self { root: None, port: DEFAULT_PORT, token: None, name: None, serve: true }
     }
 }
 
@@ -119,17 +178,40 @@ impl Config {
         })
     }
 
-    /// Device name used in the sync history and conflict records.
+    /// Name of this device: in the network, on peers and in the sync history.
     pub fn device_name(&self) -> String {
         std::env::var("DEVCMD_DEVICE")
             .ok()
             .filter(|d| !d.is_empty())
+            .or_else(|| self.device.name.clone())
             .or_else(|| self.sync.device.clone())
+            .or_else(|| self.server.name.clone())
             .unwrap_or_else(crate::util::hostname)
     }
 
     pub fn server_name(&self) -> String {
-        self.server.name.clone().unwrap_or_else(crate::util::hostname)
+        self.device_name()
+    }
+
+    /// The device id, generated (and saved) on first use.
+    pub fn ensure_device_id(&mut self) -> Result<String> {
+        if let Some(id) = &self.device.id {
+            return Ok(id.clone());
+        }
+        let id = crate::util::random_token()[..12].to_string();
+        self.device.id = Some(id.clone());
+        self.save()?;
+        Ok(id)
+    }
+
+    /// Paired device by name, slug or id (case-insensitive).
+    pub fn peer(&self, spec: &str) -> Option<&Peer> {
+        self.peers.iter().find(|p| p.id == spec || p.slug.eq_ignore_ascii_case(spec) || p.name.eq_ignore_ascii_case(spec))
+    }
+
+    /// Base URL of our own server as used by this machine itself.
+    pub fn self_url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.server.port)
     }
 
     /// Returns the local server token, generating and saving one if necessary.
@@ -145,6 +227,9 @@ impl Config {
 
     /// Token for a remote server identified by `host:port`.
     pub fn token_for(&self, host_port: &str) -> Option<String> {
+        if let Some(p) = self.peers.iter().find(|p| p.addr == host_port) {
+            return Some(p.token.clone());
+        }
         if let Some(s) = self.servers.get(host_port) {
             return Some(s.token.clone());
         }

@@ -286,10 +286,6 @@ pub fn log(dir: &Path, all: bool, limit: usize) -> Result<Vec<LogLine>> {
         .collect())
 }
 
-pub fn show(dir: &Path, rev: &str) -> Result<String> {
-    run(dir, &["show", "--no-color", "--no-ext-diff", "--stat", "--patch", "--format=fuller", rev])
-}
-
 // ---------------------------------------------------------------- branches
 
 #[derive(Debug, Clone)]
@@ -474,7 +470,7 @@ pub fn share(dir: &Path, remote: &str, url: &str) -> Result<String> {
     } else {
         run(dir, &["remote", "add", remote, url])?;
     }
-    install_credential_helper(dir, url)?;
+    crate::peers::link_repo(dir, url)?;
     let mut out = run_verbose(dir, &["push", "--all", "-u", remote])?;
     if let Ok(t) = run_verbose(dir, &["push", "--tags", remote]) {
         out.push('\n');
@@ -483,12 +479,16 @@ pub fn share(dir: &Path, remote: &str, url: &str) -> Result<String> {
     Ok(out)
 }
 
+/// Clones `url`; `devcmd://` URLs are fetched from the peer's current address
+/// and keep the stable URL as `origin`.
 pub fn clone(url: &str, target: &Path) -> Result<String> {
+    let cfg = crate::config::Config::load()?;
+    let fetch_url = crate::peers::http_url(&cfg, url)?;
     let exe = std::env::current_exe()?;
     let exe = exe.to_string_lossy().replace('\'', "'\\''");
     let helper = format!("credential.helper=!'{exe}' credential");
     let out = Command::new("git")
-        .args(["-c", "credential.helper=", "-c", &helper, "clone", url])
+        .args(["-c", "credential.helper=", "-c", &helper, "clone", &fetch_url])
         .arg(target)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
@@ -497,7 +497,10 @@ pub fn clone(url: &str, target: &Path) -> Result<String> {
     if !out.status.success() {
         bail!("{text}");
     }
-    install_credential_helper(target, url)?;
+    if fetch_url != url {
+        run(target, &["remote", "set-url", "origin", url])?;
+    }
+    crate::peers::link_repo(target, url)?;
     Ok(text)
 }
 

@@ -19,11 +19,21 @@ const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "�
 pub fn draw(f: &mut Frame, app: &mut App) {
     app.hits.clear();
     app.list_areas.clear();
-    let [header, tabs, body, footer] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(3), Constraint::Length(1)]).areas(f.area());
+    let [header, _gap0, tabs, _rule, _gap, body, _gap2, footer] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(3),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(f.area());
 
     draw_header(f, app, header);
     draw_tabs(f, app, tabs);
-    let body = body.inner(ratatui::layout::Margin { horizontal: 0, vertical: 0 });
+    let body = body.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
     if app.repo.is_none() && app.tab.needs_repo() {
         draw_no_repo(f, app, body);
     } else {
@@ -40,27 +50,32 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_footer(f, app, footer);
     draw_toast(f, app, body);
 
-    if app.modal.is_some() {
+    if app.modal.is_some() || app.help {
+        // Dim everything behind the overlay.
+        let all = f.area();
+        f.buffer_mut().set_style(all, Style::new().fg(OVERLAY).add_modifier(Modifier::DIM));
         app.hits.clear();
-        draw_modal(f, app);
-    } else if app.help {
-        app.hits.clear();
-        draw_help(f, app);
+        if app.modal.is_some() {
+            draw_modal(f, app);
+        } else {
+            draw_help(f, app);
+        }
     }
 }
 
 // ---------------------------------------------------------------- chrome
 
 fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
-    let mut left = vec![Span::styled(" ◆ devcmd ", pill(ACCENT)), Span::raw(" ")];
+    f.buffer_mut().set_style(area, Style::new().bg(MANTLE));
+    let mut left = vec![Span::styled(" ◆ devcmd ", pill(ACCENT)), Span::styled("  ", Style::new())];
     if app.repo.is_some() {
         left.push(Span::styled(app.repo_name.clone(), bold(TEXT)));
-        left.push(Span::styled("  on ", subtle()));
+        left.push(Span::styled("  ", subtle()));
         let branch = if app.status.branch.is_empty() { "…".to_string() } else { app.status.branch.clone() };
-        left.push(Span::styled(branch, bold(MAUVE)));
+        left.push(Span::styled(format!(" {branch}"), bold(MAUVE)));
         match &app.status.upstream {
             Some(u) => {
-                left.push(Span::styled(format!("  {u}"), subtle()));
+                left.push(Span::styled(format!("  → {u}"), subtle()));
                 if app.status.ahead > 0 {
                     left.push(Span::styled(format!(" ↑{}", app.status.ahead), bold(GREEN)));
                 }
@@ -90,7 +105,8 @@ fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
     if let Some(s) = &app.server {
         right.push(Span::styled(format!(" ● serving :{} ", s.options.port), pill(GREEN)));
     }
-    if !right.is_empty() {
+    right.push(Span::raw(" "));
+    if right.len() > 1 {
         let total: u16 = right.iter().map(|s| s.content.chars().count() as u16).sum();
         if !app.conflicts.is_empty() {
             let w = right[0].content.chars().count() as u16;
@@ -111,48 +127,56 @@ fn draw_tabs(f: &mut Frame, app: &mut App, area: Rect) {
             Tab::Worktrees if app.worktrees.len() > 1 => format!(" {}", app.worktrees.len()),
             _ => String::new(),
         };
-        let label = format!(" {} {}{} ", i + 1, tab.title(), badge);
-        let w = label.chars().count() as u16;
-        if *tab == app.tab {
-            spans.push(Span::styled(label, pill(ACCENT)));
-        } else {
-            spans.push(Span::styled(format!(" {}", i + 1), Style::new().fg(ACCENT)));
-            spans.push(Span::styled(format!(" {}", tab.title()), Style::new().fg(TEXT)));
-            spans.push(Span::styled(format!("{badge} "), Style::new().fg(YELLOW)));
-        }
+        let active = *tab == app.tab;
+        let bg = Style::new();
+        let parts = [
+            Span::styled(format!("  {} ", i + 1), bg.fg(if active { ACCENT } else { OVERLAY })),
+            Span::styled(tab.title().to_string(), if active { bg.fg(TEXT).add_modifier(Modifier::BOLD) } else { bg.fg(SUBTLE) }),
+            Span::styled(format!("{badge}  "), bg.fg(if *tab == Tab::Sync { PEACH } else { YELLOW }).add_modifier(Modifier::BOLD)),
+        ];
+        let w: u16 = parts.iter().map(|p| p.content.chars().count() as u16).sum();
+        spans.extend(parts);
         app.hits.push((Rect::new(x, area.y, w, 1), Hit::Tab(*tab)));
-        x += w + 1;
-        spans.push(Span::raw(" "));
+        x += w;
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
+    // Rule separating the tab bar from the content, accented below the active tab.
+    let rule = Rect::new(area.x, area.y + 1, area.width, 1).intersection(f.area());
+    f.render_widget(Paragraph::new(Line::styled("─".repeat(rule.width as usize), Style::new().fg(BORDER))), rule);
+    if let Some((r, _)) = app.hits.iter().find(|(_, h)| matches!(h, Hit::Tab(t) if *t == app.tab)) {
+        let line = Rect::new(r.x, rule.y, r.width, 1).intersection(rule);
+        f.render_widget(Paragraph::new(Line::styled("━".repeat(line.width as usize), Style::new().fg(ACCENT))), line);
+    }
 }
 
 fn draw_footer(f: &mut Frame, app: &mut App, area: Rect) {
+    f.buffer_mut().set_style(area, Style::new().bg(MANTLE));
+    let key_style = Style::new().bg(SELECTION).fg(ACCENT).add_modifier(Modifier::BOLD);
     let mut spans = vec![Span::raw(" ")];
     let mut x = area.x + 1;
-    let right_w = 18u16;
+    let right_w = 20u16;
     for h in app.hints() {
-        let w = (h.key.chars().count() + h.label.chars().count() + 4) as u16;
+        let w = (h.key.chars().count() + h.label.chars().count() + 3) as u16;
         if x + w > area.right().saturating_sub(right_w) {
             break;
         }
-        spans.push(Span::styled(format!(" {} ", h.key), Style::new().bg(SELECTION).fg(ACCENT).add_modifier(Modifier::BOLD)));
-        spans.push(Span::styled(format!(" {}  ", h.label), subtle()));
+        spans.push(Span::styled(format!(" {} ", h.key), key_style));
+        spans.push(Span::styled(format!(" {}", h.label), subtle()));
         app.hits.push((Rect::new(x, area.y, w, 1), Hit::Key(h.code, h.mods)));
-        x += w + 1;
-        spans.push(Span::raw(""));
+        spans.push(Span::raw("   "));
+        x += w + 3;
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
     let right = Line::from(vec![
-        Span::styled(" ? ", Style::new().bg(SELECTION).fg(ACCENT).add_modifier(Modifier::BOLD)),
-        Span::styled(" help ", subtle()),
-        Span::styled(" q ", Style::new().bg(SELECTION).fg(ACCENT).add_modifier(Modifier::BOLD)),
+        Span::styled(" ? ", key_style),
+        Span::styled(" help  ", subtle()),
+        Span::styled(" q ", key_style),
         Span::styled(" quit ", subtle()),
     ]);
     let r = Rect::new(area.right().saturating_sub(right_w), area.y, right_w, 1);
     f.render_widget(Paragraph::new(right).alignment(Alignment::Right), r);
-    app.hits.push((Rect::new(r.x + 2, r.y, 8, 1), Hit::Key(KeyCode::Char('?'), KeyModifiers::NONE)));
-    app.hits.push((Rect::new(r.x + 10, r.y, 8, 1), Hit::Key(KeyCode::Char('q'), KeyModifiers::NONE)));
+    app.hits.push((Rect::new(r.x + 2, r.y, 9, 1), Hit::Key(KeyCode::Char('?'), KeyModifiers::NONE)));
+    app.hits.push((Rect::new(r.x + 11, r.y, 9, 1), Hit::Key(KeyCode::Char('q'), KeyModifiers::NONE)));
 }
 
 fn draw_toast(f: &mut Frame, app: &App, body: Rect) {
@@ -166,7 +190,7 @@ fn draw_toast(f: &mut Frame, app: &App, body: Rect) {
     let max_w = (body.width * 2 / 3).max(20);
     let w = (text.chars().count() as u16 + 6).min(max_w);
     let lines = ((text.chars().count() as u16 + 3) / (w.saturating_sub(4)).max(1) + 1).min(4);
-    let area = Rect::new(body.right().saturating_sub(w + 1), body.bottom().saturating_sub(lines + 2), w, lines + 2);
+    let area = Rect::new(body.right().saturating_sub(w), body.bottom().saturating_sub(lines + 2), w, lines + 2);
     f.render_widget(Clear, area);
     let block = Block::bordered().border_type(BorderType::Rounded).border_style(Style::new().fg(color));
     let p = Paragraph::new(Line::from(vec![Span::styled(format!("{icon} "), bold(color)), Span::styled(text, theme::text())])).wrap(Wrap { trim: true }).block(block);
@@ -178,13 +202,13 @@ fn pane_block(title: impl Into<Line<'static>>, focused: bool) -> Block<'static> 
         .border_type(BorderType::Rounded)
         .border_style(theme::border(focused))
         .title(title.into())
-        .padding(Padding::horizontal(0))
+        .padding(Padding::horizontal(1))
 }
 
 fn title_line(text: &str, extra: Option<String>, focused: bool) -> Line<'static> {
     let mut spans = vec![Span::styled(format!(" {text} "), theme::title(focused))];
     if let Some(e) = extra {
-        spans.push(Span::styled(format!("{e} "), subtle()));
+        spans.push(Span::styled(format!("· {e} "), Style::new().fg(OVERLAY)));
     }
     Line::from(spans)
 }
@@ -193,7 +217,7 @@ fn title_line(text: &str, extra: Option<String>, focused: bool) -> Line<'static>
 fn split(area: Rect, list_pct: u16) -> (Rect, Rect) {
     let dir = if area.width >= 100 { Direction::Horizontal } else { Direction::Vertical };
     let pct = if dir == Direction::Vertical { 40 } else { list_pct };
-    let [a, b] = Layout::default().direction(dir).constraints([Constraint::Percentage(pct), Constraint::Percentage(100 - pct)]).areas(area);
+    let [a, b] = Layout::default().direction(dir).spacing(1).constraints([Constraint::Percentage(pct), Constraint::Percentage(100 - pct)]).areas(area);
     (a, b)
 }
 
@@ -201,14 +225,16 @@ fn split(area: Rect, list_pct: u16) -> (Rect, Rect) {
 fn render_list(f: &mut Frame, app: &mut App, id: ListId, area: Rect, block: Block<'static>, items: Vec<ListItem<'static>>, focused: bool, empty: &str) {
     let inner = block.inner(area);
     if items.is_empty() {
-        f.render_widget(Paragraph::new(Line::styled(format!(" {empty}"), subtle())).block(block), area);
+        let msg = vec![Line::raw(""), Line::styled(empty.to_string(), subtle())];
+        f.render_widget(Paragraph::new(msg).alignment(Alignment::Center).wrap(Wrap { trim: true }).block(block), area);
         app.hits.push((inner, Hit::List(id)));
         return;
     }
     let list = List::new(items)
         .block(block)
         .highlight_style(if focused { selected() } else { Style::new().bg(SELECTION) })
-        .highlight_symbol(if focused { "▌" } else { " " })
+        .highlight_symbol(Line::styled(if focused { "▌ " } else { "  " }, Style::new().fg(ACCENT)))
+        .highlight_spacing(ratatui::widgets::HighlightSpacing::Always)
         .scroll_padding(2);
     let pane = app.pane_mut(id);
     f.render_stateful_widget(list, area, &mut pane.state);
@@ -228,8 +254,17 @@ fn render_list(f: &mut Frame, app: &mut App, id: ListId, area: Rect, block: Bloc
 fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
     let focused = app.focus == Focus::Detail;
     let total = app.detail.lines.len();
-    let extra = (total > 0).then(|| format!("{total} lines"));
-    let block = pane_block(title_line(&app.detail.title, extra, focused), focused).padding(Padding::left(1));
+    let mut title = title_line(&app.detail.title, None, focused);
+    if let Some(st) = app.detail.stats {
+        title.spans.push(Span::styled(format!("+{}", st.added), bold(GREEN)));
+        title.spans.push(Span::styled(format!(" −{} ", st.removed), bold(RED)));
+    }
+    let block = pane_block(title, focused).padding(Padding::new(1, 1, 0, 0));
+    let block = if total > 0 && !app.detail.wrap {
+        block.title_bottom(Line::styled(format!(" {total} lines "), Style::new().fg(OVERLAY)).right_aligned())
+    } else {
+        block
+    };
     let inner = block.inner(area);
     app.detail.height = inner.height as usize;
     let total = if app.detail.wrap {
@@ -247,6 +282,13 @@ fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
     } else {
         let end = (start + inner.height as usize).min(total);
         let visible: Vec<Line> = app.detail.lines[start..end].to_vec();
+        // Tinted rows (added/removed lines, banners) span the whole pane width.
+        let row = Rect { x: inner.x.saturating_sub(1), width: inner.width + 2, ..inner };
+        for (i, l) in visible.iter().enumerate() {
+            if let Some(bg) = l.style.bg {
+                f.buffer_mut().set_style(Rect { y: row.y + i as u16, height: 1, ..row }, Style::new().bg(bg));
+            }
+        }
         f.render_widget(Paragraph::new(visible).block(block), area);
     }
     if total > inner.height as usize {
@@ -297,11 +339,12 @@ fn draw_status(f: &mut Frame, app: &mut App, area: Rect) {
                     Section::Unstaged => YELLOW,
                     Section::Untracked => TEAL,
                 };
-                ListItem::new(Line::from(vec![Span::styled(format!(" {} ", section.title().to_uppercase()), bold(color)), Span::styled(format!("{n}"), subtle())]))
+                ListItem::new(Line::from(vec![Span::styled(section.title().to_uppercase(), bold(color)), Span::styled(format!("  {n}"), Style::new().fg(OVERLAY))]))
             }
+            StatusRow::Spacer => ListItem::new(Line::raw("")),
             StatusRow::File(i) => {
                 let file = &app.status.files[*i];
-                let mut spans = vec![Span::styled(format!("  {} ", file.code), bold(status_color(file.code)))];
+                let mut spans = vec![Span::styled(format!("{} ", file.code), bold(status_color(file.code)))];
                 if let Some(orig) = &file.orig_path {
                     spans.push(Span::styled(format!("{orig} → "), subtle()));
                 }
@@ -329,16 +372,7 @@ fn draw_log(f: &mut Frame, app: &mut App, area: Rect) {
                 spans.push(Span::styled(format!("{} ", c.hash), Style::new().fg(YELLOW)));
                 if !c.refs.is_empty() {
                     for r in c.refs.split(", ") {
-                        let (txt, color) = if let Some(b) = r.strip_prefix("HEAD -> ") {
-                            (format!("◉ {b}"), GREEN)
-                        } else if let Some(t) = r.strip_prefix("tag: ") {
-                            (format!("⚑ {t}"), PEACH)
-                        } else if r.contains('/') {
-                            (r.to_string(), MAUVE)
-                        } else {
-                            (r.to_string(), GREEN)
-                        };
-                        spans.push(Span::styled(format!("[{txt}]"), bold(color)));
+                        spans.extend(highlight::ref_chip(r));
                         spans.push(Span::raw(" "));
                     }
                 }
@@ -361,13 +395,13 @@ fn draw_branches(f: &mut Frame, app: &mut App, area: Rect) {
     for b in &app.branches {
         let mut spans = Vec::new();
         if b.current {
-            spans.push(Span::styled(" ● ", bold(GREEN)));
+            spans.push(Span::styled("● ", bold(GREEN)));
             spans.push(Span::styled(b.name.clone(), bold(GREEN)));
         } else if b.remote {
-            spans.push(Span::styled("   ", subtle()));
+            spans.push(Span::styled("  ", subtle()));
             spans.push(Span::styled(b.name.clone(), Style::new().fg(MAUVE)));
         } else {
-            spans.push(Span::raw("   "));
+            spans.push(Span::raw("  "));
             spans.push(Span::styled(b.name.clone(), theme::text()));
         }
         if !b.track.is_empty() {
@@ -378,7 +412,7 @@ fn draw_branches(f: &mut Frame, app: &mut App, area: Rect) {
             spans.push(Span::styled(" ⌂ worktree", Style::new().fg(TEAL)));
         }
         spans.push(Span::styled(format!("  {}", b.date), subtle()));
-        spans.push(Span::styled(format!("  {}", b.subject), Style::new().fg(BORDER)));
+        spans.push(Span::styled(format!("  {}", b.subject), Style::new().fg(OVERLAY)));
         items.push(ListItem::new(Line::from(spans)));
     }
     let local = app.branches.iter().filter(|b| !b.remote).count();
@@ -403,7 +437,7 @@ fn draw_worktrees(f: &mut Frame, app: &mut App, area: Rect) {
             };
             let current = app.repo.as_ref().is_some_and(|r| r.to_string_lossy() == w.path);
             let mut spans = vec![
-                Span::styled(if current { " ● " } else { "   " }, bold(GREEN)),
+                Span::styled(if current { "● " } else { "  " }, bold(GREEN)),
                 Span::styled(format!("{branch:<20}"), if current { bold(GREEN) } else { bold(TEXT) }),
                 Span::styled(format!(" {} ", w.head), Style::new().fg(YELLOW)),
                 Span::styled(path, subtle()),
@@ -433,7 +467,7 @@ fn draw_stash(f: &mut Frame, app: &mut App, area: Rect) {
         .iter()
         .map(|s| {
             ListItem::new(Line::from(vec![
-                Span::styled(format!(" {} ", s.reference), Style::new().fg(YELLOW)),
+                Span::styled(format!("{}  ", s.reference), Style::new().fg(YELLOW)),
                 Span::styled(s.message.clone(), theme::text()),
                 Span::styled(format!("  {}", s.date), subtle()),
             ]))
@@ -456,59 +490,69 @@ fn ago(ts: u64) -> String {
 }
 
 fn draw_server(f: &mut Frame, app: &mut App, area: Rect) {
-    let [top, mid, bottom] = Layout::vertical([Constraint::Length(6), Constraint::Min(5), Constraint::Length(8)]).areas(area);
+    let [top, mid, bottom] = Layout::vertical([Constraint::Length(7), Constraint::Min(5), Constraint::Length(7)]).spacing(1).areas(area);
 
-    // Local server card.
+    // This device: always server and client.
     let running = app.server_running();
-    let token = app.cfg.server.token.clone().unwrap_or_else(|| "(generated on first start)".into());
-    let token_shown = if app.show_token || app.cfg.server.token.is_none() { token } else { "•".repeat(16) + "  (t: show · y: copy)" };
-    let urls = app.server.as_ref().map(|s| s.urls().join("   ")).unwrap_or_else(|| format!("port {}", app.cfg.server.port));
-    let state = if running { Span::styled(" ● RUNNING ", pill(GREEN)) } else { Span::styled(" ○ STOPPED ", Style::new().bg(SELECTION).fg(SUBTLE).add_modifier(Modifier::BOLD)) };
-    let lines = vec![
-        Line::from(vec![state, Span::styled(format!("  {}", app.cfg.server_name()), bold(TEXT)), Span::styled(format!("   {urls}"), Style::new().fg(ACCENT))]),
-        Line::from(vec![Span::styled(" root   ", subtle()), Span::styled(app.cfg.repo_root().display().to_string(), theme::text())]),
-        Line::from(vec![Span::styled(" token  ", subtle()), Span::styled(token_shown, Style::new().fg(YELLOW))]),
+    let addr = crate::util::primary_ip().map(|ip| format!("{ip}:{}", app.cfg.server.port)).unwrap_or_else(|| format!("port {}", app.cfg.server.port));
+    let state = if app.server_external {
+        Span::styled(" ● ONLINE · background service ", pill(GREEN))
+    } else if app.server.is_some() {
+        Span::styled(" ● ONLINE · while the TUI is open ", pill(YELLOW))
+    } else {
+        Span::styled(" ○ OFFLINE ", Style::new().bg(SELECTION).fg(SUBTLE).add_modifier(Modifier::BOLD))
+    };
+    let paired = app.cfg.peers.len();
+    let key = |k: &str| Span::styled(format!(" {k} "), Style::new().bg(SELECTION).fg(ACCENT).add_modifier(Modifier::BOLD));
+    let mut lines = vec![
+        Line::from(vec![state, Span::styled(format!("  {}", app.cfg.device_name()), bold(TEXT)), Span::styled(format!("   {addr}"), subtle())]),
+        Line::raw(""),
         Line::from(vec![
-            Span::styled(" ", subtle()),
-            Span::styled(if running { "Other machines: devcmd login <url> <token>, then devcmd clone <name>/<repo>" } else { "Press s to serve your repositories to the local network" }, subtle()),
+            Span::styled(format!("{paired} paired device{}", if paired == 1 { "" } else { "s" }), theme::text()),
+            Span::styled("   ·   repositories and vaults of this device are reachable for them", subtle()),
         ]),
+        Line::from(vec![key("p"), Span::styled(" pair a new device   ", subtle()), key("j"), Span::styled(" enter the code shown on another device", subtle())]),
     ];
-    let block = pane_block(title_line("Local git server", None, false), false);
+    if app.server.is_some() {
+        lines.push(Line::styled("Background service not running – devcmd service install keeps this device reachable", Style::new().fg(YELLOW)));
+    }
+    let block = pane_block(title_line("This device", None, false), false);
     f.render_widget(Paragraph::new(lines).block(block), top);
 
-    // Servers and repositories.
-    let [servers_area, repos_area] = Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)]).areas(mid);
+    // Devices and their repositories.
+    let [servers_area, repos_area] = Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)]).spacing(1).areas(mid);
     let focused = app.focus == Focus::List;
     let items: Vec<ListItem> = app
         .servers
         .iter()
         .map(|s| {
-            let dot = if s.local {
-                if running { Span::styled(" ● ", bold(GREEN)) } else { Span::styled(" ○ ", subtle()) }
+            let (dot, note) = if s.local {
+                (if running { Span::styled("● ", bold(GREEN)) } else { Span::styled("○ ", subtle()) }, Span::styled("  this device", Style::new().fg(ACCENT)))
+            } else if s.paired() {
+                if s.online {
+                    (Span::styled("● ", bold(GREEN)), Span::styled("  paired · online", Style::new().fg(GREEN)))
+                } else {
+                    (Span::styled("○ ", subtle()), Span::styled("  paired · not seen", subtle()))
+                }
+            } else if s.id.is_empty() {
+                (Span::styled("◆ ", Style::new().fg(MAUVE)), Span::styled("  manual login", subtle()))
             } else {
-                Span::styled(" ◆ ", Style::new().fg(ACCENT))
+                (Span::styled("◆ ", Style::new().fg(PEACH)), Span::styled("  nearby · not paired", Style::new().fg(PEACH)))
             };
-            let access = if s.local || !s.auth {
-                Span::raw("")
-            } else if s.has_token {
-                Span::styled("  ✓ token", Style::new().fg(GREEN))
-            } else {
-                Span::styled("  🔒 L: login", Style::new().fg(PEACH))
-            };
-            ListItem::new(Line::from(vec![dot, Span::styled(s.name.clone(), bold(TEXT)), Span::styled(format!("  {}", s.url.trim_start_matches("http://")), subtle()), access]))
+            ListItem::new(Line::from(vec![dot, Span::styled(s.name.clone(), bold(TEXT)), note]))
         })
         .collect();
     let scanning = app.jobs.iter().any(|j| j == "scan");
-    let extra = Some(if scanning { "scanning…".into() } else { format!("{} found", app.servers.len()) });
-    let block = pane_block(title_line("Servers", extra, focused), focused);
-    render_list(f, app, ListId::Servers, servers_area, block, items, focused, "No servers");
+    let extra = Some(if scanning { "scanning…".into() } else { format!("{paired} paired") });
+    let block = pane_block(title_line("Devices", extra, focused), focused);
+    render_list(f, app, ListId::Servers, servers_area, block, items, focused, "No devices");
 
     let rfocused = app.focus == Focus::Detail;
     let items: Vec<ListItem> = app
         .remote_repos
         .iter()
         .map(|r| {
-            let mut spans = vec![Span::styled(format!(" {}", r.name), bold(TEXT))];
+            let mut spans = vec![Span::styled(r.name.clone(), bold(TEXT))];
             if let Some(h) = &r.head {
                 spans.push(Span::styled(format!("  {h}"), Style::new().fg(MAUVE)));
             }
@@ -525,9 +569,10 @@ fn draw_server(f: &mut Frame, app: &mut App, area: Rect) {
     let empty = match (&app.remote_error, loading) {
         (_, true) => "loading…".to_string(),
         (Some(e), _) => format!("✗ {e}"),
+        (None, _) if app.selected_server().is_some_and(|s| !s.local && !s.paired() && !s.id.is_empty()) => "Not paired yet – press p here and enter the code there (or j for a code shown there)".to_string(),
         (None, _) => "No repositories yet – press S to share the current one".to_string(),
     };
-    let title = app.selected_server().map(|s| format!("Repositories · {}", s.name.trim_end_matches(" (this machine)"))).unwrap_or_else(|| "Repositories".into());
+    let title = app.selected_server().map(|s| format!("Repositories · {}", s.name)).unwrap_or_else(|| "Repositories".into());
     let block = pane_block(title_line(&title, Some("⏎/c clone".into()), rfocused), rfocused);
     render_list(f, app, ListId::Repos, repos_area, block, items, rfocused, &empty);
 
@@ -537,18 +582,18 @@ fn draw_server(f: &mut Frame, app: &mut App, area: Rect) {
         let h = bottom.height.saturating_sub(2) as usize;
         l.iter().rev().take(h).rev().map(|s| activity_line(s)).collect()
     };
-    let log = if log.is_empty() { vec![Line::styled(" No activity yet", subtle())] } else { log };
+    let log = if log.is_empty() { vec![Line::styled("No activity yet", subtle())] } else { log };
     f.render_widget(Paragraph::new(log).block(pane_block(title_line("Activity", None, false), false)), bottom);
 }
 
 fn draw_sync(f: &mut Frame, app: &mut App, area: Rect) {
     let card_h = (app.vaults.len().clamp(1, 4) + 2) as u16;
-    let [top, rest] = Layout::vertical([Constraint::Length(card_h), Constraint::Min(4)]).areas(area);
+    let [top, rest] = Layout::vertical([Constraint::Length(card_h), Constraint::Min(4)]).spacing(1).areas(area);
 
     let mut lines = Vec::new();
     if app.vaults.is_empty() {
         lines.push(Line::from(vec![
-            Span::styled(" No vaults synced yet. ", theme::text()),
+            Span::styled("No vaults synced yet.  ", theme::text()),
             Span::styled("devcmd vault add <path> [--server <host>]", Style::new().fg(ACCENT)),
         ]));
     }
@@ -565,8 +610,9 @@ fn draw_sync(f: &mut Frame, app: &mut App, area: Rect) {
             format!("synced {d} {h}")
         });
         let mut spans = vec![
-            Span::styled(format!(" {icon} "), bold(color)),
+            Span::styled(format!("{icon} "), bold(color)),
             Span::styled(format!("{:<16}", v.name), bold(TEXT)),
+            Span::styled(format!("⇄ {:<20}", vault_server(app, &v.remote)), Style::new().fg(ACCENT)),
             Span::styled(format!(" {}", last.unwrap_or_else(|| "never synced".into())), subtle()),
         ];
         if open > 0 {
@@ -588,7 +634,7 @@ fn draw_sync(f: &mut Frame, app: &mut App, area: Rect) {
         .conflicts
         .iter()
         .map(|(v, c)| {
-            let mut spans = vec![Span::styled(" ▲ ", bold(PEACH))];
+            let mut spans = vec![Span::styled("▲ ", bold(PEACH))];
             spans.extend(path_spans(&c.path));
             spans.push(Span::styled(format!("  {} · {} ↔ {}", v.name, c.current_device, c.other_device), subtle()));
             ListItem::new(Line::from(spans))
@@ -597,6 +643,16 @@ fn draw_sync(f: &mut Frame, app: &mut App, area: Rect) {
     let block = pane_block(title_line("Conflicts", Some(format!("{}", app.conflicts.len())), focused), focused);
     render_list(f, app, ListId::Conflicts, list_area, block, items, focused, "✓ No conflicts – everything is in sync");
     draw_detail(f, app, detail_area);
+}
+
+/// Which server a vault syncs with: this machine or the name of another one.
+fn vault_server(app: &App, remote: &str) -> String {
+    let Some(hp) = crate::util::host_port(remote) else { return "?".into() };
+    let (host, port) = hp.rsplit_once(':').unwrap_or((hp.as_str(), ""));
+    if crate::util::is_local_host(host) && port == app.cfg.server.port.to_string() {
+        return "this machine".into();
+    }
+    app.cfg.servers.get(&hp).and_then(|k| k.name.clone()).map(|n| format!("{n} ({host})")).unwrap_or(hp)
 }
 
 fn activity_line(s: &str) -> Line<'static> {
@@ -610,7 +666,7 @@ fn activity_line(s: &str) -> Line<'static> {
     } else {
         TEXT
     };
-    Line::from(vec![Span::styled(format!(" {time} "), subtle()), Span::styled(msg.to_string(), Style::new().fg(color))])
+    Line::from(vec![Span::styled(format!("{time}  "), subtle()), Span::styled(msg.to_string(), Style::new().fg(color))])
 }
 
 // ---------------------------------------------------------------- overlays
@@ -636,7 +692,7 @@ fn modal_block(title: &str, color: ratatui::style::Color) -> Block<'static> {
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(color))
         .title(Line::styled(format!(" {title} "), bold(color)))
-        .padding(Padding::horizontal(1))
+        .padding(Padding::new(2, 2, 1, 0))
 }
 
 fn draw_modal(f: &mut Frame, app: &mut App) {
@@ -648,7 +704,7 @@ fn draw_modal(f: &mut Frame, app: &mut App) {
     match &mut modal {
         Modal::Confirm { title, message, danger, .. } => {
             let color = if *danger { RED } else { ACCENT };
-            let area = centered(screen, 64, 8);
+            let area = centered(screen, 68, 10);
             f.render_widget(Clear, area);
             let block = modal_block(title, color);
             let inner = block.inner(area);
@@ -662,7 +718,7 @@ fn draw_modal(f: &mut Frame, app: &mut App) {
             f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(inner.x, y, inner.width, 1));
         }
         Modal::Input { title, editor, hint, .. } => {
-            let area = centered(screen, 72, 8);
+            let area = centered(screen, 76, 10);
             f.render_widget(Clear, area);
             let block = modal_block(title, ACCENT);
             let inner = block.inner(area);
@@ -683,7 +739,7 @@ fn draw_modal(f: &mut Frame, app: &mut App) {
             f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(inner.x, y, inner.width, 1));
         }
         Modal::Commit { editor, amend } => {
-            let area = centered(screen, 80, 18);
+            let area = centered(screen, 84, 20);
             f.render_widget(Clear, area);
             let block = modal_block(if *amend { "Amend last commit" } else { "Commit" }, if *amend { PEACH } else { GREEN });
             let inner = block.inner(area);
@@ -715,6 +771,34 @@ fn draw_modal(f: &mut Frame, app: &mut App) {
             button(app, &mut spans, &mut x, y, "esc", "Cancel", KeyCode::Esc, KeyModifiers::NONE, SUBTLE);
             f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(inner.x, y, inner.width, 1));
         }
+        Modal::Pairing { code, .. } => {
+            let area = centered(screen, 60, 14);
+            f.render_widget(Clear, area);
+            let block = modal_block("Pair a device", ACCENT);
+            let inner = block.inner(area);
+            f.render_widget(block, area);
+            let left = crate::peers::pairing_secs_left().unwrap_or(0);
+            let big = crate::peers::format_code(code).chars().map(|c| if c == ' ' { "   ".to_string() } else { format!("{c} ") }).collect::<String>();
+            let lines = vec![
+                Line::styled(format!("Pairing code of {}", app.cfg.device_name()), subtle()),
+                Line::raw(""),
+                Line::styled(big.trim_end().to_string(), bold(ACCENT)).centered(),
+                Line::raw(""),
+                Line::from(vec![Span::styled("On the other device:  ", subtle()), Span::styled(format!("devcmd pair {code}"), bold(TEXT))]),
+                Line::styled("or press j in its Devices tab and enter the code.", subtle()),
+                Line::raw(""),
+                Line::from(vec![
+                    Span::styled(format!("{} ", SPINNER[app.spinner % SPINNER.len()]), Style::new().fg(YELLOW)),
+                    Span::styled(format!("waiting… {}:{:02} left", left / 60, left % 60), subtle()),
+                ]),
+            ];
+            f.render_widget(Paragraph::new(lines), Rect { height: inner.height.saturating_sub(1), ..inner });
+            let y = inner.bottom() - 1;
+            let mut spans = Vec::new();
+            let mut x = inner.x;
+            button(app, &mut spans, &mut x, y, "esc", "Cancel", KeyCode::Esc, KeyModifiers::NONE, SUBTLE);
+            f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(inner.x, y, inner.width, 1));
+        }
         Modal::Output { title, lines, scroll } => {
             let area = centered(screen, screen.width.saturating_sub(10).min(110), (lines.len() as u16 + 4).min(screen.height.saturating_sub(4)).max(8));
             f.render_widget(Clear, area);
@@ -730,14 +814,14 @@ fn draw_modal(f: &mut Frame, app: &mut App) {
 }
 
 fn draw_help(f: &mut Frame, app: &mut App) {
-    let area = centered(f.area(), 84, 30);
+    let area = centered(f.area(), 92, 30);
     f.render_widget(Clear, area);
     let block = modal_block("Keyboard & mouse", ACCENT).title_bottom(Line::styled(" any key or click closes ", subtle()).right_aligned());
     let inner = block.inner(area);
     f.render_widget(block, area);
-    let [left, right] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(inner);
+    let [left, right] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).spacing(2).areas(inner);
 
-    let row = |k: &str, d: &str| Line::from(vec![Span::styled(format!("{k:>12} "), bold(ACCENT)), Span::styled(d.to_string(), theme::text())]);
+    let row = |k: &str, d: &str| Line::from(vec![Span::styled(format!("{k:>9}  "), bold(ACCENT)), Span::styled(d.to_string(), theme::text())]);
     let head = |t: &str| Line::styled(t.to_string(), bold(MAUVE));
     let global = vec![
         head("Navigation"),
@@ -770,7 +854,7 @@ fn draw_help(f: &mut Frame, app: &mut App) {
         Tab::Status => &[("X", ""), ("D", "discard everything"), ("", ""), ("Commit dialog", ""), ("ctrl+s", "commit"), ("alt+⏎", "commit"), ("ctrl+a", "toggle amend"), ("esc", "close (keeps draft)")],
         Tab::Branches => &[("X", "force delete")],
         Tab::Worktrees => &[("X", "force remove"), ("", ""), ("exit", "leave shell → back here")],
-        Tab::Server => &[("⏎", "show repos / clone"), ("y", "copy token")],
+        Tab::Server => &[("⏎", "show repos / clone"), ("", ""), ("Pairing", ""), ("p", "show a code here"), ("j", "enter a code from there"), ("u", "unpair")],
         Tab::Sync => &[("⏎", "merge in editor"), ("J/K", "scroll diff"), ("", ""), ("Versions", ""), ("current", "version in the vault now"), ("other", "version set aside"), ("both", "other saved next to the note")],
         _ => &[],
     };

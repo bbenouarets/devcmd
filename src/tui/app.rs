@@ -45,7 +45,7 @@ impl Tab {
             Tab::Branches => "Branches",
             Tab::Worktrees => "Worktrees",
             Tab::Stash => "Stash",
-            Tab::Server => "Server",
+            Tab::Server => "Devices",
             Tab::Sync => "Sync",
         }
     }
@@ -121,6 +121,8 @@ impl Pane {
 pub enum StatusRow {
     Header(Section, usize),
     File(usize),
+    /// Blank row between sections.
+    Spacer,
 }
 
 #[derive(Default)]
@@ -133,6 +135,8 @@ pub struct Detail {
     /// Wrap long lines (prose); `rows` then holds the rendered row count.
     pub wrap: bool,
     pub rows: usize,
+    /// Added/removed line counts shown in the pane title.
+    pub stats: Option<highlight::DiffStats>,
 }
 
 impl Detail {
@@ -150,6 +154,18 @@ pub struct ServerEntry {
     pub local: bool,
     pub auth: bool,
     pub has_token: bool,
+    /// Paired device: its slug for `devcmd://` URLs.
+    pub slug: Option<String>,
+    /// Device id (paired or nearby devices).
+    pub id: String,
+    /// Seen in the network recently.
+    pub online: bool,
+}
+
+impl ServerEntry {
+    pub fn paired(&self) -> bool {
+        self.slug.is_some()
+    }
 }
 
 pub enum InputAction {
@@ -159,6 +175,7 @@ pub enum InputAction {
     WorktreePath { branch: String },
     StashSave,
     Login { url: String },
+    PairCode,
     Share { url: String },
     ClonePath { url: String },
 }
@@ -177,6 +194,7 @@ pub enum ConfirmAction {
     TakeOther(Box<(VaultConfig, Conflict)>),
     Revert(String),
     GitInit,
+    Unpair { id: String, name: String },
 }
 
 pub enum Modal {
@@ -184,6 +202,8 @@ pub enum Modal {
     Confirm { title: String, message: String, action: ConfirmAction, danger: bool },
     Commit { editor: Editor, amend: bool },
     Output { title: String, lines: Vec<Line<'static>>, scroll: usize },
+    /// This device shows a pairing code and waits for the other device.
+    Pairing { code: String, known: Vec<String> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,6 +231,7 @@ pub enum JobResult {
     Failed(String),
     Discovered(Vec<Discovered>),
     RemoteRepos { url: String, result: Result<Vec<RepoInfo>, String> },
+    Paired(Result<String, String>),
 }
 
 pub struct Hint {
@@ -248,6 +269,9 @@ pub struct App {
     detail_due: Option<Instant>,
 
     pub server: Option<ServerHandle>,
+    /// This machine's server port answers although the TUI does not run it
+    /// (usually the sync service with `--serve`).
+    pub server_external: bool,
     pub server_log: Arc<Mutex<VecDeque<String>>>,
     server_log_len: usize,
     pub servers: Vec<ServerEntry>,
@@ -313,6 +337,7 @@ impl App {
             detail: Detail::default(),
             detail_due: None,
             server: None,
+            server_external: false,
             server_log: Arc::new(Mutex::new(VecDeque::new())),
             server_log_len: 0,
             servers: Vec::new(),
@@ -344,6 +369,7 @@ impl App {
             quit: false,
         };
         app.refresh_all();
+        app.probe_local_server();
         app.rebuild_servers();
         app.scan_network();
         app
@@ -461,7 +487,7 @@ impl App {
             lines.push(Line::styled("Choose a version or keep both.", theme::subtle()));
         }
         let scroll = if self.detail.key == c.id { self.detail.scroll } else { 0 };
-        self.detail = Detail { key: c.id.clone(), title: format!("{} · {}", c.path, v.name), lines, scroll, height: self.detail.height, wrap: true, rows: 0 };
+        self.detail = Detail { key: c.id.clone(), title: format!("{} · {}", c.path, v.name), lines, scroll, height: self.detail.height, wrap: true, rows: 0, stats: None };
     }
 
     fn resolve_selected(&mut self, choice: Choice) {
@@ -525,6 +551,9 @@ impl App {
         let mut last = None;
         for (i, f) in self.status.files.iter().enumerate() {
             if last != Some(f.section) {
+                if last.is_some() {
+                    rows.push(StatusRow::Spacer);
+                }
                 let count = self.status.files.iter().filter(|x| x.section == f.section).count();
                 rows.push(StatusRow::Header(f.section, count));
                 last = Some(f.section);
@@ -542,13 +571,13 @@ impl App {
             return;
         }
         let mut i = self.status_pane.selected() as isize;
-        while (0..len as isize).contains(&i) && matches!(self.status_rows[i as usize], StatusRow::Header(..)) {
+        while (0..len as isize).contains(&i) && !matches!(self.status_rows[i as usize], StatusRow::File(_)) {
             i += dir;
         }
         if !(0..len as isize).contains(&i) {
             // Nothing in that direction: search the other way.
             i = self.status_pane.selected() as isize;
-            while (0..len as isize).contains(&i) && matches!(self.status_rows[i as usize], StatusRow::Header(..)) {
+            while (0..len as isize).contains(&i) && !matches!(self.status_rows[i as usize], StatusRow::File(_)) {
                 i -= dir;
             }
         }
@@ -593,7 +622,7 @@ impl App {
     pub fn selected_file(&self) -> Option<&FileChange> {
         match self.status_rows.get(self.status_pane.selected())? {
             StatusRow::File(i) => self.status.files.get(*i),
-            StatusRow::Header(..) => None,
+            _ => None,
         }
     }
 
@@ -633,7 +662,7 @@ impl App {
                 None => ("".into(), "Diff".into(), Ok(String::new())),
             },
             Tab::Log => match self.selected_commit() {
-                Some(h) => (h.clone(), format!("Commit {h}"), git::show(&repo, &h)),
+                Some(h) => (h.clone(), format!("Commit {}", &h[..h.len().min(10)]), Ok(String::new())),
                 None => ("".into(), "Commit".into(), Ok(String::new())),
             },
             Tab::Branches => match self.selected_branch() {
@@ -644,12 +673,7 @@ impl App {
                 None => ("".into(), "History".into(), Ok(String::new())),
             },
             Tab::Worktrees => match self.selected_worktree() {
-                Some(w) if !w.bare && !w.prunable => {
-                    let p = PathBuf::from(&w.path);
-                    let st = git::run(&p, &["status", "--short", "--branch"]).unwrap_or_default();
-                    let log = git::run(&p, &["log", "--no-color", "-n", "30", "--format=%h %s  (%ar)"]).unwrap_or_default();
-                    (w.path.clone(), format!("Worktree · {}", w.branch.clone().unwrap_or_else(|| w.head.clone())), Ok(format!("{}\n\n{st}\n{log}", w.path)))
-                }
+                Some(w) if !w.bare && !w.prunable => (w.path.clone(), format!("Worktree · {}", w.branch.clone().unwrap_or_else(|| w.head.clone())), Ok(String::new())),
                 Some(w) => (w.path.clone(), "Worktree".into(), Ok(if w.prunable { "missing on disk – press p to prune".into() } else { "bare repository".into() })),
                 None => ("".into(), "Worktree".into(), Ok(String::new())),
             },
@@ -668,77 +692,128 @@ impl App {
             return;
         }
         let scroll = if same { self.detail.scroll } else { 0 };
-        let lines = match content {
-            Ok(text) => highlight::diff(&text),
-            Err(e) => vec![Line::styled(e.to_string(), super::theme::bold(super::theme::RED))],
+        let (lines, stats) = match content {
+            Ok(text) => match self.tab {
+                Tab::Log => match commit_view(&repo, &key) {
+                    Ok((l, st)) => (l, Some(st)),
+                    Err(e) => (vec![Line::styled(e.to_string(), super::theme::bold(super::theme::RED))], None),
+                },
+                Tab::Status | Tab::Stash => {
+                    let (l, st) = highlight::diff_view(&text, self.tab == Tab::Stash);
+                    (l, Some(st))
+                }
+                Tab::Worktrees if text.is_empty() => match worktree_view(Path::new(&key)) {
+                    Ok(l) => (l, None),
+                    Err(e) => (vec![Line::styled(e.to_string(), super::theme::bold(super::theme::RED))], None),
+                },
+                _ => (highlight::diff(&text), None),
+            },
+            Err(e) => (vec![Line::styled(e.to_string(), super::theme::bold(super::theme::RED))], None),
         };
-        self.detail = Detail { key, title, lines, scroll, height: self.detail.height, wrap: false, rows: 0 };
+        let stats = stats.filter(|s| s.added + s.removed > 0);
+        self.detail = Detail { key, title, lines, scroll, height: self.detail.height, wrap: false, rows: 0, stats };
         self.detail.scroll_by(0);
     }
 
     // ------------------------------------------------------------ server
 
     pub fn server_running(&self) -> bool {
-        self.server.is_some()
+        self.server.is_some() || self.server_external
     }
 
-    fn toggle_server(&mut self) {
-        if let Some(h) = self.server.take() {
-            h.stop();
-            self.toast(Level::Info, "Server stopped");
-        } else {
-            let token = match self.cfg.ensure_token() {
-                Ok(t) => t,
-                Err(e) => return self.toast(Level::Error, e.to_string()),
-            };
-            let opts = ServerOptions {
-                root: self.cfg.repo_root(),
-                bind: std::net::Ipv4Addr::UNSPECIFIED.into(),
-                port: self.cfg.server.port,
-                token: Some(token),
-                read_only: false,
-                name: self.cfg.server_name(),
-                announce: true,
-                log_fetches: true,
-            };
-            match server::start(opts, Logger::Buffer(self.server_log.clone())) {
-                Ok(h) => {
-                    let url = h.urls().into_iter().next().unwrap_or_default();
-                    Logger::Buffer(self.server_log.clone()).log(format!("server listening on {url}"));
-                    self.server = Some(h);
-                    self.toast(Level::Success, format!("Serving on {url}"));
-                }
-                Err(e) => self.toast(Level::Error, format!("{e:#}")),
+    /// Checks whether something (the sync service) already serves on our port.
+    /// Returns true if the state changed.
+    pub fn probe_local_server(&mut self) -> bool {
+        let before = self.server_external;
+        self.server_external = self.server.is_none() && {
+            let addr = std::net::SocketAddr::from(([127, 0, 0, 1], self.cfg.server.port));
+            std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok()
+        };
+        before != self.server_external
+    }
+
+    /// Every installation serves: if the background service does not run,
+    /// the TUI serves while it is open.
+    pub fn ensure_server(&mut self) {
+        if self.server.is_some() || self.probe_local_server() || self.server_external {
+            return;
+        }
+        let token = match self.cfg.ensure_device_id().and_then(|_| self.cfg.ensure_token()) {
+            Ok(t) => t,
+            Err(e) => return self.toast(Level::Error, e.to_string()),
+        };
+        let opts = ServerOptions {
+            root: self.cfg.repo_root(),
+            bind: std::net::Ipv4Addr::UNSPECIFIED.into(),
+            port: self.cfg.server.port,
+            token: Some(token),
+            read_only: false,
+            name: self.cfg.device_name(),
+            announce: true,
+            log_fetches: true,
+            peers: true,
+            device_id: self.cfg.device.id.clone(),
+        };
+        match server::start(opts, Logger::Buffer(self.server_log.clone())) {
+            Ok(h) => {
+                let url = h.urls().into_iter().next().unwrap_or_default();
+                Logger::Buffer(self.server_log.clone()).log(format!("serving on {url} while the TUI is open (background service not running)"));
+                self.server = Some(h);
             }
+            Err(e) => self.toast(Level::Error, format!("server: {e:#}")),
         }
         self.rebuild_servers();
-        self.load_repos_for_selection();
+    }
+
+    fn reload_config(&mut self) {
+        if let Ok(c) = crate::config::Config::load() {
+            self.cfg = c;
+        }
     }
 
     fn rebuild_servers(&mut self) {
         let prev = self.servers.get(self.server_pane.selected()).map(|s| s.url.clone());
         let mut list = Vec::new();
-        let local_ip = util::primary_ip().map(|i| i.to_string()).unwrap_or_else(|| "127.0.0.1".into());
+        let my_id = self.cfg.device.id.clone().unwrap_or_default();
         list.push(ServerEntry {
-            name: format!("{} (this machine)", self.cfg.server_name()),
-            url: format!("http://{local_ip}:{}", self.cfg.server.port),
+            name: self.cfg.device_name(),
+            url: self.cfg.self_url(),
             local: true,
             auth: true,
             has_token: true,
+            slug: None,
+            id: my_id.clone(),
+            online: self.server_running(),
         });
-        let own_name = self.cfg.server_name();
+        // Paired devices first, always listed (online or not).
+        for p in &self.cfg.peers {
+            let online = self.discovered.iter().any(|d| d.id == p.id || format!("{}:{}", d.addr, d.port) == p.addr);
+            list.push(ServerEntry {
+                name: p.name.clone(),
+                url: format!("http://{}", p.addr),
+                local: false,
+                auth: true,
+                has_token: true,
+                slug: Some(p.slug.clone()),
+                id: p.id.clone(),
+                online,
+            });
+        }
+        let own_port = self.cfg.server.port.to_string();
+        let is_own = |url: &str| util::host_port(url).and_then(|hp| hp.rsplit_once(':').map(|(h, p)| util::is_local_host(h) && p == own_port)).unwrap_or(false);
         for d in &self.discovered {
-            if d.name == own_name && d.port == self.cfg.server.port {
+            let url = d.url();
+            // Our own server, announced back to us (possibly under a renamed mDNS name).
+            if is_own(&url) || (!d.id.is_empty() && d.id == my_id) || list.iter().any(|s| (!d.id.is_empty() && s.id == d.id) || s.url == url) {
                 continue;
             }
-            let url = d.url();
             let has_token = util::host_port(&url).and_then(|hp| self.cfg.token_for(&hp)).is_some();
-            list.push(ServerEntry { name: d.name.clone(), url, local: false, auth: d.auth, has_token });
+            list.push(ServerEntry { name: d.name.clone(), url, local: false, auth: d.auth, has_token, slug: None, id: d.id.clone(), online: true });
         }
         for (hp, k) in &self.cfg.servers {
             let url = format!("http://{hp}");
             if !list.iter().any(|s| s.url == url) {
-                list.push(ServerEntry { name: k.name.clone().unwrap_or_else(|| hp.clone()), url, local: false, auth: true, has_token: true });
+                list.push(ServerEntry { name: k.name.clone().unwrap_or_else(|| hp.clone()), url, local: false, auth: true, has_token: true, slug: None, id: String::new(), online: false });
             }
         }
         self.servers = list;
@@ -852,7 +927,22 @@ impl App {
                 JobResult::Failed(e) => self.show_error(&e),
                 JobResult::Discovered(found) => {
                     self.discovered = found;
+                    // Follow paired devices to their current address.
+                    self.reload_config();
+                    if crate::peers::apply_discovered(&mut self.cfg, &self.discovered) {
+                        let _ = self.cfg.save();
+                        let _ = crate::peers::write_gitconfig(&self.cfg);
+                    }
                     self.rebuild_servers();
+                }
+                JobResult::Paired(res) => {
+                    self.reload_config();
+                    match res {
+                        Ok(name) => self.toast(Level::Success, format!("Paired with {name}")),
+                        Err(e) => self.toast(Level::Error, e),
+                    }
+                    self.rebuild_servers();
+                    self.scan_network();
                 }
                 JobResult::RemoteRepos { url, result } => {
                     if self.remote_repos_url.as_deref() == Some(&url) {
@@ -876,6 +966,11 @@ impl App {
             self.toast = None;
             dirty = true;
         }
+        if matches!(self.modal, Some(Modal::Pairing { .. })) {
+            // Redraw for the countdown; close once the other device paired.
+            dirty = true;
+            self.check_pairing();
+        }
         if self.detail_due.is_some_and(|d| Instant::now() >= d) {
             self.reload_detail(false);
             dirty = true;
@@ -894,6 +989,9 @@ impl App {
         }
         if self.modal.is_none() && self.last_sync_refresh.elapsed() > Duration::from_secs(3) {
             dirty |= self.refresh_sync(true);
+            if self.tab == Tab::Server {
+                dirty |= self.probe_local_server();
+            }
         }
         // Cheap periodic refresh so the view follows edits made elsewhere.
         if self.repo.is_some() && self.modal.is_none() && self.last_refresh.elapsed() > Duration::from_secs(3) {
@@ -964,6 +1062,7 @@ impl App {
             self.refresh_sync(false);
             self.reload_detail(true);
         } else if tab == Tab::Server {
+            self.probe_local_server();
             self.rebuild_servers();
             self.load_repos_for_selection();
         } else {
@@ -1279,7 +1378,13 @@ impl App {
 
     fn server_key(&mut self, key: KeyEvent) {
         match key.code {
-            KeyCode::Char('s') => self.toggle_server(),
+            KeyCode::Char('p') => self.start_pairing(),
+            KeyCode::Char('j') => self.input("Enter pairing code", "Code shown on the other device (devcmd pair / p in its Devices tab)", "", InputAction::PairCode),
+            KeyCode::Char('u') => {
+                if let Some(s) = self.selected_server().filter(|s| s.paired()).cloned() {
+                    self.confirm("Unpair device", &format!("Remove the link to {}? Both devices forget each other.", s.name), ConfirmAction::Unpair { id: s.id, name: s.name }, true);
+                }
+            }
             KeyCode::Char('r') => {
                 self.scan_network();
                 self.load_repos_for_selection();
@@ -1311,19 +1416,52 @@ impl App {
                     return self.toast(Level::Error, "Open devcmd inside a git repository to share it");
                 }
                 if let Some(s) = self.selected_server().cloned() {
-                    if s.local && !self.server_running() {
-                        self.toast(Level::Info, "Tip: start the local server with s so others can reach it");
+                    if !s.local && !s.paired() {
+                        return self.toast(Level::Info, format!("Pair with {} first (p here, or j to enter its code)", s.name));
                     }
                     let name = format!("{}.git", util::slug(&self.repo_name));
-                    self.input("Share repository", &format!("Repository name on {}", s.name), &name, InputAction::Share { url: s.url });
+                    self.input("Share repository", &format!("Repository name on {}", s.name), &name, InputAction::Share { url: device_base(&self.cfg, &s) });
                 }
             }
             _ => {}
         }
     }
 
+    fn start_pairing(&mut self) {
+        self.ensure_server();
+        self.reload_config();
+        match crate::peers::start_pairing() {
+            Ok(code) => {
+                let known = self.cfg.peers.iter().map(|p| p.id.clone()).collect();
+                self.modal = Some(Modal::Pairing { code, known });
+            }
+            Err(e) => self.toast(Level::Error, e.to_string()),
+        }
+    }
+
+    /// While the pairing code is shown: close the dialog once a device paired.
+    fn check_pairing(&mut self) -> bool {
+        let Some(Modal::Pairing { known, .. }) = &self.modal else { return false };
+        let Ok(cfg) = crate::config::Config::load() else { return false };
+        if let Some(p) = cfg.peers.iter().find(|p| !known.contains(&p.id)) {
+            let name = p.name.clone();
+            self.cfg = cfg;
+            self.modal = None;
+            self.toast(Level::Success, format!("Paired with {name}"));
+            self.rebuild_servers();
+            self.scan_network();
+            return true;
+        }
+        if crate::peers::pairing_secs_left().is_none() {
+            self.modal = None;
+            self.toast(Level::Info, "Pairing code expired");
+            return true;
+        }
+        false
+    }
+
     fn clone_selected(&mut self) {
-        let Some(base) = self.remote_repos_url.clone() else { return };
+        let Some(base) = self.selected_server().map(|s| device_base(&self.cfg, s)) else { return };
         let Some(r) = self.remote_repos.get(self.repo_pane.selected()).cloned() else { return };
         let dir = self.repo.as_ref().and_then(|r| r.parent()).unwrap_or(&self.cwd).to_path_buf();
         let target = dir.join(r.name.trim_end_matches(".git").rsplit('/').next().unwrap_or("repo"));
@@ -1349,6 +1487,12 @@ impl App {
                 KeyCode::Up | KeyCode::Char('k') => *scroll = scroll.saturating_sub(1),
                 _ => self.modal = None,
             },
+            Modal::Pairing { .. } => {
+                if matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) {
+                    crate::peers::cancel_pairing();
+                    self.modal = None;
+                }
+            }
             Modal::Confirm { .. } => match key.code {
                 KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
                     if let Some(Modal::Confirm { action, .. }) = self.modal.take() {
@@ -1490,13 +1634,24 @@ impl App {
                     Err(e) => self.toast(Level::Error, e.to_string()),
                 }
             }
+            InputAction::PairCode => {
+                if value.is_empty() {
+                    return;
+                }
+                self.ensure_server();
+                self.spawn("pair", move || JobResult::Paired(crate::peers::join(&value, None).map(|p| p.name).map_err(|e| e.to_string())));
+            }
             InputAction::Share { url } => {
                 let name = if value.ends_with(".git") { value } else { format!("{value}.git") };
                 if !util::valid_repo_name(&name) {
                     return self.toast(Level::Error, format!("Invalid repository name {name}"));
                 }
                 let remote_url = format!("{url}/{name}");
-                let remote = if self.selected_server().is_some_and(|s| s.local) { "lan".to_string() } else { util::slug(&self.selected_server().map(|s| s.name.clone()).unwrap_or_else(|| "lan".into())) };
+                let remote = match self.selected_server() {
+                    Some(s) if s.local => "lan".to_string(),
+                    Some(s) => s.slug.clone().unwrap_or_else(|| util::slug(&s.name)),
+                    None => "lan".to_string(),
+                };
                 self.spawn_git("share", "Shared", move |r| git::share(r, &remote, &remote_url).map(|_| format!("remote '{remote}' → {remote_url}")));
             }
             InputAction::ClonePath { url } => {
@@ -1513,6 +1668,15 @@ impl App {
     }
 
     fn run_confirm(&mut self, action: ConfirmAction) {
+        if let ConfirmAction::Unpair { id, name } = &action {
+            match crate::peers::unpair(id) {
+                Ok(_) => self.toast(Level::Success, format!("{name} is no longer paired")),
+                Err(e) => self.toast(Level::Error, e.to_string()),
+            }
+            self.reload_config();
+            self.rebuild_servers();
+            return;
+        }
         if let ConfirmAction::TakeOther(vc) = action {
             let (v, c) = *vc;
             return self.spawn_resolve(v, c, Choice::Other, None);
@@ -1584,7 +1748,7 @@ impl App {
                 let res = git::run_verbose(&repo, &["revert", "--no-edit", &h]);
                 self.report(res, &format!("Reverted {h}"));
             }
-            ConfirmAction::GitInit | ConfirmAction::TakeOther(_) => unreachable!(),
+            ConfirmAction::GitInit | ConfirmAction::TakeOther(_) | ConfirmAction::Unpair { .. } => unreachable!(),
         }
     }
 
@@ -1618,7 +1782,7 @@ impl App {
                         if row >= self.pane_mut(id).len {
                             return;
                         }
-                        if id == ListId::Status && matches!(self.status_rows.get(row), Some(StatusRow::Header(..))) {
+                        if id == ListId::Status && !matches!(self.status_rows.get(row), Some(StatusRow::File(_))) {
                             return;
                         }
                         self.focus = if id == ListId::Repos { Focus::Detail } else { Focus::List };
@@ -1706,12 +1870,12 @@ impl App {
                 hint("s", "sync now", KeyCode::Char('s')),
             ],
             Tab::Server => vec![
-                hint("s", if self.server_running() { "stop server" } else { "start server" }, KeyCode::Char('s')),
+                hint("p", "pair device", KeyCode::Char('p')),
+                hint("j", "enter code", KeyCode::Char('j')),
                 hint("S", "share repo", KeyCode::Char('S')),
                 hint("c", "clone", KeyCode::Char('c')),
-                hint("L", "login", KeyCode::Char('L')),
+                hint("u", "unpair", KeyCode::Char('u')),
                 hint("r", "rescan", KeyCode::Char('r')),
-                hint("t", "token", KeyCode::Char('t')),
             ],
         };
         if self.tab.needs_repo() {
@@ -1737,4 +1901,57 @@ fn copy_to_clipboard(text: &str) {
     let mut out = std::io::stdout();
     let _ = write!(out, "\x1b]52;c;{b64}\x07");
     let _ = out.flush();
+}
+
+/// Commit card followed by the colourised stat + patch of `rev`.
+fn commit_view(repo: &std::path::Path, rev: &str) -> Result<(Vec<Line<'static>>, highlight::DiffStats)> {
+    let meta = git::run(repo, &["log", "-1", "--no-color", "--date=format:%Y-%m-%d %H:%M", "--format=%H%x1f%an%x1f%ae%x1f%ar%x1f%ad%x1f%D%x1f%B", rev, "--"])?;
+    let f: Vec<&str> = meta.splitn(7, '\x1f').collect();
+    let get = |i: usize| f.get(i).copied().unwrap_or("").to_string();
+    let card = highlight::CommitMeta { hash: get(0), author: get(1), email: get(2), relative: get(3), date: get(4), refs: get(5), message: get(6) };
+    let mut lines = highlight::commit_card(&card);
+    let patch = git::run(repo, &["show", "--no-color", "--no-ext-diff", "--format=", "--patch", "--first-parent", "-m", rev, "--"])?;
+    let (diff, stats) = highlight::diff_view(&patch, true);
+    lines.extend(diff);
+    Ok((lines, stats))
+}
+
+/// Path, pending changes and recent commits of a worktree.
+fn worktree_view(dir: &Path) -> Result<Vec<Line<'static>>> {
+    use super::theme::*;
+    use ratatui::style::Style;
+    let status = git::run(dir, &["status", "--porcelain=v1", "--untracked-files=all"])?;
+    let log = git::run(dir, &["log", "--no-color", "-n", "30", "--format=%h%x1f%s%x1f%ar"]).unwrap_or_default();
+    let head = |t: &str, n: usize, c| Line::from(vec![Span::styled(t.to_string(), bold(c)), Span::styled(format!("  {n}"), Style::new().fg(OVERLAY))]);
+    let mut out = vec![Line::from(vec![Span::styled("path    ", subtle()), Span::styled(dir.display().to_string(), text())]), Line::raw("")];
+    let changes: Vec<&str> = status.lines().filter(|l| l.len() > 3).collect();
+    out.push(head("CHANGES", changes.len(), YELLOW));
+    if changes.is_empty() {
+        out.push(Line::styled("✓ working tree clean", Style::new().fg(GREEN)));
+    }
+    for l in changes {
+        let (code, path) = l.split_at(2);
+        let c = code.chars().find(|c| *c != ' ').unwrap_or(' ');
+        out.push(Line::from(vec![Span::styled(format!("{code} "), bold(status_color(c))), Span::styled(path.trim_start().to_string(), text())]));
+    }
+    out.push(Line::raw(""));
+    let commits: Vec<&str> = log.lines().collect();
+    out.push(head("RECENT COMMITS", commits.len(), MAUVE));
+    for l in commits {
+        let f: Vec<&str> = l.splitn(3, '\x1f').collect();
+        if let [h, subj, when] = f[..] {
+            out.push(Line::from(vec![Span::styled(format!("{h} "), Style::new().fg(YELLOW)), Span::styled(subj.to_string(), text()), Span::styled(format!("  {when}"), subtle())]));
+        }
+    }
+    Ok(out)
+}
+
+/// Where repositories of a device live, as remote base URL: stable
+/// `devcmd://<slug>` for paired devices, loopback for this device.
+fn device_base(cfg: &crate::config::Config, s: &ServerEntry) -> String {
+    match &s.slug {
+        Some(slug) => format!("{}{slug}", crate::peers::SCHEME),
+        None if s.local => cfg.self_url(),
+        None => s.url.clone(),
+    }
 }

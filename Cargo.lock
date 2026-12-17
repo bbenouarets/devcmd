@@ -407,6 +407,7 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "dirs",
+ "libc",
  "mdns-sd",
  "ratatui",
  "serde",

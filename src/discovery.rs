@@ -16,6 +16,8 @@ pub struct Discovered {
     pub addr: String,
     pub port: u16,
     pub auth: bool,
+    /// Device id of the announcing installation (empty for old versions).
+    pub id: String,
 }
 
 impl Discovered {
@@ -25,10 +27,10 @@ impl Discovered {
 }
 
 /// Announces the local server. Keep the returned daemon alive while serving.
-pub fn announce(name: &str, port: u16, auth: bool) -> Result<ServiceDaemon> {
+pub fn announce(name: &str, port: u16, auth: bool, id: Option<&str>) -> Result<ServiceDaemon> {
     let daemon = ServiceDaemon::new()?;
     let host = format!("{}.local.", crate::util::hostname());
-    let props = [("v", env!("CARGO_PKG_VERSION")), ("auth", if auth { "1" } else { "0" })];
+    let props = [("v", env!("CARGO_PKG_VERSION")), ("auth", if auth { "1" } else { "0" }), ("id", id.unwrap_or(""))];
     let info = ServiceInfo::new(SERVICE_TYPE, name, &host, "", port, &props[..])?.enable_addr_auto();
     daemon.register(info)?;
     Ok(daemon)
@@ -43,23 +45,8 @@ pub fn discover(timeout: Duration) -> Result<Vec<Discovered>> {
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
         match rx.recv_timeout(left) {
             Ok(ServiceEvent::ServiceResolved(svc)) => {
-                let full = svc.get_fullname();
-                let name = mdns_sd::instance_name_unescaped(full);
-                let name = name.strip_suffix(&format!(".{SERVICE_TYPE}")).unwrap_or(&name).to_string();
-                let addrs: Vec<_> = svc.get_addresses_v4().into_iter().collect();
-                let addr = best_address(&addrs)
-                    .map(|a| a.to_string())
-                    .unwrap_or_else(|| svc.get_hostname().trim_end_matches('.').to_string());
-                found.insert(
-                    name.clone(),
-                    Discovered {
-                        name,
-                        host: svc.get_hostname().trim_end_matches('.').to_string(),
-                        addr,
-                        port: svc.get_port(),
-                        auth: svc.get_property_val_str("auth") != Some("0"),
-                    },
-                );
+                let d = to_discovered(&svc);
+                found.insert(d.name.clone(), d);
             }
             Ok(_) => {}
             Err(_) => break,
@@ -67,6 +54,54 @@ pub fn discover(timeout: Duration) -> Result<Vec<Discovered>> {
     }
     let _ = daemon.shutdown();
     Ok(found.into_values().collect())
+}
+
+fn to_discovered(svc: &mdns_sd::ResolvedService) -> Discovered {
+    let full = svc.get_fullname();
+    let name = mdns_sd::instance_name_unescaped(full);
+    let name = name.strip_suffix(&format!(".{SERVICE_TYPE}")).unwrap_or(&name).to_string();
+    let addrs: Vec<_> = svc.get_addresses_v4().into_iter().collect();
+    let addr = best_address(&addrs).map(|a| a.to_string()).unwrap_or_else(|| svc.get_hostname().trim_end_matches('.').to_string());
+    Discovered {
+        name,
+        host: svc.get_hostname().trim_end_matches('.').to_string(),
+        addr,
+        port: svc.get_port(),
+        auth: svc.get_property_val_str("auth") != Some("0"),
+        id: svc.get_property_val_str("id").unwrap_or("").to_string(),
+    }
+}
+
+/// Long-running browser for the background service: collects announcements
+/// without blocking, so peers are found again after they change their address.
+pub struct Browser {
+    daemon: ServiceDaemon,
+    rx: mdns_sd::Receiver<ServiceEvent>,
+}
+
+impl Browser {
+    pub fn new() -> Result<Self> {
+        let daemon = ServiceDaemon::new()?;
+        let rx = daemon.browse(SERVICE_TYPE)?;
+        Ok(Self { daemon, rx })
+    }
+
+    /// Announcements received since the last call.
+    pub fn poll(&self) -> Vec<Discovered> {
+        let mut out = Vec::new();
+        while let Ok(ev) = self.rx.try_recv() {
+            if let ServiceEvent::ServiceResolved(svc) = ev {
+                out.push(to_discovered(&svc));
+            }
+        }
+        out
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        let _ = self.daemon.shutdown();
+    }
 }
 
 /// Picks the address most likely reachable from here: hosts often announce

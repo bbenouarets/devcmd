@@ -41,6 +41,10 @@ pub struct ServerOptions {
     pub announce: bool,
     /// Log every fetch (noisy for sync clients polling regularly).
     pub log_fetches: bool,
+    /// Also accept the tokens of paired devices and answer pairing requests.
+    pub peers: bool,
+    /// Device id announced via mDNS (lets peers find us after IP changes).
+    pub device_id: Option<String>,
 }
 
 /// Where access logs go: stdout for `devcmd serve`, a ring buffer for the TUI.
@@ -104,9 +108,15 @@ pub struct RepoInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServerInfo {
     pub name: String,
+    /// Device id (empty for servers started with `devcmd serve`).
+    #[serde(default)]
+    pub id: String,
     pub version: String,
     pub read_only: bool,
     pub repos: Vec<RepoInfo>,
+    /// Remote build support (devices paired with this one).
+    #[serde(default)]
+    pub build: Option<crate::build::BuildInfo>,
 }
 
 pub struct ServerHandle {
@@ -166,7 +176,7 @@ pub fn start(options: ServerOptions, logger: Logger) -> Result<ServerHandle> {
     let server = Arc::new(server);
 
     let mdns = if options.announce {
-        match crate::discovery::announce(&options.name, options.port, options.token.is_some()) {
+        match crate::discovery::announce(&options.name, options.port, options.token.is_some(), options.device_id.as_deref()) {
             Ok(d) => Some(d),
             Err(e) => {
                 logger.log(format!("mDNS announcement disabled: {e}"));
@@ -218,6 +228,19 @@ fn handle(ctx: &Ctx, mut req: Request) {
     };
     let path = percent_decode(&path);
 
+    // Pairing happens before the devices share a token; the code proves it.
+    if ctx.opts.peers && *req.method() == Method::Post && path == "/api/pair" {
+        let peer_ip = req.remote_addr().map(|a| a.ip());
+        let mut body = String::new();
+        let _ = req.as_reader().take(64 * 1024).read_to_string(&mut body);
+        let (code, text) = crate::peers::handle_pair_request(&body, peer_ip);
+        if code == 200 {
+            ctx.logger.log(format!("{remote} paired"));
+        }
+        let _ = req.respond(Response::from_string(text).with_status_code(code).with_header(header("Content-Type", "application/json")));
+        return;
+    }
+
     if !authorized(ctx, &req) {
         let resp = Response::from_string("authentication required\n")
             .with_status_code(401)
@@ -229,6 +252,17 @@ fn handle(ctx: &Ctx, mut req: Request) {
     let result = match (req.method(), path.as_str()) {
         (Method::Get, "/") => respond_index(ctx, req),
         (Method::Get, "/api/info") => respond_info(ctx, req),
+        (Method::Post, "/api/unpair") if ctx.opts.peers => {
+            let code = basic_password(&req).map(|g| crate::peers::handle_unpair(&g)).unwrap_or(400);
+            if code == 200 {
+                ctx.logger.log(format!("{remote} unpaired"));
+            }
+            req.respond(Response::from_string("").with_status_code(code)).map_err(Into::into)
+        }
+        (_, p) if ctx.opts.peers && p.starts_with("/api/build/") => {
+            let password = basic_password(&req);
+            crate::build::serve(req, p, &query, ctx.opts.token.as_deref(), password, &|m| ctx.logger.log(m))
+        }
         _ => match split_repo_path(&path) {
             Some((repo, rest)) => serve_git(ctx, &mut req, &repo, &rest, &query, &remote).and_then(|resp| match resp {
                 GitResponse::Cgi(r) => req.respond(r).map_err(Into::into),
@@ -242,6 +276,14 @@ fn handle(ctx: &Ctx, mut req: Request) {
     }
 }
 
+fn basic_password(req: &Request) -> Option<String> {
+    let auth = get_header(req, "Authorization")?;
+    let b64 = auth.strip_prefix("Basic ").or_else(|| auth.strip_prefix("basic "))?;
+    let raw = base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()?;
+    let raw = String::from_utf8_lossy(&raw);
+    Some(raw.split_once(':').map(|(_, p)| p.to_string()).unwrap_or_else(|| raw.to_string()))
+}
+
 fn authorized(ctx: &Ctx, req: &Request) -> bool {
     let Some(token) = &ctx.opts.token else { return true };
     let Some(auth) = get_header(req, "Authorization") else { return false };
@@ -249,7 +291,10 @@ fn authorized(ctx: &Ctx, req: &Request) -> bool {
     let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) else { return false };
     let raw = String::from_utf8_lossy(&raw);
     let (user, pass) = raw.split_once(':').unwrap_or((&raw, ""));
-    util::secure_eq(pass, token) || util::secure_eq(user, token)
+    if util::secure_eq(pass, token) || util::secure_eq(user, token) {
+        return true;
+    }
+    ctx.opts.peers && crate::peers::grants().iter().any(|g| util::secure_eq(pass, g))
 }
 
 /// `/team/app.git/info/refs` → (`team/app.git`, `/info/refs`)
@@ -469,9 +514,11 @@ fn repo_info(dir: &Path, name: String) -> RepoInfo {
 fn respond_info(ctx: &Ctx, req: Request) -> Result<()> {
     let info = ServerInfo {
         name: ctx.opts.name.clone(),
+        id: ctx.opts.device_id.clone().unwrap_or_default(),
         version: env!("CARGO_PKG_VERSION").into(),
         read_only: ctx.opts.read_only,
         repos: list_repos(&ctx.opts.root),
+        build: ctx.opts.peers.then(|| crate::build::local_info(crate::config::Config::load().map(|c| c.build.accept).unwrap_or(false))),
     };
     let json = serde_json::to_string(&info)?;
     req.respond(Response::from_string(json).with_header(header("Content-Type", "application/json")))?;
@@ -527,33 +574,44 @@ fn percent_decode(s: &str) -> String {
 
 // ---------------------------------------------------------------- client side
 
-/// Fetches `/api/info` from a devcmd server (plain HTTP/1.0, no extra crates).
-pub fn fetch_info(base_url: &str, token: Option<&str>) -> Result<ServerInfo> {
+/// Minimal HTTP/1.0 client for the devcmd API (no extra crates).
+pub fn http(method: &str, base_url: &str, path: &str, token: Option<&str>, body: Option<&str>, timeout: std::time::Duration) -> Result<(u16, String)> {
     use std::net::{TcpStream, ToSocketAddrs};
-    use std::time::Duration;
 
     let host_port = util::host_port(base_url).ok_or_else(|| anyhow!("invalid server url {base_url}"))?;
     if base_url.starts_with("https://") {
         return Err(anyhow!("https is not supported for the devcmd API"));
     }
     let addr = host_port.to_socket_addrs()?.next().ok_or_else(|| anyhow!("cannot resolve {host_port}"))?;
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-    let mut request = format!("GET /api/info HTTP/1.0\r\nHost: {host_port}\r\nUser-Agent: devcmd\r\n");
+    let mut stream = TcpStream::connect_timeout(&addr, timeout.min(std::time::Duration::from_secs(3)))?;
+    stream.set_read_timeout(Some(timeout))?;
+    let mut request = format!("{method} {path} HTTP/1.0\r\nHost: {host_port}\r\nUser-Agent: devcmd\r\n");
     if let Some(t) = token {
         let cred = base64::engine::general_purpose::STANDARD.encode(format!("devcmd:{t}"));
         request.push_str(&format!("Authorization: Basic {cred}\r\n"));
     }
+    if let Some(b) = body {
+        request.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len()));
+    }
     request.push_str("\r\n");
+    if let Some(b) = body {
+        request.push_str(b);
+    }
     stream.write_all(request.as_bytes())?;
     let mut raw = Vec::new();
     stream.read_to_end(&mut raw)?;
     let text = String::from_utf8_lossy(&raw);
     let (head, body) = text.split_once("\r\n\r\n").ok_or_else(|| anyhow!("invalid response"))?;
     let status: u16 = head.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+    Ok((status, body.to_string()))
+}
+
+/// Fetches `/api/info` from a devcmd server.
+pub fn fetch_info(base_url: &str, token: Option<&str>) -> Result<ServerInfo> {
+    let (status, body) = http("GET", base_url, "/api/info", token, None, std::time::Duration::from_secs(10))?;
     match status {
-        200 => Ok(serde_json::from_str(body).context("unexpected response (not a devcmd server?)")?),
-        401 => Err(anyhow!("unauthorized – run `devcmd login {base_url} <token>`")),
+        200 => Ok(serde_json::from_str(&body).context("unexpected response (not a devcmd server?)")?),
+        401 => Err(anyhow!("not paired – run `devcmd pair` on that device and enter the code here")),
         s => Err(anyhow!("server answered with HTTP {s}")),
     }
 }

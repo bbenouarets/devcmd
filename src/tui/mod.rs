@@ -29,6 +29,8 @@ pub fn run(cwd: PathBuf) -> Result<()> {
     }));
 
     let mut app = App::new(cwd);
+    // Every installation serves; without background service the TUI does.
+    app.ensure_server();
     let result = event_loop(&mut terminal, &mut app);
 
     let _ = execute!(io::stdout(), DisableMouseCapture);
@@ -167,19 +169,85 @@ mod snapshot {
         out
     }
 
+    fn css_color(c: ratatui::style::Color, default: &str) -> String {
+        use ratatui::style::Color::*;
+        match c {
+            Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+            Black => "#45475a".into(),
+            Red | LightRed => "#f38ba8".into(),
+            Green | LightGreen => "#a6e3a1".into(),
+            Yellow | LightYellow => "#f9e2af".into(),
+            Blue | LightBlue => "#89b4fa".into(),
+            Magenta | LightMagenta => "#cba6f7".into(),
+            Cyan | LightCyan => "#94e2d5".into(),
+            Gray | DarkGray => "#7f849c".into(),
+            White => "#ffffff".into(),
+            _ => default.into(),
+        }
+    }
+
+    /// Renders the buffer as coloured HTML (for screenshots of the design).
+    fn html(term: &Terminal<TestBackend>) -> String {
+        use ratatui::style::Modifier;
+        let buf = term.backend().buffer();
+        let (fg0, bg0) = ("#cdd6f4", "#1e1e2e");
+        let mut out = format!(
+            "<!doctype html><meta charset=utf-8><style>body{{margin:0;background:{bg0}}}pre{{margin:0;padding:12px;font:15px/1.25 'JetBrainsMonoNL Nerd Font','SauceCodePro Nerd Font Mono','DejaVu Sans Mono',monospace;color:{fg0}}}span{{white-space:pre}}</style><pre>"
+        );
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                let c = &buf[(x, y)];
+                let (mut fg, mut bg) = (css_color(c.fg, fg0), css_color(c.bg, "transparent"));
+                if c.modifier.contains(Modifier::REVERSED) {
+                    std::mem::swap(&mut fg, &mut bg);
+                }
+                let mut style = format!("color:{fg};background:{bg};");
+                if c.modifier.contains(Modifier::BOLD) {
+                    style.push_str("font-weight:bold;");
+                }
+                if c.modifier.contains(Modifier::ITALIC) {
+                    style.push_str("font-style:italic;");
+                }
+                if c.modifier.contains(Modifier::CROSSED_OUT) {
+                    style.push_str("text-decoration:line-through;");
+                }
+                if c.modifier.contains(Modifier::DIM) {
+                    style.push_str("opacity:.6;");
+                }
+                let sym = c.symbol().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+                out.push_str(&format!("<span style=\"{style}\">{sym}</span>"));
+            }
+            out.push('\n');
+        }
+        out.push_str("</pre>");
+        out
+    }
+
+    fn emit(term: &Terminal<TestBackend>, label: &str, step: &mut usize) {
+        println!("=== {label}\n{}", dump(term));
+        if let Ok(prefix) = std::env::var("DEVCMD_SNAPSHOT_HTML") {
+            let _ = std::fs::write(format!("{prefix}-{step:02}.html"), html(term));
+        }
+        *step += 1;
+    }
+
     /// `DEVCMD_SNAPSHOT=<repo> DEVCMD_KEYS="2,3" cargo test snapshot -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn render_tabs() {
         let Ok(dir) = std::env::var("DEVCMD_SNAPSHOT") else { return };
         let keys = std::env::var("DEVCMD_KEYS").unwrap_or_default();
-        let (w, h) = (140, 34);
+        let (w, h) = std::env::var("DEVCMD_SIZE")
+            .ok()
+            .and_then(|s| s.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))))
+            .unwrap_or((140, 34));
+        let mut step = 0;
         let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
         let mut app = App::new(PathBuf::from(dir));
         std::thread::sleep(Duration::from_millis(1700));
         app.tick();
         term.draw(|f| ui::draw(f, &mut app)).unwrap();
-        println!("{}", dump(&term));
+        emit(&term, "start", &mut step);
         for k in keys.split(',').filter(|k| !k.is_empty()) {
             let code = match k {
                 "enter" => KeyCode::Enter,
@@ -187,13 +255,14 @@ mod snapshot {
                 "tab" => KeyCode::Tab,
                 "down" => KeyCode::Down,
                 "space" => KeyCode::Char(' '),
+                "?" => KeyCode::Char('?'),
                 s => KeyCode::Char(s.chars().next().unwrap()),
             };
             app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
             std::thread::sleep(Duration::from_millis(100));
             app.tick();
             term.draw(|f| ui::draw(f, &mut app)).unwrap();
-            println!("=== after key {k}\n{}", dump(&term));
+            emit(&term, &format!("after key {k}"), &mut step);
         }
         // Let background jobs (push, resolve, …) finish before the final frame.
         let start = std::time::Instant::now();
@@ -204,7 +273,7 @@ mod snapshot {
         if !keys.is_empty() {
             app.tick();
             term.draw(|f| ui::draw(f, &mut app)).unwrap();
-            println!("=== final\n{}", dump(&term));
+            emit(&term, "final", &mut step);
         }
     }
 }
@@ -323,11 +392,11 @@ mod flows {
             app.on_mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: x, row: y, modifiers: KeyModifiers::NONE })
         };
         term.draw(|f| super::ui::draw(f, &mut app)).unwrap();
-        // Row 3 is the first list row (header), row 4 the first file.
-        click(&mut app, 5, 5);
+        // Row 6 is the first list row (header), row 7 the first file.
+        click(&mut app, 5, 8);
         assert_eq!(app.status_pane.selected(), 2);
         // Clicking a section header must not select it.
-        click(&mut app, 5, 3);
+        click(&mut app, 5, 6);
         assert_eq!(app.status_pane.selected(), 2);
         // Footer hint "a all" stages everything.
         let (rect, _) = *app.hits.iter().find(|(_, h)| matches!(h, Hit::Key(KeyCode::Char('a'), _))).unwrap();
@@ -341,7 +410,7 @@ mod flows {
         // Wheel over the list moves the selection.
         app.on_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
         term.draw(|f| super::ui::draw(f, &mut app)).unwrap();
-        app.on_mouse(MouseEvent { kind: MouseEventKind::ScrollDown, column: 5, row: 5, modifiers: KeyModifiers::NONE });
+        app.on_mouse(MouseEvent { kind: MouseEventKind::ScrollDown, column: 5, row: 8, modifiers: KeyModifiers::NONE });
         assert_eq!(app.status_pane.selected(), 3);
         let _ = std::fs::remove_dir_all(&base);
     }

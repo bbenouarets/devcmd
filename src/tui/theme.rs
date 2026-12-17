@@ -15,6 +15,13 @@ pub const SUBTLE: Color = Color::Rgb(127, 132, 156);
 pub const BORDER: Color = Color::Rgb(69, 71, 90);
 pub const SELECTION: Color = Color::Rgb(49, 50, 68);
 pub const DARK: Color = Color::Rgb(17, 17, 27);
+/// Background of the title, tab and footer bars.
+pub const MANTLE: Color = Color::Rgb(24, 24, 37);
+/// Line-number gutter and other quiet details.
+pub const OVERLAY: Color = Color::Rgb(88, 91, 112);
+/// Tinted backgrounds of added / removed diff lines.
+pub const ADD_BG: Color = Color::Rgb(33, 50, 43);
+pub const DEL_BG: Color = Color::Rgb(58, 36, 48);
 
 pub fn text() -> Style {
     Style::new().fg(TEXT)
