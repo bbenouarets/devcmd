@@ -10,8 +10,12 @@ Entwickler-Werkzeugkasten in einem einzigen, schlanken Binary (Rust, ~2,7 MB, ~5
 ## Installation
 
 ```sh
-git clone <repo-url> devcmd && cd devcmd
-scripts/install.sh       # macOS und Linux
+# macOS und Linux – klont nach ~/.local/src/devcmd, baut und installiert:
+curl -fsSL https://raw.githubusercontent.com/bbenouarets/devcmd/main/scripts/install.sh | bash
+
+# oder aus einem eigenen Klon:
+git clone https://github.com/bbenouarets/devcmd.git && cd devcmd
+scripts/install.sh
 ```
 
 Das Skript:

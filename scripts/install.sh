@@ -6,12 +6,14 @@
 #   scripts/install.sh --no-service    do not touch the background service
 #   scripts/install.sh --no-skill      do not install the AI agent skill
 #
-# Not cloned yet? Clone first, or let the script do it:
-#   DEVCMD_REPO=<git url> bash install.sh
+# Not cloned yet? The script clones the repository itself:
+#   curl -fsSL https://raw.githubusercontent.com/bbenouarets/devcmd/main/scripts/install.sh | bash
 #
 # Environment:
 #   DEVCMD_BIN_DIR   install directory (default: ~/.cargo/bin via cargo install)
 #   DEVCMD_SRC       where to clone when run outside a checkout (~/.local/src/devcmd)
+#   DEVCMD_REPO      repository to clone (default: github.com/bbenouarets/devcmd)
+#   DEVCMD_BRANCH    branch to clone (default: the repository's default branch)
 #
 # Compatible with the bash 3.2 that ships with macOS.
 set -euo pipefail
@@ -23,7 +25,7 @@ for arg in "$@"; do
     --no-service) SERVICE=0 ;;
     --no-skill) SKILL=0 ;;
     -h | --help)
-        sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
     *)
@@ -53,7 +55,7 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)
 REPO=$(cd "$SCRIPT_DIR/.." && pwd)
 if [ ! -f "$REPO/Cargo.toml" ] || ! grep -q '^name = "devcmd"' "$REPO/Cargo.toml"; then
     # Started outside a checkout (e.g. downloaded on its own): clone first.
-    [ -n "${DEVCMD_REPO:-}" ] || die "run this script from a devcmd checkout, or set DEVCMD_REPO=<git url>"
+    DEVCMD_REPO=${DEVCMD_REPO:-https://github.com/bbenouarets/devcmd.git}
     REPO=${DEVCMD_SRC:-$HOME/.local/src/devcmd}
     if [ -d "$REPO/.git" ]; then
         step "Updating $REPO"
@@ -61,7 +63,7 @@ if [ ! -f "$REPO/Cargo.toml" ] || ! grep -q '^name = "devcmd"' "$REPO/Cargo.toml
     else
         step "Cloning into $REPO"
         mkdir -p "$(dirname "$REPO")"
-        git clone "$DEVCMD_REPO" "$REPO"
+        git clone ${DEVCMD_BRANCH:+--branch "$DEVCMD_BRANCH"} "$DEVCMD_REPO" "$REPO"
     fi
     exec bash "$REPO/scripts/install.sh" "$@"
 fi
