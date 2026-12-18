@@ -10,7 +10,9 @@ struct SharingView: View {
         "ports": ("dot.radiowaves.left.and.right", "Services listening on localhost here"),
         "shell": ("terminal", "A shell as your user here"),
         "files": ("doc", "Receive files into the Downloads folder"),
-        "clipboard": ("doc.on.clipboard", "Read and set the clipboard"),
+        "clipboard": ("doc.on.clipboard", "Read and set the clipboard – text and images"),
+        "browse": ("folder", "List and fetch files of your home folder – no hidden files, keys or tokens"),
+        "env": ("key", "Read and write the .env files of projects – they hold secrets"),
         "logs": ("text.alignleft", "The devcmd log, container and service logs"),
     ]
 
