@@ -15,7 +15,7 @@
 | [Network](network.md) | Devices outside the LAN (Tailscale, VPN), Wake-on-LAN, `status` |
 | [Mirrors](mirror.md) | Backup copies of other devices' repositories |
 | [MCP server](mcp.md) | `devcmd mcp` – your devices as tools for AI agents |
-| [Cleaning up](clean.md) | `devcmd clean` – build output, caches and workspaces |
+| [Cleaning up](clean.md) | `devcmd space` and `devcmd clean` – what fills the disk, build output, caches and workspaces |
 | [Logs](logs.md) | `devcmd logs` – service, container and user service logs of other devices |
 | [Remote debugging](remote-debugging.md) | `devcmd debug` – run under the debugger there, attach from here |
 | [Dev servers & ports](ports.md) | `devcmd ports` – running dev servers here and on other devices |
@@ -50,6 +50,7 @@
 | `devcmd address <device> [host[:port]]` | Addresses outside the LAN | [Network](network.md) |
 | `devcmd mirror add\|list\|update\|remove` | Backup mirrors | [Mirrors](mirror.md) |
 | `devcmd mcp` | MCP server on stdio | [MCP server](mcp.md) |
+| `devcmd space [--on D] [--clean [KEY…]] [--deep]` | What fills the disk; delete what is safe to delete | [Cleaning up](clean.md#what-fills-the-disk-devcmd-space) |
 | `devcmd clean [path] [--older-than N] [--caches] [--remote]` | Free disk space taken by builds | [Cleaning up](clean.md) |
 | `devcmd ports [--on D\|all] [--all]` | Running dev servers and their ports | [Dev servers & ports](ports.md) |
 | `devcmd logs [source] [--on D] [-f] [--list]` | Logs of the service, containers, user services | [Logs](logs.md) |
@@ -58,6 +59,7 @@
 | `devcmd vault add\|list\|sync\|remove\|conflicts\|diff\|resolve` | Vault sync | [Vault sync](vault-sync.md) |
 | `devcmd build\|test\|run [--on D\|all] [--watch]` | Remote builds (`all`: every build device at once) | [Remote builds](remote-builds.md) |
 | `devcmd remote --on D -- <command>` | Run any command in the project there | [Remote builds](remote-builds.md) |
+| `devcmd dev --on D [-- <command>]` | Dev server there with hot reload, ports on localhost | [Remote builds](remote-builds.md#dev-servers-with-hot-reload-devcmd-dev) |
 | `devcmd builder on\|off\|status\|clean` | Manage accepting builds | [Remote builds](remote-builds.md) |
 | `devcmd docker connect\|disconnect\|status\|proxy` | Remote Docker | [Remote Docker](remote-docker.md) |
 | `devcmd compose --on D …` | `docker compose` there, with the project files | [Remote Docker](remote-docker.md) |

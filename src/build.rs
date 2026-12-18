@@ -621,6 +621,17 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
                 Err(e) => reply(req, 400, format!("{e:#}\n")),
             }
         }
+        // `devcmd dev`: changed files while the dev server runs (no build lock).
+        (Method::Post, "/api/build/patch") => {
+            let project = query_param(query, "project").unwrap_or_default().to_string();
+            if denied(&project) {
+                return reply(req, 403, not_allowed(&project));
+            }
+            match patch(&client, &project, req.as_reader()) {
+                Ok(n) => reply(req, 200, format!("{n}\n")),
+                Err(e) => reply(req, 400, format!("{e:#}\n")),
+            }
+        }
         (Method::Post, "/api/build/run") => {
             let mut body = Vec::new();
             req.as_reader().take(1024 * 1024).read_to_end(&mut body)?;
@@ -704,6 +715,40 @@ fn upload(client: &str, project: &str, body: &mut dyn Read) -> Result<usize> {
     ws.store("manifest.json", &now)?;
     let _ = fs::remove_file(ws.dir.join("pending.json"));
     Ok(received.len())
+}
+
+/// What `devcmd dev` sends after a change: files to delete, then the changed files.
+#[derive(Serialize, Deserialize, Default)]
+pub(crate) struct PatchHead {
+    pub(crate) delete: Vec<String>,
+}
+
+/// Applies a live change to a workspace: a JSON line (`PatchHead`), then entries.
+fn patch(client: &str, project: &str, body: &mut dyn Read) -> Result<usize> {
+    let ws = Workspace::open(client, project)?;
+    let src = ws.src();
+    if !src.is_dir() {
+        bail!("the project is not on this device – start it with devcmd dev first");
+    }
+    let mut body = BufReader::with_capacity(256 * 1024, body);
+    let mut line = Vec::new();
+    (&mut body).take(16 * 1024 * 1024).read_until(b'\n', &mut line)?;
+    let head: PatchHead = serde_json::from_slice(&line).map_err(|e| anyhow!("invalid patch: {e}"))?;
+    let mut manifest = ws.load("manifest.json");
+    let mut n = 0;
+    for name in &head.delete {
+        let Some(rel) = safe_rel(name) else { bail!("invalid path {name:?}") };
+        let _ = fs::remove_file(src.join(rel));
+        manifest.remove(name);
+        n += 1;
+    }
+    while let Some((name, exec, size)) = read_entry_header(&mut body)? {
+        let hash = extract_entry(&mut body, &src, &name, exec, size)?;
+        manifest.insert(name, FileMeta { size, hash, exec });
+        n += 1;
+    }
+    ws.store("manifest.json", &manifest)?;
+    Ok(n)
 }
 
 fn has_flag(args: &[String], names: &[&str]) -> bool {
@@ -1542,7 +1587,7 @@ fn git_root(dir: &Path) -> Option<PathBuf> {
 }
 
 /// Files that make up the project: everything git would not ignore.
-fn project_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
+pub(crate) fn project_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     const SKIP: &[&str] = &[".git", ".devcmd", "target", "bin", "obj", "node_modules", ".vs", ".idea"];
     let mut files = Vec::new();
     let add_walk = |dir: &Path, files: &mut Vec<(String, PathBuf)>, skip: &dyn Fn(&str) -> bool| {
@@ -1785,6 +1830,13 @@ pub(crate) struct Prepared {
     project: String,
     manifest: Manifest,
     paths: BTreeMap<String, PathBuf>,
+}
+
+impl Prepared {
+    /// The project's name on build devices.
+    pub(crate) fn project(&self) -> &str {
+        &self.project
+    }
 }
 
 pub(crate) fn prepare(opts: &Opts) -> Result<Prepared> {

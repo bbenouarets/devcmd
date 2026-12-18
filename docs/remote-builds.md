@@ -35,6 +35,23 @@ devcmd remote --on workstation -- 'make all && ./check.sh'   # any command
 | `--lang <lang>` | Force the language: `go`, `rust`, `csharp`, `swift`, `xcode`, `node`, `python`, `java` |
 | `-w`, `--watch` | Run again whenever a project file changes (Ctrl-C ends it) |
 
+## Dev servers with hot reload (`devcmd dev`)
+
+```sh
+devcmd dev --on workstation              # the project's dev script (package.json: dev, start)
+devcmd dev --on workstation -- npx vite  # any command
+devcmd dev --on workstation -p 3000      # forward exactly this port
+```
+
+The dev server (Next.js, Vite, Nuxt, Astro …) runs on the other device, and working with it feels as if it ran here:
+
+- The project is sent once; afterwards every saved change is mirrored within a fraction of a second – new and deleted files included – so the dev server's own file watcher and hot module reload react as usual.
+- The ports the dev server opens are forwarded to the **same port** on `localhost` (`http://localhost:3000`), WebSockets included, so HMR works in the browser. If the port is taken here, the next free one (`13000`, …) is used and shown.
+- Node.js: dependencies are installed there with the project's package manager the first time and whenever `package.json` or the lockfile changes.
+- Ctrl-C stops the dev server there.
+
+The device needs `devcmd allow builds` and `devcmd allow ports`. Files that git ignores (`node_modules`, `.next`, `.env` – see [handoff](handoff.md) for env files) stay on each side.
+
 ## On all devices at once
 
 ```sh

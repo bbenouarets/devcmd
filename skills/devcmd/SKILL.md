@@ -90,16 +90,19 @@ devcmd wake <device> [--no-wait]        # Wake-on-LAN (MAC learned while it was 
 devcmd address <device> [host[:port]] [--remove]   # extra addresses: Tailscale name/IP, VPN, fixed IP
 devcmd mirror add <device> [repo] | list | update | remove <device> [repo] [--delete]
 devcmd ports [--on <device>|all] [--all]   # running dev servers: port, program, project, container, how to reach
+devcmd space [--on <device>] [--deep]                 # what fills the disk: caches, simulators, archives, Docker, models, VMs, largest folders
+devcmd space --clean [KEY...] [--dry-run] [--yes]      # delete the safe items (or the named ones)
 devcmd clean [path] [--older-than 30] [--caches] [--remote] [--dry-run] [--yes]   # free disk: target/, node_modules, venvs, caches
 devcmd clean --auto on|off [path] [--older-than 30] [--caches]   # service deletes old build output every 6 hours; --caches: also tool caches when the disk runs low
 devcmd logs [devcmd|docker:<name>|unit:<name>] [--on <device>] [-n 100] [-f] [--list]   # logs here or there
 devcmd debug [--on <device>] [--vscode] [--port P] [-- args]   # run under the debugger there, port forwarded here
 devcmd forward --on <device> --auto [ports…]   # forward the device's dev servers as they start and stop
 ```
+- **`devcmd space --clean` deletes for good** (not into the Trash); without keys it deletes all safe items. Show `devcmd space` first and only clean what the user agreed to; never name "check first" items without asking.
 - **`devcmd clean` deletes.** Run it with `--dry-run` first and only delete (`--yes`) when the user asked for it. Without `--yes` and without a terminal it only lists.
 - **`devcmd clean --auto on` deletes in the background** – only enable it when the user asks for it.
 - **`devcmd logs --on <device>`** needs `allow logs` there. Do not use `-f` in an agent (it never ends); read with `-n`.
-- **`devcmd debug` and `forward --auto` run until stopped** and wait for a debugger/forever – start them in the background, or leave them to the user. `debug` needs `allow builds` and `allow ports` there.
+- **`devcmd dev`, `devcmd debug` and `forward --auto` run until stopped** and wait for a debugger/forever – start them in the background, or leave them to the user. `debug` needs `allow builds` and `allow ports` there.
 - **`devcmd ports --on <device>`** needs `allow ports` there; localhost-only servers are reached with `devcmd forward --on <device> <port>`.
 - **Outside the LAN:** devcmd tries the last address, mDNS, `devcmd address` entries and the addresses the device reported (e.g. its Tailscale IP). The pinned certificate is checked on every address.
 - **Mirrors** are bare repos under `<data>/devcmd/repos/mirrors/<device>/`, updated by the service every 15 minutes. Restore with `git clone <path>`.
@@ -128,6 +131,7 @@ devcmd build [--on <device>] [-r] [--lang go|rust|csharp|swift|xcode|node|python
 devcmd test  [--on <device>] [-r] [-- tool args]
 devcmd run   [--on <device>] [-r] [-- program args]
 devcmd remote [--on <device>] -- '<shell command>'
+devcmd dev [--on <device>] [-p PORT] [-- <command>]   # dev server there (next dev, vite …), live file sync for hot reload, ports on localhost
 ```
 - **Project detection:** the nearest project file above the current directory decides the language: `go.mod`, `Cargo.toml`, `*.csproj`/`*.sln`, `Package.swift`, `*.xcodeproj`/`*.xcworkspace`, `package.json`, `pyproject.toml`/`requirements.txt`, `build.gradle(.kts)`/`pom.xml`. devcmd runs the usual tool (`go build ./...`, `cargo build`, `dotnet build`, `swift build`, `xcodebuild`, npm/bun/pnpm/yarn, a venv + pip/uv, gradle/maven). `-r` selects the release configuration.
 - **Sleeping build device:** if it has a known MAC, devcmd wakes it and waits up to a minute.
@@ -237,6 +241,8 @@ Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] aut
   - `ports.rs`: `devcmd ports`, `/api/ports`
   - `logs.rs`: `devcmd logs`, `/api/logs` (streamed, NUL keepalive every 5s)
   - `debug.rs`: `devcmd debug` (debugger scripts per language, VS Code configs)
+  - `devserver.rs`: `devcmd dev` (live sync via `/api/build/patch`, dev server ports forwarded)
+  - `space.rs`: `devcmd space` (disk usage by consumer, safe/check-first classification, `/api/space`)
   - `update.rs`: self-update and `/api/update`
   - `discovery.rs`: mDNS
   - `sync/`: vault sync and the service

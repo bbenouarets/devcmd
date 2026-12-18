@@ -5,6 +5,7 @@ mod clean;
 mod config;
 mod dashboard;
 mod debug;
+mod devserver;
 mod devcontainer;
 mod discovery;
 mod dockerx;
@@ -116,6 +117,20 @@ enum Cmd {
     Run(BuildArgs),
     /// Run any command in the project on a paired device:
     /// devcmd remote --on <device> -- <command>
+    /// Run the project's dev server (next dev, vite …) on another device with
+    /// hot reload: changes here reach it at once, its ports are forwarded to
+    /// the same localhost ports – devcmd dev --on workstation [-- command]
+    Dev {
+        /// Device to run on (default: the only one that accepts builds; `auto`: the least busy one)
+        #[arg(long)]
+        on: Option<String>,
+        /// Ports to forward (default: those the dev server opens)
+        #[arg(short, long = "port", value_name = "PORT")]
+        ports: Vec<u16>,
+        /// The command (default: the dev script of package.json)
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
     Remote {
         /// Device to run on (default: the only device that accepts builds; `all`: every one; `auto`: the least busy one, not on battery)
         #[arg(long)]
@@ -900,6 +915,13 @@ fn real_main() -> Result<()> {
         Some(Cmd::Build(a)) => remote_build(build::Action::Build, a),
         Some(Cmd::Test(a)) => remote_build(build::Action::Test, a),
         Some(Cmd::Run(a)) => remote_build(build::Action::Run, a),
+        Some(Cmd::Dev { on, ports, command }) => {
+            let code = devserver::run(devserver::Opts { on, ports, args: command })?;
+            if code != 0 {
+                std::process::exit(code.clamp(1, 255));
+            }
+            Ok(())
+        }
         Some(Cmd::Remote { on, command }) => {
             remote_build(build::Action::Exec, BuildArgs { on, release: false, lang: None, watch: false, split: false, args: command })
         }

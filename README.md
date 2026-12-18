@@ -37,7 +37,8 @@ devcmd connects your machines – say a MacBook and a Linux workstation – dire
 | 📤 **Files & clipboard** | `devcmd send` like AirDrop between macOS and Linux, `devcmd clip` and an optional shared clipboard. [More](docs/files-clipboard.md) |
 | 🌍 **Beyond the LAN** | Reach devices over Tailscale or a VPN, wake them with Wake-on-LAN, see CPU/RAM/disk with `devcmd status`. [More](docs/network.md) |
 | 🗄️ **Mirrors** | Backup copies of another device's repositories, kept up to date in the background. [More](docs/mirror.md) |
-| 🧹 **Cleaning up** | `devcmd clean` frees the disk from `target/`, `node_modules`, venvs, tool caches and old build workspaces – also automatically, with a warning when the disk runs full. [More](docs/clean.md) |
+| ⚡ **Remote dev servers** | `devcmd dev --on workstation` runs `next dev`, Vite & co. there with hot reload – changes are mirrored at once, the ports appear on `localhost`. [More](docs/remote-builds.md#dev-servers-with-hot-reload-devcmd-dev) |
+| 🧹 **Cleaning up** | `devcmd space` shows what fills the disk – caches, simulators, Xcode archives, Docker, AI models, VMs – and deletes what is safe; `devcmd clean` frees `target/`, `node_modules`, venvs and tool caches, also automatically. [More](docs/clean.md) |
 | 📡 **Dev servers** | `devcmd ports` shows which dev servers run where – Vite, Django, Docker … – and how to reach them. [More](docs/ports.md) |
 | 📜 **Logs** | `devcmd logs --on workstation docker:db -f` – service, container and user service logs of other devices. [More](docs/logs.md) |
 | 🐞 **Remote debugging** | `devcmd debug --on workstation` runs the project under dlv, debugpy, node, gdbserver/lldb or JDWP there and attaches VS Code from here. [More](docs/remote-debugging.md) |

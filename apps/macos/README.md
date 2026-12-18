@@ -38,7 +38,7 @@ Needs macOS 14 and Xcode (or the Swift toolchain). devcmd is found in your login
 - **Project** – Build & Test (`--on` a device, `auto` or `all`, release, watch, split tests, any command, debugging), Benchmarks, Release, Profiling, Dev Container, Handoff.
 - **Services** – Docker (engines of other devices, containers, compose, images), Databases (dump, restore, copy), Ports (open, forward, share with a QR code), Logs (follow logs of any device).
 - **Sync** – Vaults with conflict resolution, Mirrors, Files & Clipboard (drop files to send them).
-- **Automation** – Schedules, Cleanup (build output, tool caches of Xcode, simulators, npm, Gradle, Cargo, Homebrew, Docker …; optionally cleared automatically when the disk runs low).
+- **Automation** – Schedules, Storage (what fills the disk – caches, simulators, Xcode archives, Docker, AI models, VMs, largest folders – and freeing what is safe with one click), Cleanup (build output, tool caches of Xcode, simulators, npm, Gradle, Cargo, Homebrew, Docker …; optionally cleared automatically when the disk runs low).
 - **Security** – Sharing per device and project, pairing with a code, revoking, key rotation.
 
 The dashboard shows each device's CPU and memory over the last hour, warnings (low disk, CPU at full load, thermal throttling, service stopped) with a suggestion, and a banner when a new version is out. A device page lists its top processes (`devcmd top`), refreshed every few seconds.

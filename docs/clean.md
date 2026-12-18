@@ -19,6 +19,46 @@ devcmd clean ~/code --all --yes        # everything, without asking
     4.9 GB  in 3 folder(s) – rebuilt or reinstalled when needed
 ```
 
+## What fills the disk (`devcmd space`)
+
+```sh
+devcmd space                 # what takes the space here
+devcmd space --on mac        # on another device (read-only)
+devcmd space --clean         # delete everything marked safe (asks first)
+devcmd space --clean docker-images xcode-archives   # single items by their key
+devcmd space --deep          # macOS: also Desktop, Documents, Downloads, other apps' data, Trash
+```
+
+```
+macbook  disk 471 GB of 494 GB used · 23 GB free · home folder 388 GB
+
+Safe to delete – downloaded or rebuilt when needed (61 GB)
+  ✓    21.4 GB  Xcode DerivedData                            xcode-deriveddata
+  ✓    14.2 GB  Xcode iOS DeviceSupport (symbols of …)       xcode-ios-devicesupport-…
+  ✓     9.8 GB  App caches                                   app-caches
+  ✓     6.1 GB  pnpm store                                   pnpm-store
+  …
+Check first – data you may still need (74 GB)
+  !    24.9 GB  Simulator runtime iOS 18.2 (22C150)          simulator-runtime-…
+              Xcode downloads it again in Settings › Components, last used 2026-03-02
+  !    12.3 GB  Xcode archives                               xcode-archives
+  ·     8.0 GB  Ollama models                                ollama-models
+  …
+Largest folders
+     96.1 GB  ~/Library/Developer
+     …
+```
+
+| Mark | Meaning |
+| --- | --- |
+| ✓ safe | Tool caches (everything from [`--caches`](#tool-caches---caches)), app caches in `~/Library/Caches` (not Apple's own), logs, iOS software updates, macOS installers, Gradle's JDKs – downloaded or rebuilt when needed. `--clean` deletes them. |
+| ! check first | Simulator runtimes and data, Xcode archives, an additional Xcode, Docker images/containers/volumes not in use, Android emulators and system images, Hugging Face models, large files in Downloads. Deleted only when you name them with `--clean <key>`. |
+| · only shown | iPhone backups, Ollama and LM Studio models, virtual machines (Parallels, VirtualBox, Colima, Lima, Vagrant, Podman), toolchain versions (rustup, nvm, pyenv, SDKMAN), the Trash – the note says which tool removes them. |
+
+Deleting frees the space at once (nothing goes to the Trash). Sizes are what the files really take on disk; other volumes and symlinks are not followed. On macOS, folders the system guards with a permission prompt are only scanned with `--deep` – never by the background service or for another device. Linux: `~/.cache` is listed as "check first", because people put build folders there too.
+
+The [macOS app](../apps/macos/README.md) shows the same on its **Storage** page.
+
 ## Automatically
 
 ```sh
