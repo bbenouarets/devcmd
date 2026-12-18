@@ -2128,8 +2128,8 @@ fn run_all(cfg: &mut Config, opts: Opts) -> Result<i32> {
     Ok(code)
 }
 
-fn fetch_artifacts(http: &Http, project: &str, root: &Path, dest: &Path, bytes: u64, con: &Console) -> Result<()> {
-    // Keep .devcmd/ out of git without touching the user's .gitignore.
+/// Keeps .devcmd/ out of git without touching the user's .gitignore.
+pub(crate) fn exclude_devcmd_dir(root: &Path) {
     let exclude = root.join(".git").join("info").join("exclude");
     if root.join(".git").is_dir() {
         let text = fs::read_to_string(&exclude).unwrap_or_default();
@@ -2139,6 +2139,10 @@ fn fetch_artifacts(http: &Http, project: &str, root: &Path, dest: &Path, bytes: 
             let _ = fs::write(&exclude, format!("{text}{sep}.devcmd/\n"));
         }
     }
+}
+
+fn fetch_artifacts(http: &Http, project: &str, root: &Path, dest: &Path, bytes: u64, con: &Console) -> Result<()> {
+    exclude_devcmd_dir(root);
     let s = http.send("GET", &format!("/api/build/artifacts?project={project}"), "application/octet-stream", 0)?;
     let (status, body) = Http::receive(s, Duration::from_secs(300))?;
     if status != 200 {

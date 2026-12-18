@@ -748,9 +748,15 @@ fn draw_run(f: &mut Frame, app: &mut App, area: Rect) {
         })
         .collect();
     let running = app.procs.iter().filter(|p| p.running()).count();
-    let extra = if running > 0 { Some(format!("{running} running")) } else { None };
+    let push = app.repo.as_deref().and_then(crate::hooks::summary);
+    let extra = match (running, push) {
+        (0, None) => None,
+        (0, Some(p)) => Some(p),
+        (n, None) => Some(format!("{n} running")),
+        (n, Some(p)) => Some(format!("{n} running · {p}")),
+    };
     let block = pane_block(title_line("Runs", extra, focused), focused);
-    render_list(f, app, ListId::Procs, list_area, block, items, focused, "b build · t test · d debug · L logs");
+    render_list(f, app, ListId::Procs, list_area, block, items, focused, "b build · t test · d debug · L logs · u up");
     draw_detail(f, app, detail_area);
 }
 
@@ -1079,7 +1085,7 @@ fn draw_help(f: &mut Frame, app: &mut App) {
         Tab::Worktrees => &[("X", "force remove"), ("", ""), ("exit", "leave shell → back here")],
         Tab::Server => &[("C", "shared clipboard on/off"), ("m / M", "mirror the device's repos / update mirrors"), ("⏎", "show repos / clone"), ("H", "hand off this repo to the device"), ("O", "pick up a handoff here"), ("", ""), ("Pairing", ""), ("p", "show a code here"), ("j", "enter a code from there"), ("u", "unpair")],
         Tab::Docker => &[("", ""), ("Engines", ""), ("local", "docker on this device"), ("remote", "devcmd docker connect <device>"), ("", ""), ("J/K", "scroll logs")],
-        Tab::Run => &[("⏎", "focus the output"), ("r", "run the same again"), ("", ""), ("Debug", ""), ("d", "starts it there, writes .vscode/launch.json"), ("", "attach from VS Code: Run and Debug")],
+        Tab::Run => &[("⏎", "focus the output"), ("r", "run the same again"), ("u", "devcmd up (.devcmd.toml)"), ("", ""), ("Debug", ""), ("d", "starts it there, writes .vscode/launch.json"), ("", "attach from VS Code: Run and Debug")],
         Tab::Clean => &[("R", "scan again"), ("", ""), ("Automatic", ""), ("A", "every 6 h, projects untouched for 30 days"), ("", "(or the age chosen with o)")],
         Tab::Ports => &[("", ""), ("Remote ports", ""), ("⏎", "forward + open in browser"), ("f", "forward / stop forwarding"), ("", ""), ("share", "devcmd allow ports (there)")],
         Tab::Sync => &[("⏎", "merge in editor"), ("J/K", "scroll diff"), ("", ""), ("Versions", ""), ("current", "version in the vault now"), ("other", "version set aside"), ("both", "other saved next to the note")],

@@ -218,6 +218,7 @@ pub enum ProcKind {
     Test,
     Debug,
     Logs,
+    Up,
 }
 
 impl ProcKind {
@@ -227,6 +228,7 @@ impl ProcKind {
             ProcKind::Test => "test",
             ProcKind::Debug => "debug",
             ProcKind::Logs => "logs",
+            ProcKind::Up => "up",
         }
     }
 }

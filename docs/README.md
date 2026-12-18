@@ -19,7 +19,7 @@
 | [Logs](logs.md) | `devcmd logs` – service, container and user service logs of other devices |
 | [Remote debugging](remote-debugging.md) | `devcmd debug` – run under the debugger there, attach from here |
 | [Dev servers & ports](ports.md) | `devcmd ports` – running dev servers here and on other devices |
-| [Development tools](dev-tools.md) | `test --split`, `bench`, `release`, `profile`, `devcontainer` |
+| [Development tools](dev-tools.md) | `up` (.devcmd.toml), tests on push, `test --split`, `bench`, `release`, `profile`, `devcontainer` |
 | [Data & services](data-services.md) | `image push/pull`, database snapshots, `expose` with a QR code |
 | [Overview & everyday use](overview.md) | `dashboard`, `schedule`, battery and `--on auto`, `session` handover |
 | [macOS app](../apps/macos/README.md) | The SwiftUI app: build, run, pages |
@@ -63,6 +63,8 @@
 | `devcmd compose --on D …` | `docker compose` there, with the project files | [Remote Docker](remote-docker.md) |
 | `devcmd forward [--on D] [--auto] 5432 8080:80` | Ports of a device as `localhost` (`--auto`: its dev servers) | [Remote Docker](remote-docker.md) |
 | `devcmd allow\|deny [builds\|docker\|ports\|logs\|shell\|files\|clipboard] [--for D] [--project P]` | Sharing, for all or some devices (builds: or projects) | [Security](security.md#sharing) |
+| `devcmd up [--on D] [--init] [--no-logs]` · `devcmd down` | Project environment from `.devcmd.toml`: compose, ports, logs | [Development tools](dev-tools.md#project-environment-devcmd-up) |
+| `devcmd hooks install [--on D] [--shared]\|uninstall\|status` | Tests on every push, result as notification | [Development tools](dev-tools.md#tests-on-push) |
 | `devcmd test --split [--on D,…]` | Divide the tests between devices | [Development tools](dev-tools.md#distributed-test-runs) |
 | `devcmd bench [--on D,…] [--time] [-- args]` | Compare benchmarks across devices | [Development tools](dev-tools.md#benchmark-comparison) |
 | `devcmd release [--archive] [--out DIR]` | Release binaries for every platform | [Development tools](dev-tools.md#release-builds-for-every-platform) |

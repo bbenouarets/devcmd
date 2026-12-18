@@ -41,7 +41,7 @@ devcmd connects your machines – say a MacBook and a Linux workstation – dire
 | 📡 **Dev servers** | `devcmd ports` shows which dev servers run where – Vite, Django, Docker … – and how to reach them. [More](docs/ports.md) |
 | 📜 **Logs** | `devcmd logs --on workstation docker:db -f` – service, container and user service logs of other devices. [More](docs/logs.md) |
 | 🐞 **Remote debugging** | `devcmd debug --on workstation` runs the project under dlv, debugpy, node, gdbserver/lldb or JDWP there and attaches VS Code from here. [More](docs/remote-debugging.md) |
-| 🧪 **Development tools** | `devcmd test --split` divides tests between devices, `bench` compares them side by side, `release` builds for every platform at once, `profile` brings a flamegraph back, `devcontainer up --on workstation`. [More](docs/dev-tools.md) |
+| 🧪 **Development tools** | `devcmd up` starts a project's environment from `.devcmd.toml` (compose, ports, logs), `devcmd hooks install` tests on every push, `devcmd test --split` divides tests between devices, `bench` compares them side by side, `release` builds for every platform at once, `profile` brings a flamegraph back, `devcontainer up --on workstation`. [More](docs/dev-tools.md) |
 | 🗃️ **Data & services** | Move Docker images and database snapshots (Postgres, MySQL, MongoDB) between devices; `devcmd expose 5173` shows a QR code for the phone. [More](docs/data-services.md) |
 | 📊 **Overview** | `devcmd dashboard` (terminal or web) with load history and warnings, `devcmd top --on mac`, scheduled jobs, battery-aware `--on auto`, and tmux sessions handed over with their scrollback. [More](docs/overview.md) |
 | 🤖 **MCP server** | `devcmd mcp` gives AI agents your devices as tools – builds, tests, shell, clipboard, handoff. [More](docs/mcp.md) |
@@ -116,7 +116,7 @@ Or as an MCP server: `claude mcp add devcmd -- devcmd mcp`. [More](docs/mcp.md)
 | [Handoff](docs/handoff.md) · [Remote shell](docs/shell.md) | Move work between devices, work on another device |
 | [Files & clipboard](docs/files-clipboard.md) · [Network](docs/network.md) | `send`, `clip`, Tailscale/VPN, Wake-on-LAN, `status` |
 | [Mirrors](docs/mirror.md) · [MCP server](docs/mcp.md) | Backups of other devices' repositories, devices as AI tools |
-| [Development tools](docs/dev-tools.md) · [Data & services](docs/data-services.md) · [Overview](docs/overview.md) | Tests, benchmarks, releases, profiling, dev containers, images, databases, dashboard, schedules |
+| [Development tools](docs/dev-tools.md) · [Data & services](docs/data-services.md) · [Overview](docs/overview.md) | Project environments, tests on push, tests, benchmarks, releases, profiling, dev containers, images, databases, dashboard, schedules |
 | [Cleaning up](docs/clean.md) · [Dev servers & ports](docs/ports.md) | Free disk space, see running dev servers |
 | [TUI](docs/tui.md) · [Configuration](docs/configuration.md) | Interface, `config.toml`, paths |
 | [Troubleshooting](docs/troubleshooting.md) · [Development](docs/development.md) | Help and contributing |

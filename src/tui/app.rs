@@ -2074,6 +2074,16 @@ impl App {
         self.add_proc(kind, format!("{} · {on}", self.repo_name), &args);
     }
 
+    /// `devcmd up` for the project's .devcmd.toml (x stops it and its forwards).
+    fn start_up(&mut self) {
+        let dir = self.run_dir();
+        if crate::up::find(&dir).is_none() {
+            self.toast(Level::Info, "No .devcmd.toml here – devcmd up --init writes one");
+            return;
+        }
+        self.add_proc(ProcKind::Up, self.repo_name.clone(), &["up".to_string()]);
+    }
+
     fn pick_log_device(&mut self) {
         let mut items = vec![PickItem::new(format!("{} (this device)", self.cfg.device_name()), "", "")];
         for p in &self.cfg.peers {
@@ -2103,6 +2113,7 @@ impl App {
                 Line::raw(""),
                 Line::styled("b build · t test · d debug – on a device of your choice, or all", theme::subtle()),
                 Line::styled("L logs of the devcmd service, containers or services, here or there", theme::subtle()),
+                Line::styled("u devcmd up: the environment from .devcmd.toml (compose, ports, logs)", theme::subtle()),
             ];
             self.detail = Detail { title: "Output".into(), lines, height: self.detail.height, ..Default::default() };
             return;
@@ -2121,6 +2132,7 @@ impl App {
             KeyCode::Char('t') => return self.pick_run_device(ProcKind::Test),
             KeyCode::Char('d') => return self.pick_run_device(ProcKind::Debug),
             KeyCode::Char('L') => return self.pick_log_device(),
+            KeyCode::Char('u') => return self.start_up(),
             _ => {}
         }
         let i = self.proc_pane.selected();
@@ -2870,6 +2882,7 @@ impl App {
                 hint("t", "test", KeyCode::Char('t')),
                 hint("d", "debug", KeyCode::Char('d')),
                 hint("L", "logs", KeyCode::Char('L')),
+                hint("u", "up", KeyCode::Char('u')),
                 hint("x", "stop", KeyCode::Char('x')),
                 hint("D", "remove", KeyCode::Char('D')),
             ],

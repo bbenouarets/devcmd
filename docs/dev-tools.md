@@ -2,6 +2,42 @@
 
 Tests split between devices, benchmarks compared side by side, release binaries for every platform, profiles with a flamegraph and dev containers on another device. They all use the build devices from [Remote builds](remote-builds.md) – the device has to accept builds (`devcmd allow builds`).
 
+## Project environment: `devcmd up`
+
+A `.devcmd.toml` in the project root describes what the project needs to run – the compose stack, the ports to reach and the logs to watch. One command sets it all up:
+
+```sh
+devcmd up --init        # writes a commented .devcmd.toml (ports and services taken from the compose file)
+devcmd up               # compose stack up, ports forwarded, logs followed – Ctrl-C ends forwards and logs
+devcmd up --on mac      # on another device than the one in the file
+devcmd up --no-logs     # start and forward only
+devcmd down             # stops the compose stack
+```
+
+```toml
+device = "workstation"          # where it runs (default: this device)
+ports = ["5432", "8080:80"]     # forwarded to localhost here: PORT or LOCAL:REMOTE
+logs = ["compose:api", "docker:redis", "unit:nginx"]
+
+[compose]
+file = "compose.yaml"           # default: docker compose finds it
+services = ["db", "api"]        # default: all
+```
+
+On another device, the stack runs like `devcmd compose` (the project is sent first, so relative bind mounts work – the device needs `devcmd allow builds`, and `allow ports` for the forwards). `compose:<service>` follows the logs of that compose service; `docker:` and `unit:` work as in [`devcmd logs`](logs.md). Without a device everything runs here and nothing needs forwarding. In the TUI's Run tab, `u` starts `devcmd up` for the open project (`x` stops it).
+
+## Tests on push
+
+```sh
+devcmd hooks install --on workstation   # default: --on auto, the least busy build device
+devcmd hooks status                     # installed? last result, device, commit
+devcmd hooks uninstall
+```
+
+`install` adds a git `pre-push` hook to the repository. On every push it starts `devcmd test --on <device>` in the background – the push neither waits for the tests nor fails because of them. The result arrives as a desktop notification; the output is in `.devcmd/hooks/last-test.log`, and the TUI's Run tab shows the last result in its title. The tests run on the working tree as it is at the time of the push (including uncommitted changes, like `devcmd test`). A run still going is not started twice.
+
+An existing `pre-push` hook is kept: devcmd adds a marked block right after its first line and `uninstall` removes only that block. If git uses a hooks folder for all repositories (`core.hooksPath` in the global git config), `install` refuses – `--shared` adds the tests there (then every repository tests on push), or give the repository its own folder with `git config core.hooksPath .git/hooks` (global hooks then no longer run in it).
+
 ## Distributed test runs
 
 ```sh

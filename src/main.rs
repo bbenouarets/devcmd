@@ -14,6 +14,7 @@ mod latency;
 mod logs;
 mod handoff;
 mod health;
+mod hooks;
 mod mcp;
 mod mirror;
 mod notify;
@@ -30,6 +31,7 @@ mod sysinfo;
 mod testsplit;
 mod tls;
 mod top;
+mod up;
 mod transfer;
 mod tui;
 mod tunnel;
@@ -455,6 +457,32 @@ enum Cmd {
     /// Use the Docker engine of a paired device (Docker itself stays private)
     #[command(subcommand)]
     Docker(DockerCmd),
+    /// Start the project's environment from .devcmd.toml: compose stack on a
+    /// device, ports forwarded here, logs followed (devcmd up --init writes one)
+    Up {
+        /// Device to run it on (overrides `device` in .devcmd.toml)
+        #[arg(long)]
+        on: Option<String>,
+        /// Write a commented .devcmd.toml for this project
+        #[arg(long)]
+        init: bool,
+        /// With --init: overwrite an existing .devcmd.toml
+        #[arg(long, requires = "init")]
+        force: bool,
+        /// Do not follow the logs (start and forward only)
+        #[arg(long)]
+        no_logs: bool,
+    },
+    /// Stop the compose stack of .devcmd.toml
+    Down {
+        /// Device it runs on (overrides `device` in .devcmd.toml)
+        #[arg(long)]
+        on: Option<String>,
+    },
+    /// Tests on every push: a git pre-push hook runs `devcmd test --on <device>`
+    /// in the background and notifies with the result
+    #[command(subcommand)]
+    Hooks(HooksCmd),
     /// Run `docker compose` on a paired device with the project files sent
     /// along: devcmd compose --on <device> up -d
     #[command(trailing_var_arg = true)]
@@ -678,6 +706,29 @@ enum Share {
     Clipboard,
     /// the devcmd log, container and service logs (devcmd logs)
     Logs,
+}
+
+#[derive(Subcommand)]
+enum HooksCmd {
+    /// Add the pre-push hook to this repository
+    Install {
+        /// Device that runs the tests (default: auto, the least busy one)
+        #[arg(long)]
+        on: Option<String>,
+        /// Also when git uses a hooks folder shared by all repositories (core.hooksPath)
+        #[arg(long)]
+        shared: bool,
+    },
+    /// Remove devcmd's part of the pre-push hook
+    Uninstall,
+    /// Whether the hook is installed and the last result
+    Status,
+    /// Run by the hook: tests, output in .devcmd/hooks/, notification
+    #[command(hide = true)]
+    Run {
+        #[arg(long)]
+        on: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -989,6 +1040,17 @@ fn real_main() -> Result<()> {
             DockerCmd::Proxy { device } => tunnel::docker_proxy(&device),
         },
         Some(Cmd::Compose { on, args }) => compose(on, args),
+        Some(Cmd::Up { on, init, force, no_logs }) => up::up(up::Opts { on, init, force, no_logs }),
+        Some(Cmd::Down { on }) => up::down(on),
+        Some(Cmd::Hooks(c)) => {
+            let cwd = std::env::current_dir()?;
+            match c {
+                HooksCmd::Install { on, shared } => hooks::install(&cwd, on, shared),
+                HooksCmd::Uninstall => hooks::uninstall(&cwd),
+                HooksCmd::Status => hooks::status(&cwd),
+                HooksCmd::Run { on } => hooks::run(&cwd, on),
+            }
+        }
         Some(Cmd::Allow { what, devices, projects }) => share_access(what, true, devices, projects),
         Some(Cmd::Deny { what, devices, projects }) => share_access(Some(what), false, devices, projects),
         Some(Cmd::Vault(cmd)) => {
@@ -1340,13 +1402,8 @@ fn remote_build(action: build::Action, a: BuildArgs) -> Result<()> {
 
 fn compose(on: Option<String>, args: Vec<String>) -> Result<()> {
     let cwd = std::env::current_dir()?;
-    let mut full = vec!["docker".to_string(), "compose".to_string()];
     // The files live in a build workspace there: keep the project name of this folder.
-    if !args.iter().any(|a| a == "-p" || a.starts_with("--project-name")) {
-        let name = cwd.file_name().map(|n| util::slug(&n.to_string_lossy())).unwrap_or_else(|| "devcmd".into());
-        full.extend(["-p".to_string(), name]);
-    }
-    full.extend(args);
+    let full = up::compose_command(&cwd, None, &args);
     remote_build(build::Action::Exec, BuildArgs { on, release: false, lang: None, watch: false, split: false, args: full })
 }
 
