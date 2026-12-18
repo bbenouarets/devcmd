@@ -2,28 +2,28 @@
 class Devcmd < Formula
   desc "Git, sync, builds and Docker across your own devices"
   homepage "https://github.com/bbenouarets/devcmd"
-  version "0.5.0"
+  version "0.5.1"
   license "MIT"
 
   on_macos do
     on_arm do
-      url "https://github.com/bbenouarets/devcmd/releases/download/v0.5.0/devcmd-macos-aarch64.tar.gz"
-      sha256 "0f9a84933bd000f7bc169bfe2841e55d5362a0e55255cafaebbdf984f13c150d"
+      url "https://github.com/bbenouarets/devcmd/releases/download/v0.5.1/devcmd-macos-aarch64.tar.gz"
+      sha256 "7e14a503e1c5aaade05ad79ee3d633ffd1f6fb80176b9ff7f3c2cef8edbeca0d"
     end
     on_intel do
-      url "https://github.com/bbenouarets/devcmd/releases/download/v0.5.0/devcmd-macos-x86_64.tar.gz"
-      sha256 "5b07f357469e9dbda7141edbbda8630027dbe2f0ecd2fb9cb23a1d49cac58138"
+      url "https://github.com/bbenouarets/devcmd/releases/download/v0.5.1/devcmd-macos-x86_64.tar.gz"
+      sha256 "3d410ba495398896bb743eed4daa24bab58ff735ebe7b9757104482d6f3a9ca7"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/bbenouarets/devcmd/releases/download/v0.5.0/devcmd-linux-aarch64.tar.gz"
-      sha256 "c7af9aa1d02b9335fbef62c6db45bf5d7fde911820adf25db7f7b3f4ad7c3f74"
+      url "https://github.com/bbenouarets/devcmd/releases/download/v0.5.1/devcmd-linux-aarch64.tar.gz"
+      sha256 "afba1c8eb6f762340ba149324a5b06fb4be3294483536c78a2fdd985023fbf9c"
     end
     on_intel do
-      url "https://github.com/bbenouarets/devcmd/releases/download/v0.5.0/devcmd-linux-x86_64.tar.gz"
-      sha256 "1ba99eafd96b4bf6385a0c5c1901ca7142e2423e1505994286d732d4a1201a98"
+      url "https://github.com/bbenouarets/devcmd/releases/download/v0.5.1/devcmd-linux-x86_64.tar.gz"
+      sha256 "a375d6d1f2a99ff7d8232063da8630f7d7ebfd0ba60b32f9102ac0ddbeee67a5"
     end
   end
 
