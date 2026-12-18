@@ -65,6 +65,19 @@ devcmd forward --on workstation 5432
 psql -h localhost
 ```
 
+### Following dev servers (`--auto`)
+
+```sh
+devcmd forward --on workstation --auto
+#   + http://localhost:5173  → workstation port 5173 (Vite)
+#   + http://localhost:5432  → workstation port 5432 (docker: db)
+#   - localhost:5173  (Vite stopped on workstation)
+```
+
+`--auto` asks the device every two seconds for its development servers ([`devcmd ports`](ports.md)) and forwards each one as it starts – and stops the forwarding when it ends. Ports given as well (`--auto 6379`) are forwarded all the time. When a port is taken here, the next free one with the same last digits is used (5173 → 15173).
+
+In the [TUI](tui.md), the **Ports** tab forwards a port with `f` and opens it in the browser with `⏎`.
+
 ## Error messages
 
 Tunnel errors show up as Docker errors starting with `devcmd:`, such as "does not share Docker", "no Docker engine is running there" or "not paired". See [Troubleshooting](troubleshooting.md).

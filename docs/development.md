@@ -29,15 +29,17 @@ DEVCMD_SNAPSHOT=/path/to/repo DEVCMD_KEYS="2,3,?" cargo test render_tabs -- --ig
 | `src/transfer.rs` | `send` (`/api/send`, archive stream into Downloads), `clip` and clipboard sync (`/api/clip`) |
 | `src/sysinfo.rs` | Load, memory, disk, interfaces, MAC address, Wake-on-LAN packets |
 | `src/mirror.rs` | Repository mirrors and their background refresh |
-| `src/clean.rs` | `devcmd clean`: finding build output, tool caches, remote workspaces |
+| `src/clean.rs` | `devcmd clean`: finding build output, tool caches, remote workspaces; `--auto` in the service |
 | `src/ports.rs` | `devcmd ports` and `/api/ports`: listening sockets, processes, containers |
+| `src/logs.rs` | `devcmd logs` and `/api/logs`: service, container and user service logs, streamed with a keepalive |
+| `src/debug.rs` | `devcmd debug`: debugger start scripts per language, port forwarding, VS Code attach configurations |
 | `src/mcp.rs` | MCP server on stdio (JSON-RPC; tools run the devcmd binary) |
 | `src/update.rs` | Self-update from GitHub releases, remote update of paired devices |
 | `src/sync/` | Vault sync: `mod.rs` engine & service, `merge.rs` conflict resolution, `conflicts.rs` conflict CLI, `service.rs` background service |
 | `src/git.rs` | git CLI wrapper |
 | `src/config.rs` | `config.toml` |
 | `src/notify.rs` | Desktop notifications |
-| `src/tui/` | TUI: `app.rs` state & input, `ui.rs` rendering, `editor.rs`, `highlight.rs`, `theme.rs` |
+| `src/tui/` | TUI: `app.rs` state & input, `ui.rs` rendering, `editor.rs`, `highlight.rs`, `theme.rs`, `devtabs.rs` (Docker and Ports tabs) |
 
 ## Network
 

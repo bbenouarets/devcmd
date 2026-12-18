@@ -45,6 +45,8 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             Tab::Stash => draw_stash(f, app, body),
             Tab::Server => draw_server(f, app, body),
             Tab::Sync => draw_sync(f, app, body),
+            Tab::Docker => draw_docker(f, app, body),
+            Tab::Ports => draw_ports(f, app, body),
         }
     }
     draw_footer(f, app, footer);
@@ -597,6 +599,119 @@ fn draw_server(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(Paragraph::new(log).block(pane_block(title_line("Activity", None, false), false)), bottom);
 }
 
+/// Error lines of devices that could not be asked, above a list.
+fn error_lines(errors: &[String]) -> Vec<Line<'static>> {
+    errors.iter().map(|e| Line::from(vec![Span::styled("! ", bold(PEACH)), Span::styled(e.clone(), subtle())])).collect()
+}
+
+fn with_errors(area: Rect, errors: &[String]) -> (Option<Rect>, Rect) {
+    if errors.is_empty() {
+        return (None, area);
+    }
+    let h = errors.len().min(4) as u16;
+    let [top, rest] = Layout::vertical([Constraint::Length(h), Constraint::Min(4)]).areas(area);
+    (Some(top), rest)
+}
+
+fn draw_docker(f: &mut Frame, app: &mut App, area: Rect) {
+    let (top, rest) = with_errors(area, &app.container_errors);
+    if let Some(top) = top {
+        f.render_widget(Paragraph::new(error_lines(&app.container_errors)), top);
+    }
+    let (list_area, detail_area) = split(rest, 45);
+    let focused = app.focus == Focus::List;
+    let multi = app.containers.iter().any(|c| c.host.is_some());
+    let mut items = Vec::new();
+    for c in &app.containers {
+        let (icon, color) = match c.state.as_str() {
+            "running" => ("●", GREEN),
+            "paused" | "restarting" => ("◐", YELLOW),
+            "exited" | "dead" if !c.status.contains("(0)") => ("✗", RED),
+            _ => ("○", SUBTLE),
+        };
+        let mut spans = vec![Span::styled(format!("{icon} "), bold(color)), Span::styled(format!("{:<22}", truncate(&c.name, 22)), bold(TEXT))];
+        spans.push(Span::styled(format!(" {:<24}", truncate(&c.image, 24)), Style::new().fg(ACCENT)));
+        let ports = short_ports(&c.ports);
+        if !ports.is_empty() {
+            spans.push(Span::styled(format!(" {ports}"), Style::new().fg(TEAL)));
+        }
+        spans.push(Span::styled(format!("  {}", c.status), subtle()));
+        if multi {
+            spans.insert(0, Span::styled(format!("{:<10} ", truncate(&c.device, 10)), Style::new().fg(MAUVE)));
+        }
+        items.push(ListItem::new(Line::from(spans)));
+    }
+    let running = app.containers.iter().filter(|c| c.running()).count();
+    let extra = format!("{running}/{} running", app.containers.len());
+    let block = pane_block(title_line("Containers", Some(extra), focused), focused);
+    let empty = if app.cfg.docker.connect.is_empty() {
+        "No containers.\nOther devices' engines: devcmd docker connect <device>"
+    } else {
+        "No containers"
+    };
+    render_list(f, app, ListId::Containers, list_area, block, items, focused, empty);
+    draw_detail(f, app, detail_area);
+}
+
+/// "0.0.0.0:5432->5432/tcp, [::]:5432->5432/tcp" → ":5432"
+fn short_ports(ports: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for p in ports.split(", ") {
+        if let Some((host, _)) = p.split_once("->")
+            && let Some((_, port)) = host.rsplit_once(':')
+        {
+            let s = format!(":{port}");
+            if !out.contains(&s) {
+                out.push(s);
+            }
+        }
+    }
+    out.join(" ")
+}
+
+fn truncate(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(n.saturating_sub(1)).collect::<String>())
+    }
+}
+
+fn draw_ports(f: &mut Frame, app: &mut App, area: Rect) {
+    let (top, rest) = with_errors(area, &app.port_errors);
+    if let Some(top) = top {
+        f.render_widget(Paragraph::new(error_lines(&app.port_errors)), top);
+    }
+    let (list_area, detail_area) = split(rest, 55);
+    let focused = app.focus == Focus::List;
+    let rows: Vec<_> = app.visible_ports().into_iter().cloned().collect();
+    let items: Vec<ListItem> = rows
+        .iter()
+        .map(|r| {
+            let mut spans = vec![
+                Span::styled(format!("{:<12} ", truncate(&r.device, 12)), Style::new().fg(if r.slug.is_some() { MAUVE } else { SUBTLE })),
+                Span::styled(format!("{:>5}  ", r.l.port), bold(ACCENT)),
+                Span::styled(format!("{:<18}", truncate(&r.what(), 18)), if r.l.dev { bold(TEXT) } else { Style::new().fg(TEXT) }),
+            ];
+            if let Some(d) = &r.l.dir {
+                let short = std::path::Path::new(d).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                spans.push(Span::styled(format!(" {short}"), subtle()));
+            }
+            match app.forwarded(r) {
+                Some(local) => spans.push(Span::styled(format!("  ⇄ localhost:{local}"), bold(GREEN))),
+                None if r.slug.is_some() && r.l.local_only => spans.push(Span::styled("  localhost only", subtle())),
+                None => {}
+            }
+            ListItem::new(Line::from(spans))
+        })
+        .collect();
+    let extra = format!("{}{}", rows.len(), if app.ports_all { " · all" } else { " dev servers" });
+    let block = pane_block(title_line("Ports", Some(extra), focused), focused);
+    let empty = if app.ports_all { "No listening ports" } else { "No development servers running\na shows all listening ports" };
+    render_list(f, app, ListId::Ports, list_area, block, items, focused, empty);
+    draw_detail(f, app, detail_area);
+}
+
 fn draw_sync(f: &mut Frame, app: &mut App, area: Rect) {
     let card_h = (app.vaults.len().clamp(1, 4) + 2) as u16;
     let [top, rest] = Layout::vertical([Constraint::Length(card_h), Constraint::Min(4)]).spacing(1).areas(area);
@@ -865,7 +980,9 @@ fn draw_help(f: &mut Frame, app: &mut App) {
         Tab::Status => &[("X", ""), ("D", "discard everything"), ("", ""), ("Commit dialog", ""), ("ctrl+s", "commit"), ("alt+⏎", "commit"), ("ctrl+a", "toggle amend"), ("esc", "close (keeps draft)")],
         Tab::Branches => &[("X", "force delete")],
         Tab::Worktrees => &[("X", "force remove"), ("", ""), ("exit", "leave shell → back here")],
-        Tab::Server => &[("⏎", "show repos / clone"), ("H", "hand off this repo to the device"), ("K", "pick up a handoff here"), ("", ""), ("Pairing", ""), ("p", "show a code here"), ("j", "enter a code from there"), ("u", "unpair")],
+        Tab::Server => &[("⏎", "show repos / clone"), ("H", "hand off this repo to the device"), ("O", "pick up a handoff here"), ("", ""), ("Pairing", ""), ("p", "show a code here"), ("j", "enter a code from there"), ("u", "unpair")],
+        Tab::Docker => &[("", ""), ("Engines", ""), ("local", "docker on this device"), ("remote", "devcmd docker connect <device>"), ("", ""), ("J/K", "scroll logs")],
+        Tab::Ports => &[("", ""), ("Remote ports", ""), ("⏎", "forward + open in browser"), ("f", "forward / stop forwarding"), ("", ""), ("share", "devcmd allow ports (there)")],
         Tab::Sync => &[("⏎", "merge in editor"), ("J/K", "scroll diff"), ("", ""), ("Versions", ""), ("current", "version in the vault now"), ("other", "version set aside"), ("both", "other saved next to the note")],
         _ => &[],
     };

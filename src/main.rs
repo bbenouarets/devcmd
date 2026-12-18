@@ -1,8 +1,10 @@
 mod build;
 mod clean;
 mod config;
+mod debug;
 mod discovery;
 mod git;
+mod logs;
 mod handoff;
 mod mcp;
 mod mirror;
@@ -205,6 +207,10 @@ enum Cmd {
         /// Delete without asking
         #[arg(short, long)]
         yes: bool,
+        /// Clean up automatically in the background (projects untouched for 30 days,
+        /// or --older-than): devcmd clean --auto on ~/code
+        #[arg(long, value_name = "on|off")]
+        auto: Option<OnOff>,
     },
     /// Keep backup copies of a paired device's repositories here
     #[command(subcommand)]
@@ -219,6 +225,44 @@ enum Cmd {
         /// Also update all paired devices that are online
         #[arg(long)]
         all: bool,
+    },
+    /// Debug the project on another device: starts it under its debugger
+    /// (dlv, debugpy, node --inspect, gdbserver/lldb, JDWP), forwards the port
+    /// and prints the VS Code attach configuration
+    Debug {
+        /// Device to run on (default: the only device that accepts builds)
+        #[arg(long)]
+        on: Option<String>,
+        /// Language, if it cannot be detected
+        #[arg(long, value_enum)]
+        lang: Option<build::Lang>,
+        /// Debugger port (default: 2345 Go, 5678 Python, 9229 Node, 1234 Rust/Swift, 5005 Java)
+        #[arg(long)]
+        port: Option<u16>,
+        /// Add the attach configuration to .vscode/launch.json
+        #[arg(long)]
+        vscode: bool,
+        /// Arguments for the program (Python/Node: the script)
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
+    /// Read logs of this or a paired device: the devcmd service, Docker
+    /// containers (docker:<name>) or user services (unit:<name>)
+    Logs {
+        /// devcmd (default), docker:<container> or unit:<service>
+        source: Option<String>,
+        /// Device to read from (default: this one)
+        #[arg(long)]
+        on: Option<String>,
+        /// Keep printing new lines
+        #[arg(short, long)]
+        follow: bool,
+        /// Number of lines from the end
+        #[arg(short = 'n', long, default_value_t = 100)]
+        lines: u32,
+        /// List the available logs
+        #[arg(long)]
+        list: bool,
     },
     /// Show running dev servers (ports, program, project, Docker container)
     /// here or on a paired device: devcmd ports [--on <device>|all]
@@ -236,8 +280,11 @@ enum Cmd {
         #[arg(long)]
         on: Option<String>,
         /// `PORT` or `LOCAL:REMOTE`
-        #[arg(required = true)]
+        #[arg(required_unless_present = "auto")]
         ports: Vec<String>,
+        /// Forward the device's dev servers automatically as they start and stop
+        #[arg(long)]
+        auto: bool,
     },
     /// Use the Docker engine of a paired device (Docker itself stays private)
     #[command(subcommand)]
@@ -346,6 +393,8 @@ enum Share {
     Files,
     /// reading and setting the clipboard (devcmd clip)
     Clipboard,
+    /// the devcmd log, container and service logs (devcmd logs)
+    Logs,
 }
 
 #[derive(Subcommand)]
@@ -548,8 +597,16 @@ fn real_main() -> Result<()> {
             remote_build(build::Action::Exec, BuildArgs { on, release: false, lang: None, watch: false, args: command })
         }
         Some(Cmd::Builder(cmd)) => builder(cmd),
-        Some(Cmd::Forward { on, ports }) => tunnel::forward(on, ports),
+        Some(Cmd::Forward { on, ports, auto }) => tunnel::forward(on, ports, auto),
         Some(Cmd::Ports { on, all }) => ports::run(on, all),
+        Some(Cmd::Debug { on, lang, port, vscode, args }) => {
+            let code = debug::run(debug::Opts { on, lang, port, vscode, args })?;
+            if code != 0 {
+                std::process::exit(if (1..=255).contains(&code) { code } else { 1 });
+            }
+            Ok(())
+        }
+        Some(Cmd::Logs { source, on, follow, lines, list }) => logs::run(logs::Opts { source, on, follow, lines, list }),
         Some(Cmd::Shell { on, command }) => {
             let code = tunnel::shell(on, command)?;
             if code != 0 {
@@ -576,7 +633,8 @@ fn real_main() -> Result<()> {
             mirror::run(action)
         }
         Some(Cmd::Mcp) => mcp::run(),
-        Some(Cmd::Clean { path, older_than, caches, remote, all, dry_run, yes }) => clean::run(clean::Opts {
+        Some(Cmd::Clean { path, older_than, auto: Some(on), .. }) => clean::set_auto(matches!(on, OnOff::On), path, older_than.as_deref().map(clean::parse_age).transpose()?),
+        Some(Cmd::Clean { path, older_than, caches, remote, all, dry_run, yes, auto: None }) => clean::run(clean::Opts {
             path,
             older_than: older_than.as_deref().map(clean::parse_age).transpose()?,
             yes,
@@ -952,6 +1010,7 @@ impl Share {
             Share::Shell => config::ShareKind::Shell,
             Share::Files => config::ShareKind::Files,
             Share::Clipboard => config::ShareKind::Clipboard,
+            Share::Logs => config::ShareKind::Logs,
         }
     }
 }
@@ -970,7 +1029,7 @@ fn share_access(what: Option<Share>, on: bool, only: Vec<String>) -> Result<()> 
             println!("\x1b[2m{} was already shared with all paired devices. To limit it: devcmd deny {} --for <device>\x1b[0m\n", w.kind().name(), w.kind().name());
         }
     } else if !only.is_empty() {
-        bail!("name what to share: devcmd allow <builds|docker|ports|shell|files|clipboard> --for <device>");
+        bail!("name what to share: devcmd allow <builds|docker|ports|shell|files|clipboard|logs> --for <device>");
     }
     let names = |ids: &[String]| ids.iter().map(|id| cfg.peers.iter().find(|p| p.id == *id).map(|p| p.name.clone()).unwrap_or_else(|| format!("unpaired {}", &id[..id.len().min(6)]))).collect::<Vec<_>>().join(", ");
     let row = |k: config::ShareKind, note: &str| {
@@ -990,13 +1049,15 @@ fn share_access(what: Option<Share>, on: bool, only: Vec<String>) -> Result<()> 
     row(K::Shell, "a shell as your user here (devcmd shell)");
     row(K::Files, "receive files into the download folder (devcmd send)");
     row(K::Clipboard, "read and set the clipboard (devcmd clip)");
+    row(K::Logs, "read the devcmd log, container and service logs (devcmd logs)");
     let slug = util::slug(&cfg.device_name());
     match (what, on) {
-        (None, _) => println!("\nChange with: devcmd allow|deny <builds|docker|ports|shell|files|clipboard> [--for <device>]"),
+        (None, _) => println!("\nChange with: devcmd allow|deny <builds|docker|ports|shell|files|clipboard|logs> [--for <device>]"),
         (Some(Share::Docker), true) => println!("\nOn a paired device:  devcmd docker connect {slug}"),
         (Some(Share::Shell), true) => println!("\nOn a paired device:  devcmd shell --on {slug}"),
         (Some(Share::Ports), true) => println!("\nOn a paired device:  devcmd forward --on {slug} <port>"),
         (Some(Share::Clipboard), true) => println!("\nOn a paired device:  devcmd clip --from {slug}  /  devcmd clip --to {slug}"),
+        (Some(Share::Logs), true) => println!("\nOn a paired device:  devcmd logs --on {slug} [docker:<container>|unit:<service>] [-f]"),
         _ => {}
     }
     Ok(())

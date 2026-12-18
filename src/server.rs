@@ -328,6 +328,10 @@ fn handle(ctx: &Ctx, mut req: Request) {
                 }
             }
         }
+        (Method::Get, "/api/logs" | "/api/logs/sources") if ctx.opts.peers => {
+            let password = basic_password(&req);
+            crate::logs::serve(req, &path, &query, ctx.opts.token.as_deref(), password, &|m| ctx.logger.log(m))
+        }
         (Method::Get, "/api/ports") if ctx.opts.peers => {
             let password = basic_password(&req);
             crate::ports::serve(req, ctx.opts.token.as_deref(), password)

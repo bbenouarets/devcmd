@@ -40,7 +40,7 @@ They travel like the rest – encrypted, only to the paired device – and arriv
 
 ## In the TUI
 
-In the **Devices** tab, with devcmd opened inside the repository: select a paired device and press **H** to hand off to it. **K** picks up a handoff waiting for this repository.
+In the **Devices** tab, with devcmd opened inside the repository: select a paired device and press **H** to hand off to it. **O** picks up a handoff waiting for this repository.
 
 ## Picking up
 

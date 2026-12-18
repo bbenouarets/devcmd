@@ -48,6 +48,15 @@ accept = false     # localhost services for paired devices (devcmd allow ports)
 [shell]
 accept = false     # shells for paired devices (devcmd allow shell)
 
+[logs]
+accept = false     # paired devices may read logs here (devcmd allow logs)
+
+[clean]
+auto = false       # delete old build output in the background (devcmd clean --auto on ~/code)
+paths = ["/home/me/code"]  # folders with projects for the automatic cleanup
+older_than_days = 30       # only projects untouched for this many days
+warn_free_gb = 10          # notify when less disk space is free (0: never)
+
 [files]
 accept = true      # receive files (devcmd send)
 dir = "/home/me/Inbox"   # where they land (default: Downloads)

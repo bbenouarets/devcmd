@@ -16,6 +16,8 @@
 | [Mirrors](mirror.md) | Backup copies of other devices' repositories |
 | [MCP server](mcp.md) | `devcmd mcp` – your devices as tools for AI agents |
 | [Cleaning up](clean.md) | `devcmd clean` – build output, caches and workspaces |
+| [Logs](logs.md) | `devcmd logs` – service, container and user service logs of other devices |
+| [Remote debugging](remote-debugging.md) | `devcmd debug` – run under the debugger there, attach from here |
 | [Dev servers & ports](ports.md) | `devcmd ports` – running dev servers here and on other devices |
 | [TUI](tui.md) | The git interface in the terminal: tabs, keys, mouse |
 | [Configuration](configuration.md) | `config.toml`, files and directories, environment variables |
@@ -46,14 +48,17 @@
 | `devcmd mcp` | MCP server on stdio | [MCP server](mcp.md) |
 | `devcmd clean [path] [--older-than N] [--caches] [--remote]` | Free disk space taken by builds | [Cleaning up](clean.md) |
 | `devcmd ports [--on D\|all] [--all]` | Running dev servers and their ports | [Dev servers & ports](ports.md) |
+| `devcmd logs [source] [--on D] [-f] [--list]` | Logs of the service, containers, user services | [Logs](logs.md) |
+| `devcmd debug [--on D] [--vscode] [-- args]` | Run under the debugger there, attach from here | [Remote debugging](remote-debugging.md) |
+| `devcmd clean --auto on\|off [path]` | Clean up old build output in the background | [Cleaning up](clean.md#automatically) |
 | `devcmd vault add\|list\|sync\|remove\|conflicts\|diff\|resolve` | Vault sync | [Vault sync](vault-sync.md) |
 | `devcmd build\|test\|run [--on D\|all] [--watch]` | Remote builds (`all`: every build device at once) | [Remote builds](remote-builds.md) |
 | `devcmd remote --on D -- <command>` | Run any command in the project there | [Remote builds](remote-builds.md) |
 | `devcmd builder on\|off\|status\|clean` | Manage accepting builds | [Remote builds](remote-builds.md) |
 | `devcmd docker connect\|disconnect\|status\|proxy` | Remote Docker | [Remote Docker](remote-docker.md) |
 | `devcmd compose --on D …` | `docker compose` there, with the project files | [Remote Docker](remote-docker.md) |
-| `devcmd forward [--on D] 5432 8080:80` | Ports of a device as `localhost` | [Remote Docker](remote-docker.md) |
-| `devcmd allow\|deny [builds\|docker\|ports\|shell\|files\|clipboard] [--for D]` | Sharing, for all or some devices | [Security](security.md#sharing) |
+| `devcmd forward [--on D] [--auto] 5432 8080:80` | Ports of a device as `localhost` (`--auto`: its dev servers) | [Remote Docker](remote-docker.md) |
+| `devcmd allow\|deny [builds\|docker\|ports\|logs\|shell\|files\|clipboard] [--for D]` | Sharing, for all or some devices | [Security](security.md#sharing) |
 | `devcmd update [--all] [--check]` | Update to the latest release (also paired devices) | [Installation](installation.md#updating) |
 | `devcmd service status\|install\|uninstall\|run` | Background service | [Installation](installation.md) |
 

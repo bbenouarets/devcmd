@@ -33,15 +33,17 @@ devcmd connects your machines – say a MacBook and a Linux workstation – dire
 | 🐳 **Remote Docker** | Use another device's Docker engine as a Docker context, including `compose` – without exposing Docker to the network. [More](docs/remote-docker.md) |
 | 🔀 **Handoff** | Continue on another device mid-change: branch, staged and unstaged changes, new files and optionally `.env` files – no WIP commit. [More](docs/handoff.md) |
 | 💻 **Remote shell** | A terminal on another device without SSH – colours, `vim`, window size. [More](docs/shell.md) |
-| 🔌 **Port forwarding** | Reach services of another device as `localhost`. [More](docs/remote-docker.md#port-forwarding) |
+| 🔌 **Port forwarding** | Reach services of another device as `localhost` – `--auto` follows its dev servers. [More](docs/remote-docker.md#port-forwarding) |
 | 📤 **Files & clipboard** | `devcmd send` like AirDrop between macOS and Linux, `devcmd clip` and an optional shared clipboard. [More](docs/files-clipboard.md) |
 | 🌍 **Beyond the LAN** | Reach devices over Tailscale or a VPN, wake them with Wake-on-LAN, see CPU/RAM/disk with `devcmd status`. [More](docs/network.md) |
 | 🗄️ **Mirrors** | Backup copies of another device's repositories, kept up to date in the background. [More](docs/mirror.md) |
-| 🧹 **Cleaning up** | `devcmd clean` frees the disk from `target/`, `node_modules`, venvs, tool caches and old build workspaces. [More](docs/clean.md) |
+| 🧹 **Cleaning up** | `devcmd clean` frees the disk from `target/`, `node_modules`, venvs, tool caches and old build workspaces – also automatically, with a warning when the disk runs full. [More](docs/clean.md) |
 | 📡 **Dev servers** | `devcmd ports` shows which dev servers run where – Vite, Django, Docker … – and how to reach them. [More](docs/ports.md) |
+| 📜 **Logs** | `devcmd logs --on workstation docker:db -f` – service, container and user service logs of other devices. [More](docs/logs.md) |
+| 🐞 **Remote debugging** | `devcmd debug --on workstation` runs the project under dlv, debugpy, node, gdbserver/lldb or JDWP there and attaches VS Code from here. [More](docs/remote-debugging.md) |
 | 🤖 **MCP server** | `devcmd mcp` gives AI agents your devices as tools – builds, tests, shell, clipboard, handoff. [More](docs/mcp.md) |
 | 🔒 **Encrypted** | TLS with pinned certificates, pairing via SPAKE2 – the code never crosses the network. [More](docs/security.md) |
-| 🖥️ **Git TUI** | Status, diff, commit editor, log graph, branches, worktrees, stash, devices and sync – keyboard and mouse. [More](docs/tui.md) |
+| 🖥️ **Git TUI** | Status, diff, commit editor, log graph, branches, worktrees, stash, devices, sync, Docker containers and ports of all devices – keyboard and mouse. [More](docs/tui.md) |
 
 ## Installation
 

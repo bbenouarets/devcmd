@@ -1,6 +1,7 @@
 //! Terminal user interface: event loop and terminal handling.
 
 mod app;
+mod devtabs;
 mod editor;
 mod highlight;
 mod theme;

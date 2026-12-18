@@ -51,6 +51,9 @@ pub struct Access {
     /// Reading and setting the clipboard (`devcmd clip`).
     #[serde(default)]
     pub clipboard: bool,
+    /// Reading logs (`devcmd logs`).
+    #[serde(default)]
+    pub logs: bool,
 }
 
 /// What `peer` (a paired device id, or `"local"`) may use here.
@@ -64,6 +67,7 @@ pub fn access_for(cfg: &Config, peer: &str) -> Access {
         shell: cfg.allows(K::Shell, peer),
         files: cfg.allows(K::Files, peer),
         clipboard: cfg.allows(K::Clipboard, peer),
+        logs: cfg.allows(K::Logs, peer),
     }
 }
 
@@ -523,7 +527,66 @@ pub fn parse_forward(spec: &str) -> Result<(u16, u16)> {
     }
 }
 
-pub fn forward(on: Option<String>, specs: Vec<String>) -> Result<()> {
+/// Accepts connections on `l` and tunnels each to `remote` on the device
+/// `slug`, until `stop` is set.
+fn serve_forward(l: TcpListener, slug: String, local: u16, remote: u16, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let _ = l.set_nonblocking(true);
+        while !stop.load(Ordering::SeqCst) {
+            let conn = match l.accept() {
+                Ok((c, _)) => c,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+                Err(_) => break,
+            };
+            let _ = conn.set_nonblocking(false);
+            let slug = slug.clone();
+            std::thread::spawn(move || {
+                let res = endpoint(&slug).and_then(|ep| open(&ep, &format!("kind=tcp&port={remote}")));
+                match res {
+                    Ok(t) => {
+                        let _ = relay_tcp(conn, t);
+                    }
+                    Err(e) => {
+                        eprintln!("\x1b[33m!\x1b[0m localhost:{local}: {e:#}");
+                        let _ = conn.shutdown(Shutdown::Both);
+                    }
+                }
+            });
+        }
+    })
+}
+
+/// A port forwarding that runs in the background (TUI, `devcmd debug`).
+pub struct Forwarding {
+    pub local: u16,
+    stop: Arc<AtomicBool>,
+}
+
+impl Forwarding {
+    /// Forwards `localhost:local` (or the next free port) to `remote` on `slug`.
+    pub fn start(slug: &str, local: u16, remote: u16) -> Result<Forwarding> {
+        let (l, local) = bind_near(local).ok_or_else(|| anyhow!("no free local port near {local}"))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        serve_forward(l, slug.to_string(), local, remote, stop.clone());
+        Ok(Forwarding { local, stop })
+    }
+}
+
+impl Drop for Forwarding {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Binds `127.0.0.1:port`, or – taken – port+10000, +20000, … (same last digits).
+fn bind_near(port: u16) -> Option<(TcpListener, u16)> {
+    std::iter::once(port as u32).chain((1..=5).map(|i| port as u32 + i * 10000)).filter(|p| *p <= 65535).find_map(|p| TcpListener::bind(("127.0.0.1", p as u16)).ok().map(|l| (l, p as u16)))
+}
+
+pub fn forward(on: Option<String>, specs: Vec<String>, auto: bool) -> Result<()> {
     let mut cfg = Config::load()?;
     let pairs = specs.iter().map(|s| parse_forward(s)).collect::<Result<Vec<_>>>()?;
     let peer = pick(&mut cfg, on.as_deref(), "ports", offers_ports)?;
@@ -535,32 +598,67 @@ pub fn forward(on: Option<String>, specs: Vec<String>) -> Result<()> {
     for (_, local, remote) in &listeners {
         println!("\x1b[32m●\x1b[0m localhost:{local}  →  {} port {remote}", peer.name);
     }
-    println!("\x1b[2mCtrl-C stops forwarding.\x1b[0m");
+    let never = Arc::new(AtomicBool::new(false));
     let mut handles = Vec::new();
     for (l, local, remote) in listeners {
-        let slug = peer.slug.clone();
-        handles.push(std::thread::spawn(move || {
-            for conn in l.incoming().flatten() {
-                let slug = slug.clone();
-                std::thread::spawn(move || {
-                    let res = endpoint(&slug).and_then(|ep| open(&ep, &format!("kind=tcp&port={remote}")));
-                    match res {
-                        Ok(t) => {
-                            let _ = relay_tcp(conn, t);
-                        }
-                        Err(e) => {
-                            eprintln!("\x1b[33m!\x1b[0m localhost:{local}: {e:#}");
-                            let _ = conn.shutdown(Shutdown::Both);
-                        }
-                    }
-                });
-            }
-        }));
+        handles.push(serve_forward(l, peer.slug.clone(), local, remote, never.clone()));
     }
+    if auto {
+        println!("\x1b[2mWatching {} for dev servers – new ones are forwarded automatically. Ctrl-C stops.\x1b[0m", peer.name);
+        return auto_forward(&cfg, &peer, pairs.iter().map(|p| p.1).collect());
+    }
+    println!("\x1b[2mCtrl-C stops forwarding.\x1b[0m");
     for h in handles {
         let _ = h.join();
     }
     Ok(())
+}
+
+/// `devcmd forward --auto`: follows the dev servers of `peer` (`/api/ports`).
+fn auto_forward(cfg: &Config, peer: &Peer, fixed: Vec<u16>) -> Result<()> {
+    let mut active: HashMap<u16, (Forwarding, String)> = HashMap::new();
+    let mut warned = false;
+    loop {
+        let p = Config::load().ok().and_then(|c| c.peer(&peer.id).cloned()).unwrap_or_else(|| peer.clone());
+        let list = server::http("GET", &peers::endpoint(cfg, Some(&p)), "/api/ports", None, Duration::from_secs(5)).ok().and_then(|(status, body)| {
+            if status == 404 && !warned {
+                eprintln!("\x1b[33m!\x1b[0m {} runs an older devcmd without `ports` – update it (devcmd update --all)", p.name);
+            }
+            (status == 200).then(|| serde_json::from_str::<Vec<crate::ports::Listener>>(&body).ok()).flatten()
+        });
+        match list {
+            Some(list) => {
+                warned = false;
+                let dev: Vec<&crate::ports::Listener> = list.iter().filter(|l| l.dev && !fixed.contains(&l.port)).collect();
+                for l in &dev {
+                    if active.contains_key(&l.port) {
+                        continue;
+                    }
+                    let what = l.container.as_ref().map(|c| format!("docker: {c}")).or_else(|| (!l.kind.is_empty()).then(|| l.kind.clone())).unwrap_or_else(|| l.process.clone());
+                    match Forwarding::start(&p.slug, l.port, l.port) {
+                        Ok(f) => {
+                            println!("\x1b[32m+\x1b[0m http://localhost:{:<6} → {} port {} \x1b[2m({what})\x1b[0m", f.local, p.name, l.port);
+                            active.insert(l.port, (f, what));
+                        }
+                        Err(e) => eprintln!("\x1b[33m!\x1b[0m port {}: {e:#}", l.port),
+                    }
+                }
+                let gone: Vec<u16> = active.keys().filter(|port| !dev.iter().any(|l| l.port == **port)).copied().collect();
+                for port in gone {
+                    if let Some((f, what)) = active.remove(&port) {
+                        println!("\x1b[31m-\x1b[0m localhost:{:<6} \x1b[2m({what} stopped on {})\x1b[0m", f.local, p.name);
+                    }
+                }
+            }
+            None => {
+                if !warned {
+                    eprintln!("\x1b[2m{} not reachable – waiting …\x1b[0m", p.name);
+                    warned = true;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
 }
 
 // ---------------------------------------------------------------- remote shell

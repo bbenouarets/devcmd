@@ -32,6 +32,10 @@ pub struct Config {
     pub files: FilesConfig,
     /// Clipboard sharing (`devcmd clip`).
     pub clipboard: ClipboardConfig,
+    /// Logs for paired devices (`devcmd logs`).
+    pub logs: LogsConfig,
+    /// Automatic cleanup of build output (`devcmd clean`).
+    pub clean: CleanConfig,
     /// Devices linked with `devcmd pair`.
     #[serde(rename = "peer")]
     pub peers: Vec<Peer>,
@@ -144,6 +148,32 @@ pub struct DockerConfig {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
+pub struct LogsConfig {
+    /// Paired devices may read the devcmd log, container and service logs here.
+    pub accept: bool,
+    /// Only these paired devices (ids); empty: all paired devices.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CleanConfig {
+    /// Delete build output of untouched projects in `paths` automatically.
+    pub auto: bool,
+    /// Folders with projects (`devcmd clean --auto on <path>`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<PathBuf>,
+    /// Untouched for this many days (default 30).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub older_than_days: Option<u32>,
+    /// Warn when less than this much disk space is free, in GB (default 10; 0: never).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warn_free_gb: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ShellConfig {
     /// Paired devices may open a shell here (`devcmd allow shell`).
     pub accept: bool,
@@ -204,10 +234,11 @@ pub enum ShareKind {
     Shell,
     Files,
     Clipboard,
+    Logs,
 }
 
 impl ShareKind {
-    pub const ALL: [ShareKind; 6] = [ShareKind::Builds, ShareKind::Docker, ShareKind::Ports, ShareKind::Shell, ShareKind::Files, ShareKind::Clipboard];
+    pub const ALL: [ShareKind; 7] = [ShareKind::Builds, ShareKind::Docker, ShareKind::Ports, ShareKind::Shell, ShareKind::Files, ShareKind::Clipboard, ShareKind::Logs];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -217,6 +248,7 @@ impl ShareKind {
             ShareKind::Shell => "shell",
             ShareKind::Files => "files",
             ShareKind::Clipboard => "clipboard",
+            ShareKind::Logs => "logs",
         }
     }
 }
@@ -283,6 +315,7 @@ impl Config {
             ShareKind::Shell => (&mut self.shell.accept, &mut self.shell.devices),
             ShareKind::Files => (&mut self.files.accept, &mut self.files.devices),
             ShareKind::Clipboard => (&mut self.clipboard.accept, &mut self.clipboard.devices),
+            ShareKind::Logs => (&mut self.logs.accept, &mut self.logs.devices),
         }
     }
 

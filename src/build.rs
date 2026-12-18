@@ -203,6 +203,9 @@ pub fn local_info(accept: bool) -> BuildInfo {
 struct Start {
     command: String,
     platform: String,
+    /// Absolute working directory on the build device (debugger path mapping).
+    #[serde(default)]
+    dir: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -802,14 +805,14 @@ fn command_for(job: &Job, lang: Option<Lang>, out: &Path, workdir: &Path) -> Res
 }
 
 /// Single-quotes `s` for /bin/sh.
-fn sh_quote(s: &str) -> String {
+pub(crate) fn sh_quote(s: &str) -> String {
     if !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./=:,@+".contains(&b)) {
         return s.to_string();
     }
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-fn sh_args(a: &[String]) -> String {
+pub(crate) fn sh_args(a: &[String]) -> String {
     a.iter().map(|x| sh_quote(x)).collect::<Vec<_>>().join(" ")
 }
 
@@ -1035,7 +1038,7 @@ fn run_job(req: Request, client: &str, job: Job) -> Result<()> {
 
     let mut out = req.into_writer();
     out.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n")?;
-    let start = Start { command: shown, platform: local_info(true).platform() };
+    let start = Start { command: shown, platform: local_info(true).platform(), dir: workdir.to_string_lossy().to_string() };
     frame(&mut out, b's', &serde_json::to_vec(&start)?)?;
 
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
@@ -1462,11 +1465,11 @@ pub struct Opts {
     pub args: Vec<String>,
 }
 
-struct Target {
-    name: String,
-    slug: String,
-    http: Http,
-    info: BuildInfo,
+pub(crate) struct Target {
+    pub(crate) name: String,
+    pub(crate) slug: String,
+    pub(crate) http: Http,
+    pub(crate) info: BuildInfo,
 }
 
 fn git_root(dir: &Path) -> Option<PathBuf> {
@@ -1582,7 +1585,7 @@ fn fetch_build_info(http: &Http) -> Result<BuildInfo> {
     info.build.ok_or_else(|| anyhow!("{} runs an older devcmd without remote builds – update it", info.name))
 }
 
-fn choose_target(cfg: &mut Config, on: Option<&str>, lang: Option<Lang>) -> Result<Target> {
+pub(crate) fn choose_target(cfg: &mut Config, on: Option<&str>, lang: Option<Lang>) -> Result<Target> {
     let is_self = |s: &str| ["self", "this", "local"].contains(&s) || s.eq_ignore_ascii_case(&cfg.device_name()) || s.eq_ignore_ascii_case(&util::slug(&cfg.device_name()));
     if let Some(s) = on
         && is_self(s)
@@ -1661,16 +1664,16 @@ fn choose_target(cfg: &mut Config, on: Option<&str>, lang: Option<Lang>) -> Resu
 
 /// `devcmd build|test|run|remote`. Returns the exit code of the remote command.
 /// The project as found locally: sent the same way to one or all devices.
-struct Prepared {
-    root: PathBuf,
-    rel: String,
-    lang: Option<Lang>,
+pub(crate) struct Prepared {
+    pub(crate) root: PathBuf,
+    pub(crate) rel: String,
+    pub(crate) lang: Option<Lang>,
     project: String,
     manifest: Manifest,
     paths: BTreeMap<String, PathBuf>,
 }
 
-fn prepare(opts: &Opts) -> Result<Prepared> {
+pub(crate) fn prepare(opts: &Opts) -> Result<Prepared> {
     let cwd = std::env::current_dir()?.canonicalize()?;
     let root = git_root(&cwd).and_then(|r| r.canonicalize().ok()).unwrap_or_else(|| cwd.clone());
 
@@ -1721,13 +1724,12 @@ pub fn run(opts: Opts) -> Result<i32> {
     let p = prepare(&opts)?;
     let target = choose_target(&mut cfg, opts.on.as_deref(), p.lang)?;
     eprintln!("\x1b[1;34m▶\x1b[0m \x1b[1m{}\x1b[0m on \x1b[1m{}\x1b[0m \x1b[2m({})\x1b[0m", describe(p.lang, opts.action), target.name, target.info.platform());
-    let exit = run_on(&target, &p, &opts, &Console::Direct)?;
-    Ok(exit.code)
+    run_on(&target, &p, &opts, &Console::Direct, &|_| {})
 }
 
 /// Where the output of a job goes: straight to the terminal, or line by line
 /// with the device name in front (several devices at once).
-enum Console {
+pub(crate) enum Console {
     Direct,
     Tagged(String),
 }
@@ -1779,7 +1781,7 @@ impl Console {
 }
 
 /// Sends the project to `target`, runs the job there and fetches the binaries.
-fn run_on(target: &Target, p: &Prepared, opts: &Opts, con: &Console) -> Result<Exit> {
+pub(crate) fn run_on(target: &Target, p: &Prepared, opts: &Opts, con: &Console, on_start: &dyn Fn(&str)) -> Result<i32> {
     // 1. Which files does the build device need?
     let sync: SyncReply = target.http.json("POST", "/api/build/sync", &serde_json::to_vec(&SyncRequest { project: p.project.clone(), files: p.manifest.clone() })?)?;
 
@@ -1836,6 +1838,7 @@ fn run_on(target: &Target, p: &Prepared, opts: &Opts, con: &Console) -> Result<E
             b's' => {
                 if let Ok(st) = serde_json::from_slice::<Start>(&data) {
                     con.status(&format!("\x1b[2m  $ {}\x1b[0m", st.command));
+                    on_start(&st.dir);
                 }
             }
             b'x' => break serde_json::from_slice(&data)?,
@@ -1859,7 +1862,7 @@ fn run_on(target: &Target, p: &Prepared, opts: &Opts, con: &Console) -> Result<E
     } else {
         con.status(&format!("\x1b[31m✗\x1b[0m failed on {} (exit code {}) after {secs:.1}s", target.name, exit.code));
     }
-    Ok(exit)
+    Ok(exit.code)
 }
 
 /// Every device that can run the job: paired devices that accept builds and
@@ -1931,14 +1934,14 @@ fn run_all(cfg: &mut Config, opts: Opts) -> Result<i32> {
         if targets.len() == 1 { "" } else { "s" },
         targets.iter().map(|t| format!("{} {}", t.name, t.info.platform())).collect::<Vec<_>>().join(", ")
     );
-    let results: Vec<(String, String, Result<Exit>)> = std::thread::scope(|s| {
+    let results: Vec<(String, String, Result<i32>)> = std::thread::scope(|s| {
         let hs: Vec<_> = targets
             .iter()
             .enumerate()
             .map(|(i, t)| {
                 let con = Console::Tagged(format!("\x1b[{}m{:<width$} │", TAG_COLORS[i % TAG_COLORS.len()], t.name));
                 let (p, opts) = (&p, &opts);
-                (t.name.clone(), t.info.platform(), s.spawn(move || run_on(t, p, opts, &con)))
+                (t.name.clone(), t.info.platform(), s.spawn(move || run_on(t, p, opts, &con, &|_| {})))
             })
             .collect();
         hs.into_iter().map(|(n, pl, h)| (n, pl, h.join().unwrap_or_else(|_| Err(anyhow!("crashed"))))).collect()
@@ -1948,11 +1951,11 @@ fn run_all(cfg: &mut Config, opts: Opts) -> Result<i32> {
     let mut code = 0;
     for (name, platform, r) in &results {
         match r {
-            Ok(e) if e.code == 0 => eprintln!("  \x1b[32m✓\x1b[0m {name:<width$}  \x1b[2m{platform:<16}\x1b[0m {:.1}s", e.secs),
-            Ok(e) => {
-                eprintln!("  \x1b[31m✗\x1b[0m {name:<width$}  \x1b[2m{platform:<16}\x1b[0m exit code {} after {:.1}s", e.code, e.secs);
+            Ok(0) => eprintln!("  \x1b[32m✓\x1b[0m {name:<width$}  \x1b[2m{platform}\x1b[0m"),
+            Ok(c) => {
+                eprintln!("  \x1b[31m✗\x1b[0m {name:<width$}  \x1b[2m{platform:<16}\x1b[0m exit code {c}");
                 if code == 0 {
-                    code = e.code;
+                    code = *c;
                 }
             }
             Err(e) => {

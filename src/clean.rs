@@ -201,6 +201,97 @@ fn parse_docker_size(s: &str) -> Option<u64> {
     Some((n * mult) as u64)
 }
 
+/// Build output below `root` of projects untouched for `min_days`, largest first.
+fn find(root: &Path, min_days: u64) -> Vec<Item> {
+    let home = dirs::home_dir();
+    let mut items = Vec::new();
+    scan(root, &mut items, 0, home.as_deref());
+    measure(&mut items);
+    items.retain(|i| i.size > 0 && i.age >= min_days);
+    items.sort_by_key(|i| std::cmp::Reverse(i.size));
+    items
+}
+
+/// `devcmd clean --auto on|off [path]`
+pub fn set_auto(on: bool, path: Option<PathBuf>, older_than: Option<Duration>) -> Result<()> {
+    let mut cfg = Config::load()?;
+    cfg.clean.auto = on;
+    if let Some(p) = path {
+        let p = p.canonicalize().map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?;
+        if p == Path::new("/") {
+            bail!("refusing / – pass a folder with projects");
+        }
+        if !cfg.clean.paths.contains(&p) {
+            cfg.clean.paths.push(p);
+        }
+    }
+    if let Some(d) = older_than {
+        cfg.clean.older_than_days = Some((d.as_secs() / 86400).max(1) as u32);
+    }
+    if on && cfg.clean.paths.is_empty() {
+        bail!("which folder? devcmd clean --auto on ~/code");
+    }
+    cfg.save()?;
+    let days = cfg.clean.older_than_days.unwrap_or(30);
+    if on {
+        println!("\x1b[32m✓\x1b[0m Automatic cleanup on: every 6 hours, build output of projects untouched for {days} days is deleted in");
+        for p in &cfg.clean.paths {
+            println!("  {}", p.display());
+        }
+        println!("  \x1b[2mTool caches are never deleted automatically. Off: devcmd clean --auto off\x1b[0m");
+        if !crate::sync::service::installed() {
+            println!("  \x1b[33m!\x1b[0m It runs in the background service: devcmd service install");
+        }
+    } else {
+        println!("Automatic cleanup off.");
+    }
+    Ok(())
+}
+
+/// The service, every 6 hours: warn when the disk runs full and – if turned on –
+/// delete build output of untouched projects.
+pub fn auto_loop(log: fn(String)) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(300));
+        let mut warned_at: Option<std::time::Instant> = None;
+        loop {
+            let cfg = Config::load().unwrap_or_default();
+            let c = &cfg.clean;
+            let days = c.older_than_days.unwrap_or(30) as u64;
+            let mut freed = 0u64;
+            if c.auto {
+                for root in &c.paths {
+                    for it in find(root, days.max(1)) {
+                        if fs::remove_dir_all(&it.path).is_ok() {
+                            freed += it.size;
+                        }
+                    }
+                }
+                if freed > 0 {
+                    log(format!("cleanup: {} of build output in projects untouched for {days} days deleted", human_bytes(freed)));
+                    crate::notify::send("devcmd cleaned up", &format!("{} of old build output deleted", human_bytes(freed)));
+                }
+            }
+            // Low disk space: tell the user, at most once a day.
+            let warn_gb = c.warn_free_gb.unwrap_or(10) as u64;
+            let free = crate::sysinfo::stats().disk_free;
+            if warn_gb > 0 && free > 0 && free < warn_gb * 1_000_000_000 && warned_at.is_none_or(|t| t.elapsed() > Duration::from_secs(86400)) {
+                warned_at = Some(std::time::Instant::now());
+                let hint = match c.paths.first() {
+                    Some(p) => {
+                        let possible: u64 = find(p, 0).iter().map(|i| i.size).sum();
+                        format!("devcmd clean {} could free {}", p.display(), human_bytes(possible))
+                    }
+                    None => "devcmd clean ~/code --caches shows what can go".into(),
+                };
+                log(format!("only {} disk space left – {hint}", human_bytes(free)));
+                crate::notify::send(&format!("Only {} disk space left", human_bytes(free)), &hint);
+            }
+            std::thread::sleep(Duration::from_secs(6 * 3600));
+        }
+    });
+}
+
 pub fn parse_age(s: &str) -> Result<Duration> {
     let s = s.trim();
     let (num, unit) = match s.find(|c: char| !c.is_ascii_digit()) {
@@ -230,26 +321,16 @@ pub fn run(o: Opts) -> Result<()> {
         Some(p) => p.canonicalize().map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?,
         None => std::env::current_dir()?,
     };
-    let home = dirs::home_dir();
     if root == Path::new("/") {
         bail!("refusing to scan / – pass a folder with projects, e.g. devcmd clean ~/code");
     }
 
     // 1. Projects.
     eprintln!("\x1b[2mLooking for build output in {} …\x1b[0m", root.display());
-    let mut items = Vec::new();
-    scan(&root, &mut items, 0, home.as_deref());
-    // The folder itself may be a build folder (devcmd clean target).
-    if let (Some(name), Some(parent)) = (root.file_name(), root.parent())
-        && let Some(kind) = classify(&name.to_string_lossy(), &root, parent)
-    {
-        items.push(Item { path: root.clone(), kind, size: 0, age: 0 });
-    }
-    measure(&mut items);
     let min_days = o.older_than.map(|d| d.as_secs() / 86400).unwrap_or(0);
+    let mut items = find(&root, 0);
     let total_found = items.len();
-    items.retain(|i| i.size > 0 && i.age >= min_days);
-    items.sort_by_key(|i| std::cmp::Reverse(i.size));
+    items.retain(|i| i.age >= min_days);
     let project_bytes: u64 = items.iter().map(|i| i.size).sum();
 
     if items.is_empty() {

@@ -37,7 +37,7 @@ Full documentation: https://github.com/bbenouarets/devcmd/tree/main/docs
 - **`devcmd pair` without a code blocks for up to 5 minutes.** It waits for the other device. Start it in the background and read the code from its output. To join, run `devcmd pair <code>` on the other device.
 - **Running `devcmd vault resolve` without a flag is interactive.** Pass a flag: `devcmd vault resolve <id> --current|--other|--both`.
 - **The first `devcmd` command on a machine installs a user service** (systemd user unit `devcmd.service` on Linux, LaunchAgent `dev.devcmd` on macOS). That is intended on the user's own machines. In tests and sandboxes, set `DEVCMD_NO_SERVICE=1` to prevent it.
-- **Do not grant access without the user's say-so.** That covers `devcmd allow builds|docker|ports|shell|clipboard`, `devcmd builder on` and `devcmd clip --sync on`. Builds let paired devices run code here. Docker access equals root. Ports expose services that are bound to localhost. A shell can do anything the user can. Prefer `--for <device>` when the user only wants one device to have access.
+- **Do not grant access without the user's say-so.** That covers `devcmd allow builds|docker|ports|logs|shell|clipboard`, `devcmd builder on` and `devcmd clip --sync on`. Builds let paired devices run code here. Docker access equals root. Ports expose services that are bound to localhost. A shell can do anything the user can. Prefer `--for <device>` when the user only wants one device to have access.
 - **`devcmd shell` without a command is interactive.** Agents should pass a command: `devcmd shell --on <device> -- '<command>'` (or pipe commands in). The remote exit code becomes devcmd's exit code.
 - **`devcmd handoff --env` sends secrets** (ignored `.env` files) to the other device. Only use it when the user asked for it.
 - **`devcmd build|test --watch` runs until stopped.** Do not use it in agent runs.
@@ -86,8 +86,15 @@ devcmd address <device> [host[:port]] [--remove]   # extra addresses: Tailscale 
 devcmd mirror add <device> [repo] | list | update | remove <device> [repo] [--delete]
 devcmd ports [--on <device>|all] [--all]   # running dev servers: port, program, project, container, how to reach
 devcmd clean [path] [--older-than 30] [--caches] [--remote] [--dry-run] [--yes]   # free disk: target/, node_modules, venvs, caches
+devcmd clean --auto on|off [path] [--older-than 30]   # service deletes old build output every 6 hours
+devcmd logs [devcmd|docker:<name>|unit:<name>] [--on <device>] [-n 100] [-f] [--list]   # logs here or there
+devcmd debug [--on <device>] [--vscode] [--port P] [-- args]   # run under the debugger there, port forwarded here
+devcmd forward --on <device> --auto [ports…]   # forward the device's dev servers as they start and stop
 ```
 - **`devcmd clean` deletes.** Run it with `--dry-run` first and only delete (`--yes`) when the user asked for it. Without `--yes` and without a terminal it only lists.
+- **`devcmd clean --auto on` deletes in the background** – only enable it when the user asks for it.
+- **`devcmd logs --on <device>`** needs `allow logs` there. Do not use `-f` in an agent (it never ends); read with `-n`.
+- **`devcmd debug` and `forward --auto` run until stopped** and wait for a debugger/forever – start them in the background, or leave them to the user. `debug` needs `allow builds` and `allow ports` there.
 - **`devcmd ports --on <device>`** needs `allow ports` there; localhost-only servers are reached with `devcmd forward --on <device> <port>`.
 - **Outside the LAN:** devcmd tries the last address, mDNS, `devcmd address` entries and the addresses the device reported (e.g. its Tailscale IP). The pinned certificate is checked on every address.
 - **Mirrors** are bare repos under `<data>/devcmd/repos/mirrors/<device>/`, updated by the service every 15 minutes. Restore with `git clone <path>`.
@@ -128,8 +135,8 @@ devcmd remote [--on <device>] -- '<shell command>'
 
 ### Remote Docker, compose and port forwarding
 ```sh
-devcmd allow [builds|docker|ports|shell|files|clipboard] [--for <device>]   # on the device that shares; no argument: show
-devcmd deny builds|docker|ports|shell|files|clipboard [--for <device>]
+devcmd allow [builds|docker|ports|logs|shell|files|clipboard] [--for <device>]   # on the device that shares; no argument: show
+devcmd deny builds|docker|ports|logs|shell|files|clipboard [--for <device>]
 devcmd docker connect [<device>]     # creates docker context "<device>" -> local socket -> devcmd -> its engine
 docker --context <device> ps         # then use docker as usual (or: docker context use <device>)
 devcmd docker status | disconnect <device> | proxy <device>
@@ -166,7 +173,7 @@ Logs:
 | Config (`config.toml`, mode 0600, contains tokens) | `~/.config/devcmd/` | `~/Library/Application Support/devcmd/` |
 | Data (repos, build workspaces, pairing state) | `~/.local/share/devcmd/` | `~/Library/Application Support/devcmd/` |
 
-Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] auto`, `[build]`/`[docker]`/`[ports]`/`[shell]`/`[files]`/`[clipboard]` with `accept` and `devices` (peer ids; empty = all), `[docker] connect`, `[files] dir`, `[clipboard] sync`, `[sync] ...`, `[[peer]]`, `[[vault]]` and `[[mirror]]` entries.
+Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] auto`, `[build]`/`[docker]`/`[ports]`/`[logs]`/`[shell]`/`[files]`/`[clipboard]` with `accept` and `devices` (peer ids; empty = all), `[docker] connect`, `[files] dir`, `[clipboard] sync`, `[clean] auto/paths/older_than_days/warn_free_gb`, `[sync] ...`, `[[peer]]`, `[[vault]]` and `[[mirror]]` entries.
 
 ## Troubleshooting
 
@@ -196,8 +203,10 @@ Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] aut
   - `mcp.rs`: the MCP server
   - `clean.rs`: `devcmd clean`
   - `ports.rs`: `devcmd ports`, `/api/ports`
+  - `logs.rs`: `devcmd logs`, `/api/logs` (streamed, NUL keepalive every 5s)
+  - `debug.rs`: `devcmd debug` (debugger scripts per language, VS Code configs)
   - `update.rs`: self-update and `/api/update`
   - `discovery.rs`: mDNS
   - `sync/`: vault sync and the service
-  - `tui/`: the TUI
+  - `tui/`: the TUI (`devtabs.rs`: Docker and Ports tabs)
 - **Commit messages:** plain, with no AI attribution trailers.

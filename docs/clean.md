@@ -19,6 +19,18 @@ devcmd clean ~/code --all --yes        # everything, without asking
     4.9 GB  in 3 folder(s) – rebuilt or reinstalled when needed
 ```
 
+## Automatically
+
+```sh
+devcmd clean --auto on ~/code                    # projects untouched for 30 days
+devcmd clean --auto on ~/code --older-than 2w    # another age
+devcmd clean --auto off
+```
+
+The background service then deletes build output of projects untouched for that long, every 6 hours, and sends a notification with the space it freed. Tool caches are never deleted automatically. Several folders: run the command once per folder (`[clean] paths` in the [configuration](configuration.md)).
+
+Independently of that, the service warns once a day when less than **10 GB** of disk space are free and says how much `devcmd clean` could free (`[clean] warn_free_gb`, 0: never).
+
 ## What is removed
 
 Only folders that belong to a recognised project – a `target/` without `Cargo.toml` or `pom.xml` next to it stays.

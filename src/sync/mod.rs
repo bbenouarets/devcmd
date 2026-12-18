@@ -550,6 +550,7 @@ pub fn daemon(serve: bool) -> Result<()> {
     crate::transfer::sync_loop(log);
     crate::mirror::watch(log);
     crate::build::prune_loop(log);
+    crate::clean::auto_loop(log);
     watch_peers();
 
     let device = cfg.device_name();

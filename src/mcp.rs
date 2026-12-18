@@ -51,6 +51,11 @@ const TOOLS: &[Tool] = &[
         params: &[DIR, ("older_than", "string", "Only projects untouched for this long, e.g. 30d", false), ("caches", "boolean", "Include tool caches", false)],
     },
     Tool { name: "devcmd_ports", description: "Show the dev servers running on this or a paired device: port, program (Vite, Next.js, Django, …), project folder, Docker container, and how to reach them.", params: &[("device", "string", "Paired device name, or \"all\" (default: this device)", false), ("all", "boolean", "Also other programs and system services", false)] },
+    Tool {
+        name: "devcmd_logs",
+        description: "Read the last lines of a log on this or a paired device: the devcmd service, a Docker container (docker:<name>) or a user service (unit:<name>). With list=true: which logs exist.",
+        params: &[("device", "string", "Paired device name (default: this device)", false), ("source", "string", "devcmd (default), docker:<container> or unit:<service>", false), ("lines", "integer", "Number of lines (default 100)", false), ("list", "boolean", "List the available logs", false)],
+    },
     Tool { name: "devcmd_mirror_list", description: "Show which repositories of other devices are mirrored here as backups.", params: &[] },
 ];
 
@@ -160,6 +165,18 @@ fn command_for(name: &str, a: &Value) -> Result<Invocation, String> {
         }
         "devcmd_wake" => args.extend(["wake".into(), need("device")?]),
         "devcmd_mirror_list" => args.extend(["mirror".into(), "list".into()]),
+        "devcmd_logs" => {
+            args.push("logs".into());
+            on(&mut args, "--on");
+            if b("list") {
+                args.push("--list".into());
+            } else {
+                args.extend(s("source"));
+                if let Some(n) = a.get("lines").and_then(Value::as_u64) {
+                    args.extend(["-n".into(), n.to_string()]);
+                }
+            }
+        }
         "devcmd_ports" => {
             args.push("ports".into());
             on(&mut args, "--on");
