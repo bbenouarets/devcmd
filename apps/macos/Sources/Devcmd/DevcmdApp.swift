@@ -92,53 +92,113 @@ struct SettingsView: View {
     @AppStorage("devcmdPath") private var path = ""
     @AppStorage("menuBar") private var menuBar = true
     @AppStorage("notify") private var notify = true
+    @State private var checkingUpdate = false
 
     var body: some View {
         Form {
             Section {
-                TextField("devcmd binary", text: $path, prompt: Text(CLI.executable?.path ?? "/opt/homebrew/bin/devcmd"))
-                Text("Leave empty to use devcmd from your shell's PATH.").font(.caption).foregroundStyle(.secondary)
-                if let exe = CLI.executable {
-                    LabeledContent("In use", value: exe.path)
-                } else {
-                    Text("devcmd was not found.").foregroundStyle(.red)
-                }
-            }
-            Section("App") {
-                Toggle("Show devcmd in the menu bar", isOn: $menuBar)
-                Toggle("Notifications (finished builds, devices going offline)", isOn: $notify)
-                if let u = store.update {
-                    LabeledContent("devcmd") {
-                        if u.available {
-                            Button("Update to \(u.latest ?? "")") { store.installUpdate() }.disabled(store.updating)
-                        } else {
-                            Text("\(u.current) – up to date").foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    TextField("devcmd binary", text: $path, prompt: Text(CLI.executable?.path ?? "/opt/homebrew/bin/devcmd"))
+                    Button("Browse…") {
+                        if let file = pickPaths(folders: false, files: true, multiple: false, prompt: "Choose devcmd").first {
+                            path = file.path
                         }
                     }
+                    if !path.isEmpty {
+                        Button("Reset") { path = "" }
+                    }
                 }
+                if let exe = CLI.executable {
+                    LabeledContent("Active binary") {
+                        HStack(spacing: 6) {
+                            Text(exe.path)
+                                .font(Theme.monoSmall)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .textSelection(.enabled)
+                            RowAction(symbol: "folder", help: "Show in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([exe])
+                            }
+                        }
+                    }
+                } else {
+                    Label("devcmd was not found in PATH or at the configured path.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(Theme.red)
+                }
+            } header: {
+                Text("CLI Binary")
+            } footer: {
+                Text("Leave empty to automatically use devcmd from your login shell's PATH.")
             }
-            Section("Background Service") {
-                if let d = store.state?.device {
-                    LabeledContent("Status") { ServiceStatus(device: d, controls: false) }
-                    HStack {
-                        if d.serviceInstalled {
-                            Button("Restart") { store.run("service install", ["service", "install"], refreshAfter: true) }
-                            Button("Stop and Remove", role: .destructive) {
-                                if store.confirm("Stop the background service?", "Sync, sharing and incoming connections stop until it is installed again. The app keeps working.", button: "Stop") {
-                                    store.run("service uninstall", ["service", "uninstall"], refreshAfter: true)
+
+            Section("Application") {
+                Toggle("Show devcmd in the menu bar", isOn: $menuBar)
+                Toggle("Notifications for finished builds and offline devices", isOn: $notify)
+                LabeledContent("Version") {
+                    HStack(spacing: 8) {
+                        if let u = store.update {
+                            if u.available {
+                                Text(u.current).foregroundStyle(.secondary).monospacedDigit()
+                                Button("Update to \(u.latest ?? "")") { store.installUpdate() }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.small)
+                                    .disabled(store.updating)
+                            } else {
+                                Text("\(u.current) · up to date").foregroundStyle(.secondary)
+                                Button("Check") {
+                                    Task {
+                                        checkingUpdate = true
+                                        await store.checkUpdate()
+                                        checkingUpdate = false
+                                    }
                                 }
+                                .controlSize(.small)
+                                .disabled(checkingUpdate)
                             }
                         } else {
-                            Button("Install and Start") { store.run("service install", ["service", "install"], refreshAfter: true) }
+                            Text(store.state?.device.version ?? "Unknown").foregroundStyle(.secondary)
                         }
                     }
                 }
-                Text("The service (launchd) runs devcmd's server, sync and schedules – with or without this app. Quitting the app does not stop it, and the app works without it.")
-                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
+                if let d = store.state?.device {
+                    LabeledContent("Status") { ServiceStatus(device: d, controls: false) }
+                    LabeledContent("Service control") {
+                        HStack(spacing: 8) {
+                            if d.serviceInstalled {
+                                Button("Restart") {
+                                    store.run("service install", ["service", "install"], refreshAfter: true)
+                                }
+                                Button("Stop and Remove", role: .destructive) {
+                                    if store.confirm("Stop the background service?", "Sync, sharing and incoming connections stop until it is installed again. The app keeps working.", button: "Stop") {
+                                        store.run("service uninstall", ["service", "uninstall"], refreshAfter: true)
+                                    }
+                                }
+                            } else {
+                                Button("Install and Start") {
+                                    store.run("service install", ["service", "install"], refreshAfter: true)
+                                }
+                                .buttonStyle(.borderedProminent)
+                            }
+                        }
+                    }
+                } else {
+                    Text("Connect to devcmd to inspect background service status.")
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Background Service")
+            } footer: {
+                Text("The launchd service runs devcmd's server, sync and schedules with or without this app. Quitting the app does not stop it.")
             }
         }
         .formStyle(.grouped)
-        .frame(width: 540, height: 520)
+        .frame(width: 540)
+        .fixedSize(horizontal: false, vertical: true)
         .onChange(of: path) { _, _ in Task { await store.refresh() } }
     }
 }
