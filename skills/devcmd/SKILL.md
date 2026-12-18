@@ -1,6 +1,6 @@
 ---
 name: devcmd
-description: Use devcmd (github.com/bbenouarets/devcmd), a single-binary CLI, to move git repositories between their devices, sync Obsidian vaults or folders, pair devices, build, test or run Go, Rust and C# projects on another paired device (remote builds), use the Docker engine of another device (remote Docker, compose) and forward its ports. Use it when the user mentions devcmd, pairing a laptop/MacBook/PC, sharing or cloning a repo to or from another of their machines, vault sync or sync conflicts, building on the Linux box or Mac, remote Docker or docker contexts that point to another device, reaching a service of another device as localhost, or devcmd:// git remotes. Also use it when changing or testing devcmd itself.
+description: Use devcmd (github.com/bbenouarets/devcmd), a single-binary CLI, to move git repositories between their devices, sync Obsidian vaults or folders, pair devices, build, test or run Go, Rust, C#, Swift/Xcode, Node.js, Python and Java/Kotlin projects on another paired device (remote builds), use the Docker engine of another device (remote Docker, compose), forward its ports, hand off work in progress, open a shell there, send files or the clipboard, wake devices, check their load and mirror their repositories. Use it when the user mentions devcmd, pairing a laptop/MacBook/PC, sharing or cloning a repo to or from another of their machines, vault sync or sync conflicts, building on the Linux box or Mac, remote Docker or docker contexts that point to another device, reaching a service of another device as localhost, sending a file or text to another of their machines, continuing work on another device, or devcmd:// git remotes. Also use it when changing or testing devcmd itself.
 ---
 
 # devcmd
@@ -14,12 +14,16 @@ description: Use devcmd (github.com/bbenouarets/devcmd), a single-binary CLI, to
 - It lets one device use another device's Docker engine and ports, while Docker itself stays private.
 - It hands off work in progress (branch + uncommitted changes) to another device.
 - It opens shells on another device without SSH.
+- It sends files (`devcmd send`) and the clipboard (`devcmd clip`) between devices.
+- It reaches devices outside the LAN (Tailscale/VPN addresses), wakes them (Wake-on-LAN) and shows their load (`devcmd status`).
+- It mirrors other devices' repositories as backups.
+- It runs as an MCP server (`devcmd mcp`).
 - It updates itself from GitHub releases.
 - It includes a git TUI.
 
 A background service is set up automatically the first time a command runs. That service runs the server, keeps the vaults in sync, and finds paired devices again after an IP change.
 
-If `devcmd` is not installed (`command -v devcmd` fails), ask the user before installing it. The installer builds it from source on macOS and Linux:
+If `devcmd` is not installed (`command -v devcmd` fails), ask the user before installing it. The installer downloads the release binary for macOS or Linux:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/bbenouarets/devcmd/main/scripts/install.sh | bash
@@ -33,8 +37,10 @@ Full documentation: https://github.com/bbenouarets/devcmd/tree/main/docs
 - **`devcmd pair` without a code blocks for up to 5 minutes.** It waits for the other device. Start it in the background and read the code from its output. To join, run `devcmd pair <code>` on the other device.
 - **Running `devcmd vault resolve` without a flag is interactive.** Pass a flag: `devcmd vault resolve <id> --current|--other|--both`.
 - **The first `devcmd` command on a machine installs a user service** (systemd user unit `devcmd.service` on Linux, LaunchAgent `dev.devcmd` on macOS). That is intended on the user's own machines. In tests and sandboxes, set `DEVCMD_NO_SERVICE=1` to prevent it.
-- **Do not grant access without the user's say-so.** That covers `devcmd allow builds|docker|ports|shell` and `devcmd builder on`. Builds let paired devices run code here. Docker access equals root. Ports expose services that are bound to localhost. A shell can do anything the user can.
-- **`devcmd shell` without a command is interactive.** Agents should pass a command: `devcmd shell --on <device> -- '<command>'` (or pipe commands in). The remote exit code is not passed on – print it yourself if needed (`cmd; echo rc=$?`).
+- **Do not grant access without the user's say-so.** That covers `devcmd allow builds|docker|ports|shell|clipboard`, `devcmd builder on` and `devcmd clip --sync on`. Builds let paired devices run code here. Docker access equals root. Ports expose services that are bound to localhost. A shell can do anything the user can. Prefer `--for <device>` when the user only wants one device to have access.
+- **`devcmd shell` without a command is interactive.** Agents should pass a command: `devcmd shell --on <device> -- '<command>'` (or pipe commands in). The remote exit code becomes devcmd's exit code.
+- **`devcmd handoff --env` sends secrets** (ignored `.env` files) to the other device. Only use it when the user asked for it.
+- **`devcmd build|test --watch` runs until stopped.** Do not use it in agent runs.
 - **`devcmd update --all` updates other devices too.** Only run it when the user asked to update their devices.
 - **`devcmd forward` and `devcmd docker proxy` run until they are stopped.** Start them in the background and stop them when you are done.
 - **Do not print or copy tokens.** The tokens in the config file are secrets.
@@ -67,7 +73,23 @@ devcmd allow shell                  # on the device to reach (opt-in)
 devcmd shell [--on <device>] [-- '<command>']
 ```
 - **Pickup needs a clean working tree** (tracked files) and stops if the local branch has commits the handoff lacks – then use `--as <new-branch>`.
-- **Handoff does not carry** ignored files, stashes or other branches.
+- **Handoff does not carry** ignored files (unless `--env` / `--include <path>`), stashes or other branches. The sender's copy is deleted after the pickup.
+
+### Files, clipboard, network
+```sh
+devcmd send <paths…> [--to <device>]    # into the device's Downloads (never overwrites: "name (2)")
+devcmd clip --to <device>               # this clipboard (or stdin) -> its clipboard; needs `allow clipboard` there
+devcmd clip --from <device>             # its clipboard -> here (stdout when piped)
+devcmd status [<device>]                # CPU load, memory, free disk, uptime
+devcmd wake <device> [--no-wait]        # Wake-on-LAN (MAC learned while it was online)
+devcmd address <device> [host[:port]] [--remove]   # extra addresses: Tailscale name/IP, VPN, fixed IP
+devcmd mirror add <device> [repo] | list | update | remove <device> [repo] [--delete]
+```
+- **Outside the LAN:** devcmd tries the last address, mDNS, `devcmd address` entries and the addresses the device reported (e.g. its Tailscale IP). The pinned certificate is checked on every address.
+- **Mirrors** are bare repos under `<data>/devcmd/repos/mirrors/<device>/`, updated by the service every 15 minutes. Restore with `git clone <path>`.
+
+### MCP
+`devcmd mcp` is an MCP server on stdio (`claude mcp add devcmd -- devcmd mcp`) with tools like `devcmd_build`, `devcmd_test`, `devcmd_shell`, `devcmd_send`, `devcmd_clipboard_get`, `devcmd_handoff`.
 
 ### Vault and folder sync
 ```sh
@@ -82,16 +104,17 @@ devcmd vault remove NAME          # stops syncing; files and history stay
 - **Joining an existing vault:** when a paired device already has a vault with the same name, `vault add` joins it. Otherwise this device hosts the vault.
 - **Conflicts:** most are merged automatically. Only real conflicts are listed for a decision.
 
-### Remote builds (Go, Rust, C#)
+### Remote builds (Go, Rust, C#, Swift/Xcode, Node.js, Python, Java/Kotlin)
 ```sh
 devcmd allow builds                  # on the build device (opt-in; same as: devcmd builder on)
 devcmd builder status|clean
-devcmd build [--on <device>] [-r] [--lang go|rust|csharp] [-- tool args]
+devcmd build [--on <device>] [-r] [--lang go|rust|csharp|swift|xcode|node|python|java] [-- tool args]
 devcmd test  [--on <device>] [-r] [-- tool args]
 devcmd run   [--on <device>] [-r] [-- program args]
 devcmd remote [--on <device>] -- '<shell command>'
 ```
-- **Project detection:** the nearest `go.mod`, `Cargo.toml` or `*.csproj`/`*.sln` above the current directory decides the language. devcmd then runs `go build ./...`, `cargo build` or `dotnet build`. With `-r` it adds `-trimpath -ldflags=-s -w`, `--release` or `-c Release`.
+- **Project detection:** the nearest project file above the current directory decides the language: `go.mod`, `Cargo.toml`, `*.csproj`/`*.sln`, `Package.swift`, `*.xcodeproj`/`*.xcworkspace`, `package.json`, `pyproject.toml`/`requirements.txt`, `build.gradle(.kts)`/`pom.xml`. devcmd runs the usual tool (`go build ./...`, `cargo build`, `dotnet build`, `swift build`, `xcodebuild`, npm/bun/pnpm/yarn, a venv + pip/uv, gradle/maven). `-r` selects the release configuration.
+- **Sleeping build device:** if it has a known MAC, devcmd wakes it and waits up to a minute.
 - **What is sent:** all files git does not ignore, including uncommitted changes. Only changed files are transferred, and the build device keeps an incremental workspace.
 - **Output and exit code:** output is streamed live. The exit code of the remote command becomes devcmd's exit code.
 - **Binaries:** after a successful `build` they are in `.devcmd/out/<device>/`. They are built natively for the build device's OS and architecture. `.devcmd/` is git-excluded automatically.
@@ -100,8 +123,8 @@ devcmd remote [--on <device>] -- '<shell command>'
 
 ### Remote Docker, compose and port forwarding
 ```sh
-devcmd allow [builds|docker|ports]   # on the device that shares; no argument: show what is shared
-devcmd deny builds|docker|ports
+devcmd allow [builds|docker|ports|shell|files|clipboard] [--for <device>]   # on the device that shares; no argument: show
+devcmd deny builds|docker|ports|shell|files|clipboard [--for <device>]
 devcmd docker connect [<device>]     # creates docker context "<device>" -> local socket -> devcmd -> its engine
 docker --context <device> ps         # then use docker as usual (or: docker context use <device>)
 devcmd docker status | disconnect <device> | proxy <device>
@@ -138,14 +161,14 @@ Logs:
 | Config (`config.toml`, mode 0600, contains tokens) | `~/.config/devcmd/` | `~/Library/Application Support/devcmd/` |
 | Data (repos, build workspaces, pairing state) | `~/.local/share/devcmd/` | `~/Library/Application Support/devcmd/` |
 
-Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] auto`, `[build] accept`, `[docker] accept / connect`, `[ports] accept`, `[sync] ...`, `[[peer]]` and `[[vault]]` entries.
+Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] auto`, `[build]`/`[docker]`/`[ports]`/`[shell]`/`[files]`/`[clipboard]` with `accept` and `devices` (peer ids; empty = all), `[docker] connect`, `[files] dir`, `[clipboard] sync`, `[sync] ...`, `[[peer]]`, `[[vault]]` and `[[mirror]]` entries.
 
 ## Troubleshooting
 
-- **A device is shown as "offline" or cannot be found.** Both devices must be on the same LAN. The firewall must allow TCP 9420 and UDP 5353 (mDNS). If discovery fails, pair with `--host <ip>:9420`.
+- **A device is shown as "offline" or cannot be found.** In the same LAN, the firewall must allow TCP 9420 and UDP 5353 (mDNS); if discovery fails, pair with `--host <ip>:9420`. In other networks, add a route: `devcmd address <device> <tailscale-name-or-ip>`. Asleep: `devcmd wake <device>`.
 - **"not paired" or "refuses access".** Pair again with `devcmd pair`.
 - **"runs an older devcmd" or 404 on builds.** Update the other device, then run `devcmd service install` there.
-- **"<tool> is not installed on X".** Install go, cargo or dotnet on the build device. `devcmd builder status` there shows which toolchains it found.
+- **"<tool> is not installed on X".** Install the toolchain on the build device. `devcmd builder status` there shows which toolchains it found.
 - **Updating devcmd:** `devcmd update` (release binary), `brew upgrade devcmd`, or `scripts/update.sh` in a source checkout.
 - **"too old to update remotely"** on `update --all`: that device runs a version before 0.2.0; it has to be updated there once.
 
@@ -162,6 +185,10 @@ Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] aut
   - `build.rs`: remote builds
   - `tunnel.rs`: remote Docker, port forwarding and the remote shell (two-connection tunnel: `/api/tunnel/open` + `/api/tunnel/up`)
   - `handoff.rs`: handoff/pickup
+  - `transfer.rs`: `send`, `clip`, clipboard sync (`/api/send`, `/api/clip`)
+  - `sysinfo.rs`: stats, interfaces, MAC, Wake-on-LAN
+  - `mirror.rs`: repository mirrors
+  - `mcp.rs`: the MCP server
   - `update.rs`: self-update and `/api/update`
   - `discovery.rs`: mDNS
   - `sync/`: vault sync and the service

@@ -22,10 +22,25 @@ devcmd pickup
 | Unstaged changes | in the working tree |
 | New (untracked) files | as untracked files |
 | Deleted files | deleted |
-| Ignored files (`.gitignore`) | **not** carried over |
+| Ignored files (`.gitignore`) | not carried over – except with `--env` / `--include` |
 | Stashes, other branches | not carried over |
 
 The sender's working tree is not touched. Throw your copy away there afterwards if you like (`git stash -u` or `git checkout . && git clean -fd`).
+
+## Secrets: `.env` files
+
+`.env` files are usually ignored. To take them along:
+
+```sh
+devcmd handoff macbook --env                      # .env, .env.*, .envrc (not .env.example)
+devcmd handoff macbook --include config/local.yml # any ignored file or folder (repeatable)
+```
+
+They travel like the rest – encrypted, only to the paired device – and arrive with mode `0600`. As soon as the other device has picked up the handoff, the sender deletes its copy (`handoff/<repo>.git`), and the receiver drops the fetched snapshot objects.
+
+## In the TUI
+
+In the **Devices** tab, with devcmd opened inside the repository: select a paired device and press **H** to hand off to it. **K** picks up a handoff waiting for this repository.
 
 ## Picking up
 
@@ -48,4 +63,4 @@ devcmd pickup --as feature/x-2  # into a different branch
 2. It pushes them, together with the branch, into `handoff/<repo>.git` on its **own** devcmd server and tells the other device (`POST /api/handoff`). That device shows a desktop notification.
 3. `pickup` fetches them through the local devcmd service – encrypted, with the pinned certificate – checks out the branch, restores the index (`git read-tree`) and applies the working tree diff.
 
-The sender has to stay reachable until the pickup (the background service takes care of that). Handoff repositories do not show up in `devcmd repos`.
+The sender has to stay reachable until the pickup (the background service takes care of that). After the pickup the receiver tells the sender (`POST /api/handoff/done`), which deletes the handoff repository – only the device it was meant for can do that. Handoff repositories do not show up in `devcmd repos`.

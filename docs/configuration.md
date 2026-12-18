@@ -5,7 +5,7 @@
 | | Linux | macOS |
 | --- | --- | --- |
 | Configuration (`config.toml`, `peers.gitconfig`, certificate) | `~/.config/devcmd/` | `~/Library/Application Support/devcmd/` |
-| Data (repositories, vault repositories, build workspaces, waiting handoffs) | `~/.local/share/devcmd/` | `~/Library/Application Support/devcmd/` |
+| Data (repositories, vault repositories, mirrors, build workspaces, waiting handoffs) | `~/.local/share/devcmd/` | `~/Library/Application Support/devcmd/` |
 | Docker sockets | `$XDG_RUNTIME_DIR/devcmd/` | `~/.devcmd/run/` |
 | Service logs | `journalctl --user -u devcmd` | `~/Library/Logs/devcmd.log` |
 
@@ -34,6 +34,8 @@ notify = true      # desktop notifications
 
 [build]
 accept = false     # accept builds from paired devices (devcmd allow builds)
+devices = []       # only these paired devices (ids; devcmd allow builds --for …); empty: all
+                   # – every share below takes `devices` as well
 
 [docker]
 accept = false     # share the Docker engine (devcmd allow docker)
@@ -44,9 +46,17 @@ accept = false     # localhost services for paired devices (devcmd allow ports)
 
 [shell]
 accept = false     # shells for paired devices (devcmd allow shell)
+
+[files]
+accept = true      # receive files (devcmd send)
+dir = "/home/me/Inbox"   # where they land (default: Downloads)
+
+[clipboard]
+accept = false     # paired devices may read/set the clipboard (devcmd allow clipboard)
+sync = false       # shared clipboard (devcmd clip --sync on)
 ```
 
-On top of that come `[[peer]]` entries (paired devices with address, tokens and certificate fingerprint `fp`) and `[[vault]]` entries. devcmd manages them through `pair`/`unpair` and `vault add`/`remove`.
+On top of that come `[[peer]]` entries (paired devices with address, tokens, certificate fingerprint `fp`, learned `mac` and `seen` addresses and `extra` addresses from `devcmd address`), `[[vault]]` entries and `[[mirror]]` entries. devcmd manages them through `pair`/`unpair`, `address`, `vault add`/`remove` and `mirror add`/`remove`.
 
 ## Environment variables
 

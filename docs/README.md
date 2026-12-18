@@ -7,10 +7,14 @@
 | [Security](security.md) | TLS, certificate pinning, SPAKE2 pairing, sharing, tokens |
 | [Git between devices](git.md) | `share`, `clone`, `repos`, `devcmd://` remotes |
 | [Vault sync](vault-sync.md) | Keep Obsidian vaults and folders in sync, resolve conflicts |
-| [Remote builds](remote-builds.md) | Build, test and run Go, Rust and C# on another device |
+| [Remote builds](remote-builds.md) | Build, test and run Go, Rust, C#, Swift/Xcode, Node.js, Python and Java/Kotlin on another device |
 | [Remote Docker & ports](remote-docker.md) | Use the Docker engine and services of another device |
 | [Handoff](handoff.md) | Continue working on another device – branch and uncommitted changes |
 | [Remote shell](shell.md) | A terminal on another device, without SSH |
+| [Files & clipboard](files-clipboard.md) | `send` files, `clip` and a shared clipboard |
+| [Network](network.md) | Devices outside the LAN (Tailscale, VPN), Wake-on-LAN, `status` |
+| [Mirrors](mirror.md) | Backup copies of other devices' repositories |
+| [MCP server](mcp.md) | `devcmd mcp` – your devices as tools for AI agents |
 | [TUI](tui.md) | The git interface in the terminal: tabs, keys, mouse |
 | [Configuration](configuration.md) | `config.toml`, files and directories, environment variables |
 | [Skill for AI agents](agent-skill.md) | `npx skills add bbenouarets/devcmd` |
@@ -28,17 +32,24 @@
 | `devcmd share [--to D]` | Publish a repository | [Git](git.md) |
 | `devcmd clone <device>/<repo> [dir]` | Clone a repository | [Git](git.md) |
 | `devcmd repos [device]` | Repositories of a device | [Git](git.md) |
-| `devcmd handoff <device>` | Continue the current work on another device | [Handoff](handoff.md) |
+| `devcmd handoff <device> [--env] [--include P]` | Continue the current work on another device | [Handoff](handoff.md) |
 | `devcmd pickup [name] [--dir D] [--as B]` | Take over a handoff | [Handoff](handoff.md) |
 | `devcmd shell [--on D] [-- command]` | Shell on another device | [Remote shell](shell.md) |
+| `devcmd send <paths…> [--to D]` | Files and folders to another device's Downloads | [Files & clipboard](files-clipboard.md) |
+| `devcmd clip --to D \| --from D \| --sync on\|off` | Clipboard between devices | [Files & clipboard](files-clipboard.md) |
+| `devcmd status [device]` | CPU, memory, disk, uptime | [Network](network.md#status) |
+| `devcmd wake <device>` | Wake-on-LAN | [Network](network.md#wake-on-lan) |
+| `devcmd address <device> [host[:port]]` | Addresses outside the LAN | [Network](network.md) |
+| `devcmd mirror add\|list\|update\|remove` | Backup mirrors | [Mirrors](mirror.md) |
+| `devcmd mcp` | MCP server on stdio | [MCP server](mcp.md) |
 | `devcmd vault add\|list\|sync\|remove\|conflicts\|diff\|resolve` | Vault sync | [Vault sync](vault-sync.md) |
-| `devcmd build\|test\|run [--on D]` | Remote builds | [Remote builds](remote-builds.md) |
+| `devcmd build\|test\|run [--on D] [--watch]` | Remote builds | [Remote builds](remote-builds.md) |
 | `devcmd remote --on D -- <command>` | Run any command in the project there | [Remote builds](remote-builds.md) |
 | `devcmd builder on\|off\|status\|clean` | Manage accepting builds | [Remote builds](remote-builds.md) |
 | `devcmd docker connect\|disconnect\|status\|proxy` | Remote Docker | [Remote Docker](remote-docker.md) |
 | `devcmd compose --on D …` | `docker compose` there, with the project files | [Remote Docker](remote-docker.md) |
 | `devcmd forward [--on D] 5432 8080:80` | Ports of a device as `localhost` | [Remote Docker](remote-docker.md) |
-| `devcmd allow\|deny [builds\|docker\|ports\|shell]` | Sharing | [Security](security.md) |
+| `devcmd allow\|deny [builds\|docker\|ports\|shell\|files\|clipboard] [--for D]` | Sharing, for all or some devices | [Security](security.md#sharing) |
 | `devcmd update [--all] [--check]` | Update to the latest release (also paired devices) | [Installation](installation.md#updating) |
 | `devcmd service status\|install\|uninstall\|run` | Background service | [Installation](installation.md) |
 

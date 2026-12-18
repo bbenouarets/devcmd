@@ -10,7 +10,7 @@ devcmd is made for your own devices – also on networks you do not fully trust 
 | Identity | Each device has its own certificate, **pinned** at pairing (SHA-256 fingerprint) |
 | Pairing | SPAKE2 with the 6-digit code, bound to both certificates; the code never leaves the device |
 | Access | A separate token per device pair; `unpair` revokes it |
-| Sharing | Builds, Docker, ports and the shell are **off** by default and only enabled with `devcmd allow` |
+| Sharing | Builds, Docker, ports, the shell and the clipboard are **off** by default and only enabled with `devcmd allow` – for all or only some paired devices |
 | Updates | Release binaries are verified against their SHA-256 checksums; paired devices can only trigger an update to the latest official release |
 | Plain HTTP | Only from the device itself (loopback); everyone else gets `426 Upgrade Required` |
 
@@ -57,8 +57,21 @@ An active attacker gets at most 5 attempts per code (a 5 in 1,000,000 chance); t
 | `docker` | Use the Docker engine fully – **equivalent to root access** on the device | `devcmd allow docker` |
 | `ports` | Reach services listening on this device's `localhost` | `devcmd allow ports` |
 | `shell` | Open a shell as your user ([`devcmd shell`](shell.md)) | `devcmd allow shell` |
+| `files` | Put files into the download folder ([`devcmd send`](files-clipboard.md)) – **on** by default, nothing is overwritten | `devcmd allow files` |
+| `clipboard` | Read and set the clipboard ([`devcmd clip`](files-clipboard.md)) | `devcmd allow clipboard` |
 
-`devcmd allow` without an argument shows what is shared; `devcmd deny <share>` takes it back. Sharing applies to all paired devices – only enable it if all paired devices are your own.
+`devcmd allow` without an argument shows what is shared; `devcmd deny <share>` takes it back.
+
+### Only for some devices
+
+```sh
+devcmd allow docker --for macbook             # only the MacBook may use Docker here
+devcmd allow shell --for macbook --for laptop # several devices
+devcmd deny shell --for laptop                # take one device back out
+devcmd deny docker                            # nobody
+```
+
+`--for` takes device names as in `devcmd devices`. Without `--for`, a share applies to all paired devices. A device only sees (in `devcmd devices`) and can only use what is shared with it.
 
 Docker and local services are **not** opened to the network: Docker keeps listening on its Unix socket only, services can stay on `127.0.0.1`. Access goes exclusively through devcmd.
 

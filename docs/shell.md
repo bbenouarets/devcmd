@@ -26,10 +26,10 @@ Without `--on`, devcmd uses the only online device that shares a shell.
 - **Real terminal:** a pseudo terminal on the other device – colours, `vim`, `htop`, Ctrl-C and tab completion work. Window size changes are passed on.
 - **Your environment:** your login shell there (`$SHELL`, otherwise the one from the user database), started in your home directory with your `TERM` and `LANG`.
 - **Pipes:** with input from a pipe, devcmd turns echo off, and without a command it runs `sh -s`, which ends at the end of the input.
+- **Exit code:** the exit code of the remote shell or command becomes devcmd's exit code – `devcmd shell --on pc -- 'test -f x'` works in scripts.
 - **Ending:** `exit` or Ctrl-D. If the connection drops, the shell on the other side is hung up (SIGHUP), so nothing keeps running unnoticed. For long jobs use `tmux` or `screen` there.
 
 ## Limits
 
-- The exit code of the remote command is not passed on (devcmd exits with 0).
-- No file transfer: use [`devcmd handoff`](handoff.md), git, or a synced folder.
+- No file transfer inside the shell: use [`devcmd send`](files-clipboard.md), [`devcmd handoff`](handoff.md), git, or a synced folder.
 - Unix only (macOS, Linux) on the device that is reached.

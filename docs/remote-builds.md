@@ -1,6 +1,6 @@
 # Remote builds
 
-Build, test or run the project in the current directory on a paired device – say on the more powerful workstation, or to get native binaries for its operating system. **Go**, **Rust** and **C#** are supported.
+Build, test or run the project in the current directory on a paired device – say on the more powerful workstation, or to get native binaries for its operating system. **Go**, **Rust**, **C#**, **Swift**, **Xcode**, **Node.js/Bun**, **Python** and **Java/Kotlin** are supported.
 
 ## Enabling a build device
 
@@ -18,7 +18,8 @@ devcmd builder status        # toolchains found, workspaces
 ```sh
 devcmd build                    # builds on the device that accepts builds
 devcmd build --on workstation -r   # release build on a specific device
-devcmd test -- -v               # arguments after -- go to go/cargo/dotnet
+devcmd test -- -v               # arguments after -- go to the build tool
+devcmd test --watch             # again on every save
 devcmd run -- --port 8080       # for run they go to the program
 devcmd remote --on workstation -- 'make all && ./check.sh'   # any command
 ```
@@ -27,7 +28,8 @@ devcmd remote --on workstation -- 'make all && ./check.sh'   # any command
 | --- | --- |
 | `--on <device>` | Choose the build device. Without it: the only reachable device that accepts builds and has the toolchain |
 | `-r`, `--release` | Release build |
-| `--lang go\|rust\|csharp` | Force the language |
+| `--lang <lang>` | Force the language: `go`, `rust`, `csharp`, `swift`, `xcode`, `node`, `python`, `java` |
+| `-w`, `--watch` | Run again whenever a project file changes (Ctrl-C ends it) |
 
 ## Languages
 
@@ -36,8 +38,13 @@ devcmd remote --on workstation -- 'make all && ./check.sh'   # any command
 | Go | `go.mod` | `go build ./...` (`-r`: `-trimpath -ldflags=-s -w`) | `go test ./...` | `go run .` | all `main` packages |
 | Rust | `Cargo.toml` | `cargo build` (`-r`: `--release`) | `cargo test` | `cargo run` | programs and libraries from `target/<profile>` (also `--target`) |
 | C# | `*.csproj`, `*.sln` | `dotnet build` (`-r`: `-c Release`) | `dotnet test` | `dotnet run` | `bin/<configuration>/` per project |
+| Swift | `Package.swift` | `swift build` (`-r`: `-c release`) | `swift test` | `swift run` | `.build/<configuration>/` |
+| Xcode | `*.xcodeproj`, `*.xcworkspace` | `xcodebuild build` (scheme from the project; `-r`: Release) | `xcodebuild test` | – | `Build/Products/` (apps, frameworks) |
+| Node.js / Bun | `package.json` | `install` + `npm run build` (bun, pnpm, yarn by lock file) | `npm test` | `npm start` | `dist/`, `build/` or `out/` |
+| Python | `pyproject.toml`, `requirements.txt`, `setup.py` | virtualenv (or `uv`) + install; `python -m build` | `pytest` | `python -m <package>` / `main.py` | `dist/` |
+| Java / Kotlin | `build.gradle(.kts)`, `pom.xml` | `gradle build -x test` / `mvn package -DskipTests` (wrappers preferred) | `gradle test` / `mvn test` | `gradle run` / `mvn exec:java` | `build/libs/*.jar`, `target/*.jar` |
 
-The nearest project file above the current directory decides.
+The nearest project file above the current directory decides. Dependencies (`node_modules`, `.venv`, `.build`, Gradle caches) stay in the workspace on the build device between builds.
 
 ## How it works
 
@@ -45,7 +52,10 @@ The nearest project file above the current directory decides.
 - **Output:** live, with colours. The exit code is passed through – `devcmd test` works in scripts like a local call.
 - **Result:** after a successful `build` the binaries are in `.devcmd/out/<device>/`, built natively for the build device (e.g. `linux/x86_64`). `.devcmd/` is kept out of git via `.git/info/exclude`.
 - **Cancelling:** Ctrl-C stops the job on the other device, including every process it started.
-- **Toolchains:** the service finds `go`, `cargo` and `dotnet` through the login shell's `PATH` and the usual install locations. `devcmd devices` shows platform and toolchains for each device.
+- **Toolchains:** the service finds `go`, `cargo`, `dotnet`, `swift`, `xcodebuild`, `node`/`bun`, `python3`/`uv`, `java`/`gradle`/`mvn` through the login shell's `PATH` and the usual install locations. `devcmd devices` shows platform and toolchains for each device.
+- **Notification:** jobs that take longer than 15 seconds end with a desktop notification (success or failure).
+- **Asleep?** If the build device does not answer and its MAC address is known, devcmd wakes it with Wake-on-LAN and waits up to a minute ([Network](network.md#wake-on-lan)).
+- **Only some devices:** `devcmd allow builds --for macbook` – see [Security](security.md#sharing).
 
 ## Cleaning up and turning it off
 

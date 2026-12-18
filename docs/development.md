@@ -25,7 +25,11 @@ DEVCMD_SNAPSHOT=/path/to/repo DEVCMD_KEYS="2,3,?" cargo test render_tabs -- --ig
 | `src/discovery.rs` | mDNS (`_devcmd._tcp`) |
 | `src/build.rs` | Remote builds: file sync, jobs, output stream, artifacts |
 | `src/tunnel.rs` | Tunnels for remote Docker, port forwarding and the remote shell (PTY) |
-| `src/handoff.rs` | `handoff` / `pickup`: snapshot commits, `handoff/<repo>.git`, restore |
+| `src/handoff.rs` | `handoff` / `pickup`: snapshot commits, `handoff/<repo>.git`, restore, cleanup (`/api/handoff/done`) |
+| `src/transfer.rs` | `send` (`/api/send`, archive stream into Downloads), `clip` and clipboard sync (`/api/clip`) |
+| `src/sysinfo.rs` | Load, memory, disk, interfaces, MAC address, Wake-on-LAN packets |
+| `src/mirror.rs` | Repository mirrors and their background refresh |
+| `src/mcp.rs` | MCP server on stdio (JSON-RPC; tools run the devcmd binary) |
 | `src/update.rs` | Self-update from GitHub releases, remote update of paired devices |
 | `src/sync/` | Vault sync: `mod.rs` engine & service, `merge.rs` conflict resolution, `conflicts.rs` conflict CLI, `service.rs` background service |
 | `src/git.rs` | git CLI wrapper |

@@ -29,11 +29,15 @@ devcmd connects your machines – say a MacBook and a Linux workstation – dire
 | --- | --- |
 | 🔗 **Git between devices** | Share, clone and push repositories – with stable `devcmd://device/repo` remotes instead of IP addresses. [More](docs/git.md) |
 | 📝 **Vault sync** | Keep Obsidian vaults and folders in sync on all devices, with history and automatic conflict resolution. [More](docs/vault-sync.md) |
-| 🛠️ **Remote builds** | Build, test and run Go, Rust and C# projects on another device – live output, binaries come back. [More](docs/remote-builds.md) |
+| 🛠️ **Remote builds** | Build, test and run Go, Rust, C#, Swift/Xcode, Node.js, Python and Java/Kotlin projects on another device – live output, `--watch`, binaries come back. [More](docs/remote-builds.md) |
 | 🐳 **Remote Docker** | Use another device's Docker engine as a Docker context, including `compose` – without exposing Docker to the network. [More](docs/remote-docker.md) |
-| 🔀 **Handoff** | Continue on another device mid-change: branch, staged and unstaged changes and new files – no WIP commit. [More](docs/handoff.md) |
+| 🔀 **Handoff** | Continue on another device mid-change: branch, staged and unstaged changes, new files and optionally `.env` files – no WIP commit. [More](docs/handoff.md) |
 | 💻 **Remote shell** | A terminal on another device without SSH – colours, `vim`, window size. [More](docs/shell.md) |
 | 🔌 **Port forwarding** | Reach services of another device as `localhost`. [More](docs/remote-docker.md#port-forwarding) |
+| 📤 **Files & clipboard** | `devcmd send` like AirDrop between macOS and Linux, `devcmd clip` and an optional shared clipboard. [More](docs/files-clipboard.md) |
+| 🌍 **Beyond the LAN** | Reach devices over Tailscale or a VPN, wake them with Wake-on-LAN, see CPU/RAM/disk with `devcmd status`. [More](docs/network.md) |
+| 🗄️ **Mirrors** | Backup copies of another device's repositories, kept up to date in the background. [More](docs/mirror.md) |
+| 🤖 **MCP server** | `devcmd mcp` gives AI agents your devices as tools – builds, tests, shell, clipboard, handoff. [More](docs/mcp.md) |
 | 🔒 **Encrypted** | TLS with pinned certificates, pairing via SPAKE2 – the code never crosses the network. [More](docs/security.md) |
 | 🖥️ **Git TUI** | Status, diff, commit editor, log graph, branches, worktrees, stash, devices and sync – keyboard and mouse. [More](docs/tui.md) |
 
@@ -78,7 +82,7 @@ devcmd pickup                           # … there, inside the repository
 devcmd                                  # git TUI in the current repository
 ```
 
-A device shares builds, Docker, ports and its shell only after you explicitly allow it (`devcmd allow builds|docker|ports|shell`).
+A device shares builds, Docker, ports, its shell and clipboard only after you explicitly allow it (`devcmd allow builds|docker|ports|shell|clipboard`), for all paired devices or only some (`--for macbook`).
 
 ## Skill for AI agents
 
@@ -90,6 +94,8 @@ npx skills add bbenouarets/devcmd
 
 The skill explains the commands and the safety rules – for example, never grant access without consent and never print tokens. [More](docs/agent-skill.md)
 
+Or as an MCP server: `claude mcp add devcmd -- devcmd mcp`. [More](docs/mcp.md)
+
 ## Documentation
 
 | Topic | Contents |
@@ -100,12 +106,14 @@ The skill explains the commands and the safety rules – for example, never gran
 | [Git](docs/git.md) · [Vault sync](docs/vault-sync.md) | Repositories and folders across devices |
 | [Remote builds](docs/remote-builds.md) · [Remote Docker](docs/remote-docker.md) | Use the compute and Docker engine of other devices |
 | [Handoff](docs/handoff.md) · [Remote shell](docs/shell.md) | Move work between devices, work on another device |
+| [Files & clipboard](docs/files-clipboard.md) · [Network](docs/network.md) | `send`, `clip`, Tailscale/VPN, Wake-on-LAN, `status` |
+| [Mirrors](docs/mirror.md) · [MCP server](docs/mcp.md) | Backups of other devices' repositories, devices as AI tools |
 | [TUI](docs/tui.md) · [Configuration](docs/configuration.md) | Interface, `config.toml`, paths |
 | [Troubleshooting](docs/troubleshooting.md) · [Development](docs/development.md) | Help and contributing |
 
 ## Roadmap
 
-What could come next – file and clipboard sharing, per-device sharing, Swift builds, reaching devices outside the LAN, an MCP server: [ROADMAP.md](ROADMAP.md).
+Ideas for what comes next: [ROADMAP.md](ROADMAP.md).
 
 ## License
 
