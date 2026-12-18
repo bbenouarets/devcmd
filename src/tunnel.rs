@@ -589,6 +589,27 @@ fn bind_near(port: u16) -> Option<(TcpListener, u16)> {
     std::iter::once(port as u32).chain((1..=5).map(|i| port as u32 + i * 10000)).filter(|p| *p <= 65535).find_map(|p| TcpListener::bind(("127.0.0.1", p as u16)).ok().map(|l| (l, p as u16)))
 }
 
+/// Starts forwarding `specs` from `on` in the background (for `devcmd up`);
+/// the threads run until the process ends.
+pub fn start_forwards(on: Option<String>, specs: &[String]) -> Result<Vec<std::thread::JoinHandle<()>>> {
+    let mut cfg = Config::load()?;
+    let pairs = specs.iter().map(|s| parse_forward(s)).collect::<Result<Vec<_>>>()?;
+    let peer = pick(&mut cfg, on.as_deref(), "ports", offers_ports)?;
+    let mut listeners = Vec::new();
+    for (local, remote) in &pairs {
+        let l = TcpListener::bind(("127.0.0.1", *local)).with_context(|| format!("port {local} is already in use here – use other:{remote} in .devcmd.toml"))?;
+        listeners.push((l, *local, *remote));
+    }
+    let never = Arc::new(AtomicBool::new(false));
+    Ok(listeners
+        .into_iter()
+        .map(|(l, local, remote)| {
+            println!("\x1b[32m●\x1b[0m localhost:{local}  →  {} port {remote}", peer.name);
+            serve_forward(l, peer.slug.clone(), local, remote, never.clone())
+        })
+        .collect())
+}
+
 pub fn forward(on: Option<String>, specs: Vec<String>, auto: bool) -> Result<()> {
     let mut cfg = Config::load()?;
     let pairs = specs.iter().map(|s| parse_forward(s)).collect::<Result<Vec<_>>>()?;

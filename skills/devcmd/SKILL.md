@@ -46,7 +46,7 @@ Full documentation: https://github.com/bbenouarets/devcmd/tree/main/docs
 - **Do not print or copy tokens.** The tokens in the config file are secrets.
 - **`devcmd revoke` and `devcmd rotate` change pairings on every device.** Only run them when the user asks. `rotate --force` makes offline devices pair again.
 - **`devcmd db restore|copy` overwrite databases.** Never pass `-y` unless the user asked for exactly that target.
-- **`devcmd expose` opens a port to the whole LAN; `dashboard --watch|--web`, `profile` (until `--seconds`), `session` (attaches) and `devcontainer shell` without a command run or block.** Use `session --no-attach`, `devcontainer shell -- <cmd>`, and start the others in the background.
+- **`devcmd expose` opens a port to the whole LAN; `dashboard --watch|--web`, `profile` (until `--seconds`), `session` (attaches), `up` (with ports or logs) and `devcontainer shell` without a command run or block.** Use `session --no-attach`, `devcontainer shell -- <cmd>`, and start the others in the background.
 - **`devcmd schedule add` creates a recurring job** in the user's background service – only on request.
 
 ## Commands
@@ -99,6 +99,7 @@ devcmd debug [--on <device>] [--vscode] [--port P] [-- args]   # run under the d
 devcmd forward --on <device> --auto [ports…]   # forward the device's dev servers as they start and stop
 ```
 - **`devcmd space --clean` deletes for good** (not into the Trash); without keys it deletes all safe items. Show `devcmd space` first and only clean what the user agreed to; never name "check first" items without asking.
+- **`devcmd hooks install` changes the repository's git hooks** – only when the user asks for tests on push.
 - **`devcmd clean` deletes.** Run it with `--dry-run` first and only delete (`--yes`) when the user asked for it. Without `--yes` and without a terminal it only lists.
 - **`devcmd clean --auto on` deletes in the background** – only enable it when the user asks for it.
 - **`devcmd logs --on <device>`** needs `allow logs` there. Do not use `-f` in an agent (it never ends); read with `-n`.
@@ -146,6 +147,10 @@ devcmd dev [--on <device>] [-p PORT] [-- <command>]   # dev server there (next d
 
 ### Development tools
 ```sh
+devcmd up [--on <device>] [--no-logs]     # .devcmd.toml: compose stack, forwarded ports, followed logs (blocks; --init writes the file)
+devcmd down [--on <device>]               # stop that compose stack
+devcmd hooks install [--on <device>]      # git pre-push hook: tests in the background on every push, notification with the result
+devcmd hooks status | uninstall
 devcmd test --split [--on a,b]            # divide tests (Go packages, Rust targets, test files, Java classes) between devices
 devcmd bench [--on a,b] [-- args]         # benchmarks (go/cargo/pytest-benchmark/npm run bench/jmh) side by side
 devcmd bench --time [--runs 3] -- <cmd>   # wall time of any command per device
