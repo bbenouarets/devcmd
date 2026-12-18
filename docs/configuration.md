@@ -85,6 +85,18 @@ path = "/home/me/code/app"
 devices = []       # peer ids; empty = all paired devices
 ```
 
+The terminal interface has its own section ([TUI](tui.md#themes-and-key-bindings)):
+
+```toml
+[tui]
+theme = "light"            # default, light, high-contrast or terminal
+[tui.colors]               # single colours on top of the theme
+accent = "#ff8800"         # #rrggbb or a name (blue, lightred, reset …)
+[tui.keys]                 # extra keys; the built-in keys keep working
+palette = "ctrl+k"
+docker = "D"               # a tab, by its title
+```
+
 Time-limited shares (`devcmd allow … --for-time`) are kept as `[[timed]]` entries (`what`, `peer`, `until` as Unix time) until they end.
 
 On top of that come `[[peer]]` entries (paired devices with address, tokens, certificate fingerprint `fp`, learned `mac` and `seen` addresses and `extra` addresses from `devcmd address`), `[[vault]]` entries and `[[mirror]]` entries. devcmd manages them through `pair`/`unpair`, `address`, `vault add`/`remove` and `mirror add`/`remove`.

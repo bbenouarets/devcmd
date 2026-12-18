@@ -43,8 +43,40 @@ Open sync conflicts are shown in the top right of every tab (`▲ 2 sync conflic
 | `J`/`K` | scroll the diff / logs |
 | `f` / `p` / `P` | fetch / pull / push |
 | `R` | refresh |
+| `:` or `ctrl+p` | command palette |
+| `N` | notification center |
 | `?` | help |
 | `q` | quit |
+
+## Command palette
+
+`:` or `ctrl+p` opens a search over all tabs and actions: type a few letters in order (`go dock`, `psh`, `cl del`), `⏎` runs the best match, `↑`/`↓` (or `ctrl+n`/`ctrl+p`) choose another one, `esc` closes. It finds every tab, fetch/pull/push, refresh, the notification center, the themes and every action a tab shows in its footer – the palette switches to that tab and presses the key there, so the action behaves exactly as if you had pressed it.
+
+## Notification center
+
+`N` lists the notices of this session (finished jobs, errors) and the desktop notifications devcmd showed – low disk space, high load, sync problems, scheduled jobs – also those of the last day from before the TUI started, newest first. Errors and new desktop notifications are counted in the footer (`● 2`, clickable) until you open it. Desktop notifications are kept in `<data dir>/devcmd/notifications.jsonl` (the newest ~500).
+
+## Themes and key bindings
+
+In `config.toml`:
+
+```toml
+[tui]
+theme = "light"            # default · light · high-contrast · terminal
+
+[tui.colors]               # optional, on top of the theme
+accent = "#ff8800"
+text = "white"
+
+[tui.keys]                 # extra keys for actions and tabs
+palette = "ctrl+k"
+quit = "ctrl+q"
+docker = "D"
+```
+
+- **Themes:** `default` (pastel colours for dark terminals), `light` (for light terminal backgrounds), `high-contrast`, `terminal` (the terminal's own ANSI colours, so its colour scheme decides). The palette (`Theme: …`) switches the theme for the running session to try them.
+- **Colours:** `accent`, `green`, `red`, `yellow`, `mauve`, `teal`, `peach`, `text`, `subtle`, `border`, `selection`, `dark` (text on coloured pills), `mantle` (title and footer bars), `overlay`, `add_bg`, `del_bg` (diff lines); values as `#rrggbb` or colour names (`blue`, `lightred`, `darkgray`, `reset` = terminal default).
+- **Keys:** actions `quit`, `help`, `palette`, `notifications`, `next-tab`, `prev-tab`, `refresh`, `fetch`, `pull`, `push`, `scroll-down`, `scroll-up`, `switch-pane`, and every tab by its title (`status`, `log`, `devices`, `docker`, `clean`, …). Keys are written as `x`, `X`, `ctrl+k`, `alt+1`, `f5`, `enter`, `space`, `pgdn` …. A bound key wins over the keys of the tabs; the built-in keys keep working. Unknown names or keys are reported in a notice when the TUI starts.
 
 ## Commit dialog
 
