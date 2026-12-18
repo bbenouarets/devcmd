@@ -3,6 +3,7 @@
 mod app;
 pub(crate) mod devtabs;
 mod editor;
+mod gitx;
 mod highlight;
 mod keys;
 mod monitor;

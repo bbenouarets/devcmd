@@ -49,6 +49,17 @@ fn run_stdin(dir: &Path, args: &[&str], input: &str) -> Result<String> {
     if out.status.success() { Ok(text) } else { Err(anyhow!("{text}")) }
 }
 
+/// Applies a patch to the index (`reverse` unstages it). Line counts in the
+/// hunk headers are recomputed by git, so partial hunks need no exact counts.
+pub fn apply_cached(dir: &Path, patch: &str, reverse: bool) -> Result<String> {
+    let mut args = vec!["apply", "--cached", "--recount", "--whitespace=nowarn"];
+    if reverse {
+        args.push("--reverse");
+    }
+    args.push("-");
+    run_stdin(dir, &args, patch)
+}
+
 pub fn repo_root(dir: &Path) -> Result<PathBuf> {
     Ok(PathBuf::from(run(dir, &["rev-parse", "--show-toplevel"])?.trim()))
 }
