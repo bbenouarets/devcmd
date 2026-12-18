@@ -548,6 +548,7 @@ pub fn daemon(serve: bool) -> Result<()> {
     };
     update_server(&mut cfg, &mut server, &mut server_retry);
     crate::transfer::sync_loop(log);
+    crate::mirror::watch(log);
     watch_peers();
 
     let device = cfg.device_name();

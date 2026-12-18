@@ -40,6 +40,20 @@ pub struct Config {
     /// Synchronised folders (Obsidian vaults).
     #[serde(rename = "vault")]
     pub vaults: Vec<VaultConfig>,
+    /// Repositories of paired devices kept as backup copies here.
+    #[serde(rename = "mirror", skip_serializing_if = "Vec::is_empty")]
+    pub mirrors: Vec<MirrorConfig>,
+}
+
+/// `devcmd mirror add <device> [repo]`
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct MirrorConfig {
+    /// Peer id.
+    pub device: String,
+    /// One repository (`name.git` or `group/name.git`); none: all of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

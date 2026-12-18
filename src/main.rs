@@ -3,6 +3,8 @@ mod config;
 mod discovery;
 mod git;
 mod handoff;
+mod mcp;
+mod mirror;
 mod notify;
 mod peers;
 mod server;
@@ -111,6 +113,13 @@ enum Cmd {
     Handoff {
         /// Device to continue on
         device: String,
+        /// Also send ignored .env files (.env, .env.*, .envrc); deleted on
+        /// this device once picked up
+        #[arg(long)]
+        env: bool,
+        /// Also send this ignored file or folder (repeatable)
+        #[arg(long, value_name = "PATH")]
+        include: Vec<PathBuf>,
     },
     /// Take over a handoff from another device (inside the repository, or
     /// anywhere to clone it)
@@ -170,6 +179,11 @@ enum Cmd {
         #[arg(long)]
         remove: bool,
     },
+    /// Keep backup copies of a paired device's repositories here
+    #[command(subcommand)]
+    Mirror(MirrorCmd),
+    /// Run as an MCP server on stdio (for Claude Code, Cursor, …)
+    Mcp,
     /// Update devcmd to the latest release (and with --all the paired devices too)
     Update {
         /// Only check for a new version
@@ -309,6 +323,23 @@ enum DockerCmd {
     Proxy { device: String },
 }
 
+#[derive(Subcommand)]
+enum MirrorCmd {
+    /// Mirror all repositories of a device, or one: devcmd mirror add <device> [repo]
+    Add { device: String, repo: Option<String> },
+    /// Stop mirroring (the copy stays unless --delete)
+    Remove {
+        device: String,
+        repo: Option<String>,
+        #[arg(long)]
+        delete: bool,
+    },
+    /// Show mirrors and when they were updated
+    List,
+    /// Update all mirrors now
+    Update,
+}
+
 #[derive(Clone, Copy, clap::ValueEnum)]
 enum OnOff {
     On,
@@ -411,7 +442,7 @@ fn main() {
 fn real_main() -> Result<()> {
     let cli = Cli::parse();
     // Every installation is server and client: make sure the service runs.
-    if !matches!(cli.command, Some(Cmd::Service(_) | Cmd::Credential { .. } | Cmd::Serve { .. }) | Some(Cmd::Vault(VaultCmd::Daemon { .. } | VaultCmd::Uninstall))) {
+    if !matches!(cli.command, Some(Cmd::Service(_) | Cmd::Credential { .. } | Cmd::Serve { .. } | Cmd::Mcp) | Some(Cmd::Vault(VaultCmd::Daemon { .. } | VaultCmd::Uninstall))) {
         sync::service::ensure();
     }
     match cli.command {
@@ -487,13 +518,25 @@ fn real_main() -> Result<()> {
             }
             Ok(())
         }
-        Some(Cmd::Handoff { device }) => handoff::send(&device),
+        Some(Cmd::Handoff { device, env, include }) => handoff::send(handoff::SendOpts { device, env, include }),
         Some(Cmd::Pickup { list: true, .. }) => handoff::list(),
         Some(Cmd::Pickup { name, dir, as_branch, list: false }) => {
             // The handoff is fetched through this device's server.
             let _srv = local_server(&mut Config::load()?, None, false)?;
             handoff::pickup(handoff::PickupOpts { name, dir, as_branch })
         }
+        Some(Cmd::Mirror(cmd)) => {
+            let action = match cmd {
+                MirrorCmd::Add { device, repo } => mirror::Action::Add { device, repo },
+                MirrorCmd::Remove { device, repo, delete } => mirror::Action::Remove { device, repo, delete },
+                MirrorCmd::List => mirror::Action::List,
+                MirrorCmd::Update => mirror::Action::Update,
+            };
+            // Fetching goes through this device's server.
+            let _server = if matches!(action, mirror::Action::Add { .. } | mirror::Action::Update) { local_server(&mut Config::load()?, None, false)? } else { None };
+            mirror::run(action)
+        }
+        Some(Cmd::Mcp) => mcp::run(),
         Some(Cmd::Send { paths, to }) => transfer::send(paths, to),
         Some(Cmd::Clip { sync: Some(on), .. }) => clip_sync(matches!(on, OnOff::On)),
         Some(Cmd::Clip { to, from, sync: None }) => transfer::clip(to, from),

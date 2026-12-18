@@ -47,6 +47,63 @@ pub struct Handoff {
     pub files: usize,
     #[serde(default)]
     pub time: u64,
+    /// Ignored files sent along on purpose (`--env`, `--include`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra: Vec<String>,
+}
+
+/// Sender side: which device each handoff repository went to (only that
+/// device may remove it after the pickup).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Sent {
+    repo: String,
+    to: String,
+}
+
+fn sent_path() -> PathBuf {
+    store_path().with_file_name("handoffs-sent.json")
+}
+
+fn load_sent() -> Vec<Sent> {
+    fs::read(sent_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn save_sent(list: &[Sent]) -> Result<()> {
+    fs::write(sent_path(), serde_json::to_vec_pretty(list)?)?;
+    Ok(())
+}
+
+fn valid_handoff_repo(repo: &str) -> bool {
+    repo.strip_prefix("handoff/").and_then(|r| r.strip_suffix(".git")).is_some_and(|r| !r.is_empty() && !r.contains('/') && !r.starts_with('.')) && util::valid_repo_name(repo)
+}
+
+/// `POST /api/handoff/done` from the device that picked a handoff up: the
+/// snapshot (possibly with secrets) is deleted here.
+pub fn handle_done(body: &str, peer_id: &str, log: &dyn Fn(String)) -> (u16, String) {
+    #[derive(Deserialize)]
+    struct Done {
+        repo: String,
+    }
+    let Ok(d) = serde_json::from_str::<Done>(body) else { return (400, "invalid request\n".into()) };
+    if !valid_handoff_repo(&d.repo) {
+        return (400, "invalid request\n".into());
+    }
+    let mut sent = load_sent();
+    if !sent.iter().any(|s| s.repo == d.repo && s.to == peer_id) {
+        return (404, "no such handoff\n".into());
+    }
+    sent.retain(|s| s.repo != d.repo);
+    let _ = save_sent(&sent);
+    let cfg = Config::load().unwrap_or_default();
+    let bare = cfg.repo_root().join(&d.repo);
+    match fs::remove_dir_all(&bare) {
+        Ok(()) => {
+            let who = cfg.peers.iter().find(|p| p.id == peer_id).map(|p| p.name.clone()).unwrap_or_default();
+            log(format!("handoff of {} picked up by {who} – removed here", repo_short(&d.repo)));
+            (200, "{}".into())
+        }
+        Err(e) => (500, format!("{e}\n")),
+    }
 }
 
 fn now() -> u64 {
@@ -79,7 +136,7 @@ pub fn handle(body: &str, peer_id: &str, log: &dyn Fn(String)) -> (u16, String) 
     let Ok(mut h) = serde_json::from_str::<Handoff>(body) else { return (400, "invalid handoff\n".into()) };
     let cfg = Config::load().unwrap_or_default();
     let Some(peer) = cfg.peers.iter().find(|p| p.id == peer_id) else { return (403, "not paired\n".into()) };
-    let name_ok = h.repo.strip_prefix("handoff/").and_then(|r| r.strip_suffix(".git")).is_some_and(|r| !r.is_empty() && !r.contains('/')) && util::valid_repo_name(&h.repo);
+    let name_ok = valid_handoff_repo(&h.repo);
     if !name_ok || ![&h.head, &h.index, &h.work].iter().all(|s| is_sha(s)) || h.branch.as_deref().is_some_and(|b| b.is_empty() || b.starts_with('-')) {
         return (400, "invalid handoff\n".into());
     }
@@ -147,7 +204,43 @@ fn portable_origin(cfg: &Config, dir: &Path) -> Option<Origin> {
     Some(Origin::Url { name, url })
 }
 
-pub fn send(device: &str) -> Result<()> {
+/// Ignored files to send along: `.env`, `.env.*`, `.envrc` (with `env`) and
+/// the given paths (relative to the repository root).
+fn ignored_extras(dir: &Path, env: bool, include: &[PathBuf]) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    if env {
+        let ignored = git::run(dir, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard"])?;
+        for name in ignored.split('\0').filter(|n| !n.is_empty()) {
+            let base = name.rsplit('/').next().unwrap_or(name);
+            let is_env = base == ".env" || base == ".envrc" || (base.starts_with(".env.") && !base.ends_with(".example") && !base.ends_with(".sample"));
+            if is_env && !name.split('/').any(|c| c == "node_modules") {
+                out.push(name.to_string());
+            }
+        }
+    }
+    let cwd = std::env::current_dir()?;
+    for p in include {
+        let abs = if p.is_absolute() { p.clone() } else { cwd.join(p) };
+        let abs = abs.canonicalize().with_context(|| format!("{}", p.display()))?;
+        let root = dir.canonicalize()?;
+        let rel = abs.strip_prefix(&root).map_err(|_| anyhow!("{} is not inside the repository", p.display()))?;
+        out.push(rel.to_string_lossy().replace('\\', "/"));
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+pub struct SendOpts {
+    pub device: String,
+    /// Also send ignored `.env` files.
+    pub env: bool,
+    /// Also send these ignored files or folders.
+    pub include: Vec<PathBuf>,
+}
+
+pub fn send(o: SendOpts) -> Result<()> {
+    let device = o.device.as_str();
     let cwd = std::env::current_dir()?;
     let dir = git::repo_root(&cwd).context("not inside a git repository")?;
     if !git::has_head(&dir) {
@@ -175,7 +268,17 @@ pub fn send(device: &str) -> Result<()> {
         fs::copy(&real_index, &tmp_index)?;
     }
     let tmp = tmp_index.to_string_lossy().to_string();
-    let work_tree = git_env(&dir, &["add", "-A"], &[("GIT_INDEX_FILE", &tmp)]).and_then(|_| git_env(&dir, &["write-tree"], &[("GIT_INDEX_FILE", &tmp)]));
+    let extra = ignored_extras(&dir, o.env, &o.include)?;
+    let work_tree = git_env(&dir, &["add", "-A"], &[("GIT_INDEX_FILE", &tmp)])
+        .and_then(|_| {
+            if extra.is_empty() {
+                return Ok(String::new());
+            }
+            let mut args = vec!["add", "-f", "--"];
+            args.extend(extra.iter().map(String::as_str));
+            git_env(&dir, &args, &[("GIT_INDEX_FILE", &tmp)])
+        })
+        .and_then(|_| git_env(&dir, &["write-tree"], &[("GIT_INDEX_FILE", &tmp)]));
     let _ = fs::remove_file(&tmp_index);
     let work_tree = work_tree?;
 
@@ -197,10 +300,15 @@ pub fn send(device: &str) -> Result<()> {
     )?;
     git::run(&bare, &["symbolic-ref", "HEAD", &bref])?;
 
-    let h = Handoff { from: String::new(), from_name: String::new(), repo: repo.clone(), branch: branch.clone(), head, index, work, origin: portable_origin(&cfg, &dir), files, time: 0 };
+    let h = Handoff { from: String::new(), from_name: String::new(), repo: repo.clone(), branch: branch.clone(), head, index, work, origin: portable_origin(&cfg, &dir), files, time: 0, extra: extra.clone() };
     let body = serde_json::to_string(&h)?;
     match server::http("POST", &peers::endpoint(&cfg, Some(&peer)), "/api/handoff", Some(&body), Duration::from_secs(10)) {
-        Ok((200, _)) => {}
+        Ok((200, _)) => {
+            let mut sent = load_sent();
+            sent.retain(|s| s.repo != repo);
+            sent.push(Sent { repo: repo.clone(), to: peer.id.clone() });
+            save_sent(&sent)?;
+        }
         Ok((404, _)) => bail!("{} runs an older devcmd without handoff – update it (devcmd update --all)", peer.name),
         Ok((401, _)) => bail!("{} does not accept this device any more – pair again", peer.name),
         Ok((_, text)) => bail!("{}: {}", peer.name, text.trim()),
@@ -214,6 +322,9 @@ pub fn send(device: &str) -> Result<()> {
         n => format!("{n} changed files"),
     };
     println!("\x1b[32m✓\x1b[0m Handed off \x1b[1m{name}\x1b[0m ({what}, {changes}) to {}.", peer.name);
+    if !extra.is_empty() {
+        println!("  \x1b[33m!\x1b[0m With ignored file(s): {} – deleted here once picked up.", extra.join(", "));
+    }
     println!("  There, in the repository:  devcmd pickup      (anywhere else it clones it)");
     println!("  \x1b[2mYour working tree here is unchanged.\x1b[0m");
     if !crate::sync::service::installed() {
@@ -398,9 +509,30 @@ pub fn pickup(o: PickupOpts) -> Result<()> {
     }
     list.retain(|x| !(x.from == h.from && x.repo == h.repo));
     save(&list)?;
+    // The sender may delete its copy now (it may contain secrets).
+    if let Some(p) = cfg.peer(&h.from) {
+        let body = serde_json::json!({ "repo": h.repo }).to_string();
+        let _ = server::http("POST", &peers::endpoint(&cfg, Some(p)), "/api/handoff/done", Some(&body), Duration::from_secs(5));
+    }
+    if !h.extra.is_empty() {
+        #[cfg(unix)]
+        for f in &h.extra {
+            use std::os::unix::fs::PermissionsExt;
+            let p = dir.join(f);
+            if p.is_file() {
+                let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o600));
+            }
+        }
+        // Drop the fetched snapshot objects as well (they hold the secrets).
+        let _ = git::run(&dir, &["reflog", "expire", "--expire-unreachable=now", "--all"]);
+        let _ = git::run(&dir, &["prune", "--expire=now"]);
+    }
 
     let what = o.as_branch.as_deref().or(h.branch.as_deref()).map(|b| format!("on branch {b}")).unwrap_or_else(|| "detached HEAD".into());
     println!("\x1b[32m✓\x1b[0m Picked up {} from {} ({what}, {} changed file(s)) in {}", repo_short(&h.repo), h.from_name, h.files, dir.display());
+    if !h.extra.is_empty() {
+        println!("  With ignored file(s): {}", h.extra.join(", "));
+    }
     Ok(())
 }
 

@@ -310,7 +310,7 @@ fn handle(ctx: &Ctx, mut req: Request) {
             let password = basic_password(&req);
             crate::tunnel::serve(req, p, &query, ctx.opts.token.as_deref(), password, &|m| ctx.logger.log(m))
         }
-        (Method::Post, "/api/update" | "/api/handoff") if ctx.opts.peers => {
+        (Method::Post, "/api/update" | "/api/handoff" | "/api/handoff/done") if ctx.opts.peers => {
             let password = basic_password(&req);
             match crate::build::requester(ctx.opts.token.as_deref(), password.as_deref()).filter(|c| c != "local") {
                 None => req.respond(Response::from_string("only for paired devices\n").with_status_code(403)).map_err(Into::into),
@@ -319,6 +319,8 @@ fn handle(ctx: &Ctx, mut req: Request) {
                     let _ = req.as_reader().take(64 * 1024).read_to_string(&mut body);
                     let (code, text) = if path == "/api/update" {
                         crate::update::handle_remote(&|m| ctx.logger.log(m))
+                    } else if path == "/api/handoff/done" {
+                        crate::handoff::handle_done(&body, &peer, &|m| ctx.logger.log(m))
                     } else {
                         crate::handoff::handle(&body, &peer, &|m| ctx.logger.log(m))
                     };
@@ -555,7 +557,7 @@ pub fn list_repos(root: &Path) -> Vec<RepoInfo> {
             let fname = e.file_name().to_string_lossy().to_string();
             if fname.ends_with(".git") {
                 repos.push(repo_info(&p, format!("{prefix}{fname}")));
-            } else if prefix.is_empty() && fname != "handoff" {
+            } else if prefix.is_empty() && fname != "handoff" && fname != "mirrors" {
                 groups.push(p);
             }
         }

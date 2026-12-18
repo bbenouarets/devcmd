@@ -1926,7 +1926,7 @@ impl App {
 fn run_self(dir: &Path, args: &[&str]) -> Result<String> {
     let exe = std::env::current_exe()?;
     let out = std::process::Command::new(exe).args(args).current_dir(dir).env("NO_COLOR", "1").stdin(std::process::Stdio::null()).output()?;
-    let strip = |b: &[u8]| strip_ansi(&String::from_utf8_lossy(b));
+    let strip = |b: &[u8]| util::strip_ansi(&String::from_utf8_lossy(b));
     if out.status.success() {
         // The first line says what happened ("✓ Handed off …").
         Ok(strip(&out.stdout).lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim_start_matches('✓').trim().to_string())
@@ -1934,26 +1934,6 @@ fn run_self(dir: &Path, args: &[&str]) -> Result<String> {
         let err = strip(&out.stderr);
         Err(anyhow::anyhow!("{}", err.trim().trim_start_matches("error:").trim()))
     }
-}
-
-pub fn strip_ansi(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' {
-            if chars.peek() == Some(&'[') {
-                chars.next();
-                for c in chars.by_ref() {
-                    if c.is_ascii_alphabetic() {
-                        break;
-                    }
-                }
-            }
-            continue;
-        }
-        out.push(c);
-    }
-    out
 }
 
 fn last_line(s: &str) -> Option<String> {
