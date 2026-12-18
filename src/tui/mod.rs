@@ -4,6 +4,9 @@ mod app;
 pub(crate) mod devtabs;
 mod editor;
 mod highlight;
+mod monitor;
+mod repos;
+mod security;
 mod theme;
 mod ui;
 

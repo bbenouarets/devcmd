@@ -22,6 +22,11 @@ devcmd tui ~/code/project
 | `9` Ports | development servers here and on paired devices that share their ports | `⏎`/`o` open in the browser (remote ports are forwarded first) · `f` forward / stop · `y` copy URL · `a` all ports · `r` refresh |
 | `0` Run | builds, tests, debug sessions, logs and `devcmd up` started here, with live output; the title shows the last result of the tests on push | `b` build · `t` test · `d` debug (writes `.vscode/launch.json`) – each on a device you pick, build/test also on `all` · `L` logs of the devcmd service, a container or a user service, here or on a device · `u` `devcmd up` for the project's `.devcmd.toml` · `x` stop (again: kill) · `r` run again · `D` remove |
 | `-` Clean | build output below your project folders (`[clean] paths`, else `~/Projects`, `~/code`, …) and tool caches, with disk space | `␣` mark · `a` mark all · `D` delete · `o` only older than 30/90/180 days · `c` tool caches · `A` automatic cleanup on/off · `p` add a folder |
+| `!` Monitor | CPU, memory and disk of this and every paired device, their CPU over the last hour as a sparkline, warnings (low disk, sustained full load, throttling, service not running) and the processes using the most CPU (`devcmd top`); the first row, *All devices*, lists the warnings and top processes of all devices together | `⏎` details · `r` refresh (also every 10 s while open) |
+| `@` Security | what each paired device may use here (shares with all devices first, then per device), time-limited shares with the time left; the audit log of the selected device on the right | `x` revoke the share (`devcmd deny`) · `+` extend a time-limited share by an hour · `/` filter the log by text (`⏎` keeps, `esc` clears) · `w` only one kind (shell, docker, builds …) · `a` log of the selected / all devices · `r` reload |
+| `#` Repos | every git repository below your project folders (`[clean] paths`, else `~/Projects`, `~/code`, …, up to three folders deep) with branch, local changes, ahead/behind and last commit; the right side shows changed files and recent commits | `⏎` switch the TUI to the repository · `␣` mark · `a` mark all · `f` fetch · `p` pull `--ff-only` – both for the marked repositories, else all (pull skips repositories with local changes or without upstream) · `y` copy path · `r` rescan |
+
+`!`, `@` and `#` are shift+1/2/3 on a US layout; on a German layout `"` and `§` work too. When the terminal is too narrow for all tab names, the tab bar shows only the keys of the inactive tabs.
 
 The Docker and Ports tabs refresh every 5 seconds; forwardings started there end when the TUI closes or the port disappears. Runs of the Run tab (builds, debug sessions, logs) are stopped when the TUI closes.
 
@@ -31,7 +36,7 @@ Open sync conflicts are shown in the top right of every tab (`▲ 2 sync conflic
 
 | Key | Action |
 | --- | --- |
-| `1`–`9`, `0`, `-` | switch tab (`[`/`]`: previous/next) |
+| `1`–`9`, `0`, `-`, `!`, `@`, `#` | switch tab (`[`/`]`: previous/next) |
 | `j`/`k`, arrows | move |
 | `g`/`G` | top/bottom |
 | `Tab`, `h`/`l` | switch pane |

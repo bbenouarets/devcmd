@@ -49,6 +49,9 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             Tab::Ports => draw_ports(f, app, body),
             Tab::Run => draw_run(f, app, body),
             Tab::Clean => draw_clean(f, app, body),
+            Tab::Monitor => super::monitor::draw(f, app, body),
+            Tab::Security => super::security::draw(f, app, body),
+            Tab::Repos => super::repos::draw(f, app, body),
         }
     }
     draw_footer(f, app, footer);
@@ -123,6 +126,10 @@ fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
 fn draw_tabs(f: &mut Frame, app: &mut App, area: Rect) {
     let mut x = area.x + 1;
     let mut spans = vec![Span::raw(" ")];
+    // Too narrow for all tabs: less padding, then only the keys of inactive tabs.
+    let full: usize = TABS.iter().map(|t| t.title().chars().count() + 8).sum::<usize>() + 4;
+    let narrow: usize = TABS.iter().map(|t| t.title().chars().count() + 4).sum::<usize>() + 4;
+    let (pad, keys_only) = if full <= area.width as usize { ("  ", false) } else if narrow <= area.width as usize { (" ", false) } else { (" ", true) };
     for tab in TABS.iter() {
         let badge = match tab {
             Tab::Status if !app.status.files.is_empty() => format!(" {}", app.status.files.len()),
@@ -134,10 +141,11 @@ fn draw_tabs(f: &mut Frame, app: &mut App, area: Rect) {
         };
         let active = *tab == app.tab;
         let bg = Style::new();
+        let title = if keys_only && !active { String::new() } else { tab.title().to_string() };
         let parts = [
-            Span::styled(format!("  {} ", tab.key()), bg.fg(if active { ACCENT } else { OVERLAY })),
-            Span::styled(tab.title().to_string(), if active { bg.fg(TEXT).add_modifier(Modifier::BOLD) } else { bg.fg(SUBTLE) }),
-            Span::styled(format!("{badge}  "), bg.fg(if *tab == Tab::Sync { PEACH } else { YELLOW }).add_modifier(Modifier::BOLD)),
+            Span::styled(format!("{pad}{} ", tab.key()), bg.fg(if active { ACCENT } else { OVERLAY })),
+            Span::styled(title, if active { bg.fg(TEXT).add_modifier(Modifier::BOLD) } else { bg.fg(SUBTLE) }),
+            Span::styled(format!("{badge}{pad}"), bg.fg(if *tab == Tab::Sync { PEACH } else { YELLOW }).add_modifier(Modifier::BOLD)),
         ];
         let w: u16 = parts.iter().map(|p| p.content.chars().count() as u16).sum();
         spans.extend(parts);
@@ -202,7 +210,7 @@ fn draw_toast(f: &mut Frame, app: &App, body: Rect) {
     f.render_widget(p, area);
 }
 
-fn pane_block(title: impl Into<Line<'static>>, focused: bool) -> Block<'static> {
+pub(super) fn pane_block(title: impl Into<Line<'static>>, focused: bool) -> Block<'static> {
     Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(theme::border(focused))
@@ -210,7 +218,7 @@ fn pane_block(title: impl Into<Line<'static>>, focused: bool) -> Block<'static> 
         .padding(Padding::horizontal(1))
 }
 
-fn title_line(text: &str, extra: Option<String>, focused: bool) -> Line<'static> {
+pub(super) fn title_line(text: &str, extra: Option<String>, focused: bool) -> Line<'static> {
     let mut spans = vec![Span::styled(format!(" {text} "), theme::title(focused))];
     if let Some(e) = extra {
         spans.push(Span::styled(format!("· {e} "), Style::new().fg(OVERLAY)));
@@ -219,7 +227,7 @@ fn title_line(text: &str, extra: Option<String>, focused: bool) -> Line<'static>
 }
 
 /// Splits the body into list and detail panes, side by side on wide screens.
-fn split(area: Rect, list_pct: u16) -> (Rect, Rect) {
+pub(super) fn split(area: Rect, list_pct: u16) -> (Rect, Rect) {
     let dir = if area.width >= 100 { Direction::Horizontal } else { Direction::Vertical };
     let pct = if dir == Direction::Vertical { 40 } else { list_pct };
     let [a, b] = Layout::default().direction(dir).spacing(1).constraints([Constraint::Percentage(pct), Constraint::Percentage(100 - pct)]).areas(area);
@@ -227,7 +235,7 @@ fn split(area: Rect, list_pct: u16) -> (Rect, Rect) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_list(f: &mut Frame, app: &mut App, id: ListId, area: Rect, block: Block<'static>, items: Vec<ListItem<'static>>, focused: bool, empty: &str) {
+pub(super) fn render_list(f: &mut Frame, app: &mut App, id: ListId, area: Rect, block: Block<'static>, items: Vec<ListItem<'static>>, focused: bool, empty: &str) {
     let inner = block.inner(area);
     if items.is_empty() {
         let msg = vec![Line::raw(""), Line::styled(empty.to_string(), subtle())];
@@ -256,7 +264,7 @@ fn render_list(f: &mut Frame, app: &mut App, id: ListId, area: Rect, block: Bloc
     app.list_areas.push((id, inner));
 }
 
-fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
+pub(super) fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
     let focused = app.focus == Focus::Detail;
     let total = app.detail.lines.len();
     let mut title = title_line(&app.detail.title, None, focused);
@@ -483,7 +491,7 @@ fn draw_stash(f: &mut Frame, app: &mut App, area: Rect) {
     draw_detail(f, app, detail_area);
 }
 
-fn ago(ts: u64) -> String {
+pub(super) fn ago(ts: u64) -> String {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let d = now.saturating_sub(ts);
     match d {
@@ -680,7 +688,7 @@ fn short_ports(ports: &str) -> String {
     out.join(" ")
 }
 
-fn truncate(s: &str, n: usize) -> String {
+pub(super) fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         s.to_string()
     } else {
@@ -1060,6 +1068,7 @@ fn draw_help(f: &mut Frame, app: &mut App) {
     let global = vec![
         head("Navigation"),
         row("1-9 0 -", "switch tab"),
+        row("! @ #", "Monitor · Security · Repos"),
         row("[ ]", "previous / next tab"),
         row("j/k  ↑/↓", "move selection"),
         row("g/G", "first / last"),
@@ -1094,6 +1103,9 @@ fn draw_help(f: &mut Frame, app: &mut App) {
         Tab::Run => &[("⏎", "focus the output"), ("r", "run the same again"), ("u", "devcmd up (.devcmd.toml)"), ("", ""), ("Debug", ""), ("d", "starts it there, writes .vscode/launch.json"), ("", "attach from VS Code: Run and Debug")],
         Tab::Clean => &[("R", "scan again"), ("", ""), ("Automatic", ""), ("A", "every 6 h, projects untouched for 30 days"), ("", "(or the age chosen with o)")],
         Tab::Ports => &[("", ""), ("Remote ports", ""), ("⏎", "forward + open in browser"), ("f", "forward / stop forwarding"), ("", ""), ("share", "devcmd allow ports (there)")],
+        Tab::Monitor => &[("", ""), ("All devices", ""), ("first row", "warnings + top processes of every device"), ("", "refreshes every 10 s while open")],
+        Tab::Security => &[("", ""), ("Audit log", ""), ("/", "filter by text (⏎ keeps, esc clears)"), ("w", "only shell, docker, builds …"), ("a", "selected device / all devices")],
+        Tab::Repos => &[("", ""), ("Bulk", ""), ("f / p", "fetch / pull the marked repos (else all)"), ("", "pull skips repos with local changes")],
         Tab::Sync => &[("⏎", "merge in editor"), ("J/K", "scroll diff"), ("", ""), ("Versions", ""), ("current", "version in the vault now"), ("other", "version set aside"), ("both", "other saved next to the note")],
         _ => &[],
     };

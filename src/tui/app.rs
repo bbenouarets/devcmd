@@ -38,12 +38,25 @@ pub enum Tab {
     Ports,
     Run,
     Clean,
+    Monitor,
+    Security,
+    Repos,
 }
 
-pub const TABS: [Tab; 11] = [Tab::Status, Tab::Log, Tab::Branches, Tab::Worktrees, Tab::Stash, Tab::Server, Tab::Sync, Tab::Docker, Tab::Ports, Tab::Run, Tab::Clean];
+pub const TABS: [Tab; 14] = [Tab::Status, Tab::Log, Tab::Branches, Tab::Worktrees, Tab::Stash, Tab::Server, Tab::Sync, Tab::Docker, Tab::Ports, Tab::Run, Tab::Clean, Tab::Monitor, Tab::Security, Tab::Repos];
 
-/// Keys that switch to the tabs, in TABS order.
-pub const TAB_KEYS: [char; 11] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-'];
+/// Keys that switch to the tabs, in TABS order (the last three: shift+1/2/3 on a US layout).
+pub const TAB_KEYS: [char; 14] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '!', '@', '#'];
+
+/// The tab a typed character switches to – shift+2/3 also on a German layout (`"`, `§`).
+pub fn tab_for_key(c: char) -> Option<Tab> {
+    let c = match c {
+        '"' => '@',
+        '§' => '#',
+        c => c,
+    };
+    TAB_KEYS.iter().position(|k| *k == c).map(|i| TABS[i])
+}
 
 impl Tab {
     pub fn title(self) -> &'static str {
@@ -59,11 +72,14 @@ impl Tab {
             Tab::Ports => "Ports",
             Tab::Run => "Run",
             Tab::Clean => "Clean",
+            Tab::Monitor => "Monitor",
+            Tab::Security => "Security",
+            Tab::Repos => "Repos",
         }
     }
     /// Tabs that only make sense inside a git repository.
     pub fn needs_repo(self) -> bool {
-        !matches!(self, Tab::Server | Tab::Sync | Tab::Docker | Tab::Ports | Tab::Run | Tab::Clean)
+        !matches!(self, Tab::Server | Tab::Sync | Tab::Docker | Tab::Ports | Tab::Run | Tab::Clean | Tab::Monitor | Tab::Security | Tab::Repos)
     }
     fn index(self) -> usize {
         TABS.iter().position(|t| *t == self).unwrap()
@@ -93,6 +109,9 @@ pub enum ListId {
     Ports,
     Procs,
     Clean,
+    Monitor,
+    Shares,
+    RepoList,
 }
 
 /// A clickable screen region, rebuilt on every frame.
@@ -307,7 +326,7 @@ pub struct Hint {
     pub mods: KeyModifiers,
 }
 
-const fn hint(key: &'static str, label: &'static str, code: KeyCode) -> Hint {
+pub(super) const fn hint(key: &'static str, label: &'static str, code: KeyCode) -> Hint {
     Hint { key, label, code, mods: KeyModifiers::NONE }
 }
 
@@ -384,6 +403,10 @@ pub struct App {
     pub clean_caches: bool,
     pub clean_roots: Vec<PathBuf>,
     pub clean_scanned: bool,
+    /// Monitor, Security and Repos tabs (src/tui/monitor.rs, security.rs, repos.rs).
+    pub monitor: super::monitor::MonitorState,
+    pub security: super::security::SecurityState,
+    pub repo_list: super::repos::RepoListState,
     /// The next load shows the spinner (user asked for it).
     dev_forced: bool,
 
@@ -473,6 +496,9 @@ impl App {
             clean_caches: false,
             clean_roots: Vec::new(),
             clean_scanned: false,
+            monitor: Default::default(),
+            security: Default::default(),
+            repo_list: Default::default(),
             dev_forced: false,
             modal: None,
             help: false,
@@ -727,7 +753,7 @@ impl App {
                     self.stashes = git::stashes(&repo)?;
                     self.stash_pane.set_len(self.stashes.len());
                 }
-                Tab::Server | Tab::Sync | Tab::Docker | Tab::Ports | Tab::Run | Tab::Clean => {}
+                Tab::Server | Tab::Sync | Tab::Docker | Tab::Ports | Tab::Run | Tab::Clean | Tab::Monitor | Tab::Security | Tab::Repos => {}
             }
             Ok(())
         })();
@@ -786,6 +812,9 @@ impl App {
         if self.tab == Tab::Clean {
             return self.load_clean_detail();
         }
+        if matches!(self.tab, Tab::Monitor | Tab::Security | Tab::Repos) {
+            return self.load_extra_detail();
+        }
         let Some(repo) = self.repo.clone() else {
             self.detail = Detail::default();
             return;
@@ -819,7 +848,7 @@ impl App {
                 }
                 None => ("".into(), "Stash".into(), Ok(String::new())),
             },
-            Tab::Server | Tab::Sync | Tab::Docker | Tab::Ports | Tab::Run | Tab::Clean => return,
+            Tab::Server | Tab::Sync | Tab::Docker | Tab::Ports | Tab::Run | Tab::Clean | Tab::Monitor | Tab::Security | Tab::Repos => return,
         };
         let same = key == self.detail.key;
         if same && !force {
@@ -1201,6 +1230,7 @@ impl App {
                 }
             }
         }
+        dirty |= self.tick_extra_tabs();
         if !self.jobs.is_empty() {
             self.spinner = self.spinner.wrapping_add(1);
             dirty = true;
@@ -1288,6 +1318,9 @@ impl App {
             self.help = false;
             return;
         }
+        if self.extra_key_first(key) {
+            return;
+        }
         if self.global_key(key) {
             return;
         }
@@ -1309,6 +1342,9 @@ impl App {
             Tab::Ports => self.ports_key(key),
             Tab::Run => self.run_key(key),
             Tab::Clean => self.clean_key(key),
+            Tab::Monitor => self.monitor_key(key),
+            Tab::Security => self.security_key(key),
+            Tab::Repos => self.repos_key(key),
         }
     }
 
@@ -1331,6 +1367,8 @@ impl App {
         } else if matches!(tab, Tab::Docker | Tab::Ports) {
             self.load_dev_tab(tab);
             self.reload_detail(true);
+        } else if matches!(tab, Tab::Monitor | Tab::Security | Tab::Repos) {
+            self.open_extra_tab(tab);
         } else if tab == Tab::Server {
             self.probe_local_server();
             self.rebuild_servers();
@@ -1346,7 +1384,7 @@ impl App {
         match key.code {
             KeyCode::Char('q') => self.quit = true,
             KeyCode::Char('?') => self.help = true,
-            KeyCode::Char(c) if TAB_KEYS.contains(&c) => self.set_tab(TABS[TAB_KEYS.iter().position(|k| *k == c).unwrap_or(0)]),
+            KeyCode::Char(c) if tab_for_key(c).is_some() => self.set_tab(tab_for_key(c).unwrap_or(Tab::Status)),
             KeyCode::Char(']') => self.set_tab(TABS[(self.tab.index() + 1) % TABS.len()]),
             KeyCode::Char('[') => self.set_tab(TABS[(self.tab.index() + TABS.len() - 1) % TABS.len()]),
             KeyCode::Tab | KeyCode::BackTab => self.focus = if self.focus == Focus::List { Focus::Detail } else { Focus::List },
@@ -1354,6 +1392,7 @@ impl App {
             KeyCode::Char('l') | KeyCode::Right if !shift => self.focus = Focus::Detail,
             KeyCode::Esc if self.focus == Focus::Detail => self.focus = Focus::List,
             KeyCode::Char('R') if self.tab == Tab::Clean => self.scan_clean(),
+            KeyCode::Char('R') if matches!(self.tab, Tab::Monitor | Tab::Security | Tab::Repos) => self.open_extra_tab(self.tab),
             KeyCode::Char('R') if matches!(self.tab, Tab::Docker | Tab::Ports) => {
                 self.dev_forced = true;
                 self.load_dev_tab(self.tab);
@@ -1411,6 +1450,9 @@ impl App {
             Tab::Ports => ListId::Ports,
             Tab::Run => ListId::Procs,
             Tab::Clean => ListId::Clean,
+            Tab::Monitor => ListId::Monitor,
+            Tab::Security => ListId::Shares,
+            Tab::Repos => ListId::RepoList,
         }
     }
 
@@ -1428,6 +1470,9 @@ impl App {
             ListId::Ports => &mut self.port_pane,
             ListId::Procs => &mut self.proc_pane,
             ListId::Clean => &mut self.clean_pane,
+            ListId::Monitor => &mut self.monitor.pane,
+            ListId::Shares => &mut self.security.pane,
+            ListId::RepoList => &mut self.repo_list.pane,
         }
     }
 
@@ -2975,6 +3020,7 @@ impl App {
                 hint("a", if self.ports_all { "dev servers" } else { "all ports" }, KeyCode::Char('a')),
                 hint("r", "refresh", KeyCode::Char('r')),
             ],
+            Tab::Monitor | Tab::Security | Tab::Repos => self.extra_hints(),
             Tab::Server => vec![
                 hint("p", "pair device", KeyCode::Char('p')),
                 hint("j", "enter code", KeyCode::Char('j')),
@@ -3102,7 +3148,7 @@ fn files_signature(st: &Status) -> Vec<(String, Section, char)> {
 }
 
 /// Copies text via OSC 52 – works in most modern terminals, also over SSH.
-fn copy_to_clipboard(text: &str) {
+pub(super) fn copy_to_clipboard(text: &str) {
     use base64::Engine;
     use std::io::Write;
     let b64 = base64::engine::general_purpose::STANDARD.encode(text);
