@@ -2,10 +2,6 @@
 
 Ideas for devcmd that are not built yet. Suggestions and pull requests are welcome.
 
-## Builds and tests
-
-- **Shared build cache** – sccache, Go and Gradle caches shared between devices, so switching build devices does not mean building from scratch.
-
 ## Working across devices
 
 - **`.env` and secrets in sync** – project `.env` files kept in sync between paired devices, encrypted and only between them – not only once with a handoff.

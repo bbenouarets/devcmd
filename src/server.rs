@@ -277,6 +277,15 @@ fn handle(ctx: &Ctx, mut req: Request) {
         return;
     }
 
+    // The shared build cache checks its callers itself (build tools use a
+    // cache-only credential).
+    if ctx.opts.peers && (path == "/cache" || path.starts_with("/cache/")) {
+        if let Err(e) = crate::cache::serve(req, &path, ctx.opts.token.as_deref(), from_here, &|m| ctx.logger.log(m)) {
+            ctx.logger.log(format!("{remote} cache: {e:#}"));
+        }
+        return;
+    }
+
     if !authorized(ctx, &req) {
         let resp = Response::from_string("authentication required\n")
             .with_status_code(401)

@@ -1079,6 +1079,15 @@ fn run_job(req: Request, client: &str, job: Job) -> Result<()> {
     for (k, v) in env {
         cmd.env(k, v);
     }
+    // The shared build cache of paired devices (devcmd cache), unless the build sets its own wrapper.
+    if std::env::var_os("RUSTC_WRAPPER").is_none() {
+        for (k, v) in crate::cache::build_env(which("sccache").as_deref()) {
+            cmd.env(k, v);
+        }
+    }
+    if let Some(opts) = crate::cache::gradle_opts() {
+        cmd.env("GRADLE_OPTS", opts);
+    }
     if job.color {
         cmd.env("CLICOLOR_FORCE", "1");
     }

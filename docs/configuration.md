@@ -59,6 +59,12 @@ older_than_days = 30       # only projects untouched for this many days
 warn_free_gb = 10          # warn and remove old build workspaces when less disk space is free (0: never)
 caches = false             # then also clear tool caches (devcmd clean --auto on --caches)
 
+[cache]
+host = false       # keep the shared build cache here (devcmd cache host on)
+max_gb = 20        # its size limit
+use = "<peer id>"  # use the cache of this device (devcmd cache use <device>)
+token = "…"        # credential of build tools on this machine (only /cache/, only loopback)
+
 [files]
 accept = true      # receive files (devcmd send)
 dir = "/home/me/Inbox"   # where they land (default: Downloads)
