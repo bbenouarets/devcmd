@@ -25,6 +25,16 @@ use crate::sync::{self as vsync, SyncState};
 use crate::util;
 use super::devtabs::{self, Container, PortRow, Proc, ProcKind};
 
+#[path = "extras.rs"]
+mod extras;
+#[path = "projectactions.rs"]
+mod projectactions;
+#[path = "schedules.rs"]
+pub(super) mod schedules;
+#[path = "storage.rs"]
+pub(super) mod storage;
+use extras::{ExtraConfirm, ExtraJob, ExtraPick};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Status,
@@ -93,6 +103,8 @@ pub enum ListId {
     Ports,
     Procs,
     Clean,
+    Storage,
+    Jobs,
 }
 
 /// A clickable screen region, rebuilt on every frame.
@@ -219,6 +231,8 @@ pub enum ConfirmAction {
     RemoveContainer(Box<Container>),
     ComposeDown(Box<Container>),
     CleanDelete(Vec<crate::clean::Entry>),
+    /// Storage view, scheduled jobs and mirrors (extras.rs).
+    Extra(ExtraConfirm),
 }
 
 pub enum Modal {
@@ -256,6 +270,8 @@ pub enum PickAction {
     Shares { peer_id: String },
     /// A folder of another device (`path` relative to its home directory).
     Browse { slug: String, device: String, path: String },
+    /// Storage device, project actions, dev server (extras.rs).
+    Extra(ExtraPick),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -298,6 +314,8 @@ pub enum JobResult {
     LogSources { slug: Option<String>, device: String, result: Result<Vec<(String, String)>, String> },
     /// A folder of another device for the file browser.
     Listing { slug: String, device: String, result: Result<crate::browse::Listing, String> },
+    /// Storage view (extras.rs).
+    Extra(ExtraJob),
 }
 
 pub struct Hint {
@@ -384,6 +402,10 @@ pub struct App {
     pub clean_caches: bool,
     pub clean_roots: Vec<PathBuf>,
     pub clean_scanned: bool,
+    /// Clean tab: what fills the disk (`s`).
+    pub storage: storage::StorageView,
+    /// Sync tab: scheduled jobs and mirrors (`v`).
+    pub scheduled: schedules::JobsView,
     /// The next load shows the spinner (user asked for it).
     dev_forced: bool,
 
@@ -473,6 +495,8 @@ impl App {
             clean_caches: false,
             clean_roots: Vec::new(),
             clean_scanned: false,
+            storage: Default::default(),
+            scheduled: Default::default(),
             dev_forced: false,
             modal: None,
             help: false,
@@ -649,7 +673,11 @@ impl App {
     }
 
     fn sync_key(&mut self, key: KeyEvent) {
+        if self.scheduled.on {
+            return self.jobs_key(key);
+        }
         match key.code {
+            KeyCode::Char('v') => self.toggle_jobs(),
             KeyCode::Char('c') => self.resolve_selected(Choice::Current),
             KeyCode::Char('o') => self.resolve_selected(Choice::Other),
             KeyCode::Char('b') => self.resolve_selected(Choice::Both),
@@ -771,6 +799,12 @@ impl App {
     /// Loads the right-hand pane for the current selection.
     pub fn reload_detail(&mut self, force: bool) {
         self.detail_due = None;
+        if self.tab == Tab::Sync && self.scheduled.on {
+            return self.load_jobs_detail();
+        }
+        if self.tab == Tab::Clean && self.storage.on {
+            return self.load_storage_detail();
+        }
         if self.tab == Tab::Sync {
             return self.load_conflict_detail(force);
         }
@@ -1176,6 +1210,7 @@ impl App {
                     }
                     Err(e) => self.toast(Level::Error, e),
                 },
+                JobResult::Extra(job) => self.extra_job(job),
                 JobResult::Listing { slug, device, result } => match result {
                     Ok(l) => self.show_listing(slug, device, l),
                     Err(e) => self.toast(Level::Error, e),
@@ -1353,6 +1388,8 @@ impl App {
             KeyCode::Char('h') | KeyCode::Left if !shift => self.focus = Focus::List,
             KeyCode::Char('l') | KeyCode::Right if !shift => self.focus = Focus::Detail,
             KeyCode::Esc if self.focus == Focus::Detail => self.focus = Focus::List,
+            KeyCode::Char('R') if self.tab == Tab::Clean && self.storage.on => self.load_space(self.storage.device.clone()),
+            KeyCode::Char('R') if self.tab == Tab::Sync && self.scheduled.on => self.refresh_jobs(),
             KeyCode::Char('R') if self.tab == Tab::Clean => self.scan_clean(),
             KeyCode::Char('R') if matches!(self.tab, Tab::Docker | Tab::Ports) => {
                 self.dev_forced = true;
@@ -1406,10 +1443,12 @@ impl App {
             Tab::Stash => ListId::Stash,
             Tab::Server if self.focus == Focus::Detail => ListId::Repos,
             Tab::Server => ListId::Servers,
+            Tab::Sync if self.scheduled.on => ListId::Jobs,
             Tab::Sync => ListId::Conflicts,
             Tab::Docker => ListId::Containers,
             Tab::Ports => ListId::Ports,
             Tab::Run => ListId::Procs,
+            Tab::Clean if self.storage.on => ListId::Storage,
             Tab::Clean => ListId::Clean,
         }
     }
@@ -1428,6 +1467,8 @@ impl App {
             ListId::Ports => &mut self.port_pane,
             ListId::Procs => &mut self.proc_pane,
             ListId::Clean => &mut self.clean_pane,
+            ListId::Storage => &mut self.storage.pane,
+            ListId::Jobs => &mut self.scheduled.pane,
         }
     }
 
@@ -2033,6 +2074,7 @@ impl App {
         let value = item.value.clone();
         match action {
             PickAction::Run(kind) => self.start_run(kind, &value),
+            PickAction::Extra(a) => self.extra_pick(a, value),
             PickAction::LogDevice => {
                 let (slug, device) = if value.is_empty() { (None, self.cfg.device_name()) } else { (Some(value.clone()), self.cfg.peer(&value).map(|p| p.name.clone()).unwrap_or(value)) };
                 let cfg = self.cfg.clone();
@@ -2176,12 +2218,15 @@ impl App {
                 Line::styled("b build · t test · d debug – on a device of your choice, or all", theme::subtle()),
                 Line::styled("L logs of the devcmd service, containers or services, here or there", theme::subtle()),
                 Line::styled("u devcmd up: the environment from .devcmd.toml (compose, ports, logs)", theme::subtle()),
+                Line::styled("v dev server on another device – edits sync live, ports are forwarded", theme::subtle()),
+                Line::styled("a project actions: pre-push hooks, .env sync, stash to a device, build cache", theme::subtle()),
             ];
             self.detail = Detail { title: "Output".into(), lines, height: self.detail.height, ..Default::default() };
             return;
         };
         let at_end = new_proc || self.detail.scroll + self.detail.height + 1 >= self.detail.lines.len();
         let lines: Vec<Line<'static>> = p.lines.lock().map(|l| l.iter().map(|t| output_line(t)).collect()).unwrap_or_default();
+        let lines = if p.kind == ProcKind::Dev { projectactions::dev_header(&p.lines).into_iter().chain(lines).collect() } else { lines };
         let title = format!("{} · {}", p.kind.label(), p.title);
         let scroll = if new_proc { 0 } else { self.detail.scroll };
         self.detail = Detail { key: format!("proc{}", state.0), title, lines, scroll, height: self.detail.height, ..Default::default() };
@@ -2195,6 +2240,9 @@ impl App {
             KeyCode::Char('d') => return self.pick_run_device(ProcKind::Debug),
             KeyCode::Char('L') => return self.pick_log_device(),
             KeyCode::Char('u') => return self.start_up(),
+            KeyCode::Char('v') => return self.pick_dev_device(),
+            KeyCode::Char('a') => return self.open_project_actions(),
+            KeyCode::Char('o') if self.procs.get(self.proc_pane.selected()).is_some_and(|p| p.kind == ProcKind::Dev) => return self.open_dev_url(),
             _ => {}
         }
         let i = self.proc_pane.selected();
@@ -2291,7 +2339,11 @@ impl App {
     }
 
     fn clean_key(&mut self, key: KeyEvent) {
+        if self.storage.on {
+            return self.storage_key(key);
+        }
         match key.code {
+            KeyCode::Char('s') => return self.toggle_storage(),
             KeyCode::Char('r') => return self.scan_clean(),
             KeyCode::Char('o') => {
                 self.clean_min_age = match self.clean_min_age {
@@ -2720,6 +2772,9 @@ impl App {
     }
 
     fn run_confirm(&mut self, action: ConfirmAction) {
+        if let ConfirmAction::Extra(a) = action {
+            return self.extra_confirm(a);
+        }
         if let ConfirmAction::RemoveContainer(c) = action {
             return self.container_action(&c, &["rm", "--force"], "Removed");
         }
@@ -2821,7 +2876,7 @@ impl App {
                 let res = git::run_verbose(&repo, &["revert", "--no-edit", &h]);
                 self.report(res, &format!("Reverted {h}"));
             }
-            ConfirmAction::GitInit | ConfirmAction::TakeOther(_) | ConfirmAction::Unpair { .. } | ConfirmAction::RemoveContainer(_) | ConfirmAction::ComposeDown(_) | ConfirmAction::CleanDelete(_) => unreachable!(),
+            ConfirmAction::GitInit | ConfirmAction::TakeOther(_) | ConfirmAction::Unpair { .. } | ConfirmAction::RemoveContainer(_) | ConfirmAction::ComposeDown(_) | ConfirmAction::CleanDelete(_) | ConfirmAction::Extra(_) => unreachable!(),
         }
     }
 
@@ -2935,12 +2990,20 @@ impl App {
                 hint("n", "new", KeyCode::Char('n')),
                 hint("D", "drop", KeyCode::Char('D')),
             ],
+            Tab::Sync if self.scheduled.on => vec![
+                hint("⏎", "run now", KeyCode::Enter),
+                hint("p", "pause/resume", KeyCode::Char('p')),
+                hint("D", "remove", KeyCode::Char('D')),
+                hint("u", "update mirrors", KeyCode::Char('u')),
+                hint("v", "conflicts", KeyCode::Char('v')),
+            ],
             Tab::Sync => vec![
                 hint("c", "keep current", KeyCode::Char('c')),
                 hint("o", "take other", KeyCode::Char('o')),
                 hint("b", "keep both", KeyCode::Char('b')),
                 hint("e", "merge in editor", KeyCode::Char('e')),
                 hint("s", "sync now", KeyCode::Char('s')),
+                hint("v", "jobs", KeyCode::Char('v')),
             ],
             Tab::Docker => vec![
                 hint("⏎", "logs", KeyCode::Enter),
@@ -2956,10 +3019,21 @@ impl App {
                 hint("d", "debug", KeyCode::Char('d')),
                 hint("L", "logs", KeyCode::Char('L')),
                 hint("u", "up", KeyCode::Char('u')),
+                hint("v", "dev server", KeyCode::Char('v')),
+                hint("a", "actions", KeyCode::Char('a')),
                 hint("x", "stop", KeyCode::Char('x')),
                 hint("D", "remove", KeyCode::Char('D')),
             ],
+            Tab::Clean if self.storage.on => vec![
+                hint("␣", "mark", KeyCode::Char(' ')),
+                hint("a", "mark all safe", KeyCode::Char('a')),
+                hint("D", "free", KeyCode::Char('D')),
+                hint("d", "device", KeyCode::Char('d')),
+                hint("r", "measure", KeyCode::Char('r')),
+                hint("s", "build output", KeyCode::Char('s')),
+            ],
             Tab::Clean => vec![
+                hint("s", "storage", KeyCode::Char('s')),
                 hint("␣", "mark", KeyCode::Char(' ')),
                 hint("a", "mark all", KeyCode::Char('a')),
                 hint("D", "delete", KeyCode::Char('D')),

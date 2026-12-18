@@ -130,6 +130,18 @@ pub fn update_all(cfg: &Config, log: &dyn Fn(String)) -> (usize, usize, usize) {
     (ok, failed, offline)
 }
 
+/// Repositories of mirror `m` seen so far: (repo, last update, last error).
+pub fn repo_states(cfg: &Config, m: &MirrorConfig) -> Vec<(String, u64, Option<String>)> {
+    let Some(p) = cfg.peers.iter().find(|p| p.id == m.device) else { return Vec::new() };
+    let prefix = format!("{}/", p.slug);
+    load_state()
+        .into_iter()
+        .filter_map(|(k, st)| k.strip_prefix(&prefix).map(|r| (r.to_string(), st)))
+        .filter(|(r, _)| m.repo.as_deref().is_none_or(|x| x == r))
+        .map(|(r, st)| (r, st.ok, st.error))
+        .collect()
+}
+
 /// Background refresh in the service.
 pub fn watch(log: fn(String)) {
     std::thread::spawn(move || {

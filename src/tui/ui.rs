@@ -14,7 +14,7 @@ use super::highlight;
 use super::theme::{self, *};
 use crate::git::Section;
 
-const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+pub(super) const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     app.hits.clear();
@@ -202,7 +202,7 @@ fn draw_toast(f: &mut Frame, app: &App, body: Rect) {
     f.render_widget(p, area);
 }
 
-fn pane_block(title: impl Into<Line<'static>>, focused: bool) -> Block<'static> {
+pub(super) fn pane_block(title: impl Into<Line<'static>>, focused: bool) -> Block<'static> {
     Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(theme::border(focused))
@@ -210,7 +210,7 @@ fn pane_block(title: impl Into<Line<'static>>, focused: bool) -> Block<'static> 
         .padding(Padding::horizontal(1))
 }
 
-fn title_line(text: &str, extra: Option<String>, focused: bool) -> Line<'static> {
+pub(super) fn title_line(text: &str, extra: Option<String>, focused: bool) -> Line<'static> {
     let mut spans = vec![Span::styled(format!(" {text} "), theme::title(focused))];
     if let Some(e) = extra {
         spans.push(Span::styled(format!("· {e} "), Style::new().fg(OVERLAY)));
@@ -219,7 +219,7 @@ fn title_line(text: &str, extra: Option<String>, focused: bool) -> Line<'static>
 }
 
 /// Splits the body into list and detail panes, side by side on wide screens.
-fn split(area: Rect, list_pct: u16) -> (Rect, Rect) {
+pub(super) fn split(area: Rect, list_pct: u16) -> (Rect, Rect) {
     let dir = if area.width >= 100 { Direction::Horizontal } else { Direction::Vertical };
     let pct = if dir == Direction::Vertical { 40 } else { list_pct };
     let [a, b] = Layout::default().direction(dir).spacing(1).constraints([Constraint::Percentage(pct), Constraint::Percentage(100 - pct)]).areas(area);
@@ -227,7 +227,7 @@ fn split(area: Rect, list_pct: u16) -> (Rect, Rect) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_list(f: &mut Frame, app: &mut App, id: ListId, area: Rect, block: Block<'static>, items: Vec<ListItem<'static>>, focused: bool, empty: &str) {
+pub(super) fn render_list(f: &mut Frame, app: &mut App, id: ListId, area: Rect, block: Block<'static>, items: Vec<ListItem<'static>>, focused: bool, empty: &str) {
     let inner = block.inner(area);
     if items.is_empty() {
         let msg = vec![Line::raw(""), Line::styled(empty.to_string(), subtle())];
@@ -256,7 +256,7 @@ fn render_list(f: &mut Frame, app: &mut App, id: ListId, area: Rect, block: Bloc
     app.list_areas.push((id, inner));
 }
 
-fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
+pub(super) fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
     let focused = app.focus == Focus::Detail;
     let total = app.detail.lines.len();
     let mut title = title_line(&app.detail.title, None, focused);
@@ -606,11 +606,11 @@ fn draw_server(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 /// Error lines of devices that could not be asked, above a list.
-fn error_lines(errors: &[String]) -> Vec<Line<'static>> {
+pub(super) fn error_lines(errors: &[String]) -> Vec<Line<'static>> {
     errors.iter().map(|e| Line::from(vec![Span::styled("! ", bold(PEACH)), Span::styled(e.clone(), subtle())])).collect()
 }
 
-fn with_errors(area: Rect, errors: &[String]) -> (Option<Rect>, Rect) {
+pub(super) fn with_errors(area: Rect, errors: &[String]) -> (Option<Rect>, Rect) {
     if errors.is_empty() {
         return (None, area);
     }
@@ -680,7 +680,7 @@ fn short_ports(ports: &str) -> String {
     out.join(" ")
 }
 
-fn truncate(s: &str, n: usize) -> String {
+pub(super) fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         s.to_string()
     } else {
@@ -761,6 +761,9 @@ fn draw_run(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_clean(f: &mut Frame, app: &mut App, area: Rect) {
+    if app.storage.on {
+        return super::app::storage::draw(f, app, area);
+    }
     let (list_area, detail_area) = split(area, 60);
     let focused = app.focus == Focus::List;
     let rows: Vec<(bool, String, String, u64, Option<u64>)> = app.visible_clean().iter().map(|e| (app.clean_marked.contains(&e.label), e.label.clone(), e.kind.clone(), e.size, e.age)).collect();
@@ -827,6 +830,9 @@ fn draw_sync(f: &mut Frame, app: &mut App, area: Rect) {
     let title = title_line("Vaults", Some("s sync now · service: devcmd vault install".into()), false);
     f.render_widget(Paragraph::new(lines).block(pane_block(title, false)), top);
 
+    if app.scheduled.on {
+        return super::app::schedules::draw(f, app, rest);
+    }
     let (list_area, detail_area) = split(rest, 38);
     let focused = app.focus == Focus::List;
     let items: Vec<ListItem> = app
@@ -1091,10 +1097,10 @@ fn draw_help(f: &mut Frame, app: &mut App) {
         Tab::Worktrees => &[("X", "force remove"), ("", ""), ("exit", "leave shell → back here")],
         Tab::Server => &[("C", "shared clipboard on/off"), ("m / M", "mirror the device's repos / update mirrors"), ("⏎", "show repos / clone"), ("H", "hand off this repo to the device"), ("O", "pick up a handoff here"), ("", ""), ("Pairing", ""), ("p", "show a code here"), ("j", "enter a code from there"), ("u", "unpair")],
         Tab::Docker => &[("", ""), ("Engines", ""), ("local", "docker on this device"), ("remote", "devcmd docker connect <device>"), ("", ""), ("J/K", "scroll logs")],
-        Tab::Run => &[("⏎", "focus the output"), ("r", "run the same again"), ("u", "devcmd up (.devcmd.toml)"), ("", ""), ("Debug", ""), ("d", "starts it there, writes .vscode/launch.json"), ("", "attach from VS Code: Run and Debug")],
-        Tab::Clean => &[("R", "scan again"), ("", ""), ("Automatic", ""), ("A", "every 6 h, projects untouched for 30 days"), ("", "(or the age chosen with o)")],
+        Tab::Run => &[("⏎", "focus the output"), ("r", "run the same again"), ("u", "devcmd up (.devcmd.toml)"), ("v", "dev server on a device (live sync)"), ("o", "open its forwarded URL"), ("a", "project actions: hooks, env, stash, cache"), ("", ""), ("Debug", ""), ("d", "starts it there, writes .vscode/launch.json"), ("", "attach from VS Code: Run and Debug")],
+        Tab::Clean => &[("R", "scan again"), ("s", "storage: what fills the disk"), ("d", "storage of another device (read-only)"), ("", ""), ("Automatic", ""), ("A", "every 6 h, projects untouched for 30 days"), ("", "(or the age chosen with o)")],
         Tab::Ports => &[("", ""), ("Remote ports", ""), ("⏎", "forward + open in browser"), ("f", "forward / stop forwarding"), ("", ""), ("share", "devcmd allow ports (there)")],
-        Tab::Sync => &[("⏎", "merge in editor"), ("J/K", "scroll diff"), ("", ""), ("Versions", ""), ("current", "version in the vault now"), ("other", "version set aside"), ("both", "other saved next to the note")],
+        Tab::Sync => &[("v", "scheduled jobs and mirrors"), ("p", "pause/resume a job"), ("⏎", "merge in editor / run job now"), ("J/K", "scroll diff"), ("", ""), ("Versions", ""), ("current", "version in the vault now"), ("other", "version set aside"), ("both", "other saved next to the note")],
         _ => &[],
     };
     for (k, d) in extra {

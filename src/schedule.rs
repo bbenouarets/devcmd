@@ -123,7 +123,7 @@ pub fn watch(log: fn(String)) {
             let cfg = Config::load().unwrap_or_default();
             let state = load_state();
             let offset = crate::server::local_utc_offset_secs();
-            for s in &cfg.schedules {
+            for s in cfg.schedules.iter().filter(|s| !s.paused) {
                 let last = state.get(&s.name).map(|r| r.last).unwrap_or(0);
                 if !due(s, last, now(), offset) {
                     continue;
@@ -146,8 +146,27 @@ pub enum Action {
     Add { name: String, every: String, at: Option<String>, dir: Option<PathBuf>, args: Vec<String> },
     List,
     Remove { name: String },
+    Pause { name: String, paused: bool },
     Run { name: String },
     Log { name: String },
+}
+
+/// Pauses or resumes the job `name` (not saved).
+pub fn set_paused(cfg: &mut Config, name: &str, paused: bool) -> Result<()> {
+    let s = cfg.schedules.iter_mut().find(|s| s.name == name).ok_or_else(|| anyhow!("no scheduled job '{name}'"))?;
+    s.paused = paused;
+    Ok(())
+}
+
+/// Output of the last run of `name`, if it ran.
+pub fn last_log(name: &str) -> Option<String> {
+    let text = fs::read_to_string(dir().join(format!("{}.log", crate::util::slug(name)))).ok()?;
+    Some(text.rfind("===== ").map(|i| text[i..].to_string()).unwrap_or(text))
+}
+
+/// "1d", "6h", … for an interval in seconds.
+pub fn every_label(secs: u64) -> String {
+    human_every(secs)
 }
 
 pub fn run(a: Action) -> Result<()> {
@@ -172,7 +191,7 @@ pub fn run(a: Action) -> Result<()> {
             }
             let dir = dir.unwrap_or(std::env::current_dir()?).canonicalize()?;
             cfg.schedules.retain(|s| s.name != name);
-            cfg.schedules.push(ScheduleConfig { name: name.clone(), args: args.clone(), dir: dir.clone(), every, at: at.clone() });
+            cfg.schedules.push(ScheduleConfig { name: name.clone(), args: args.clone(), dir: dir.clone(), every, at: at.clone(), paused: false });
             cfg.save()?;
             println!("\x1b[32m✓\x1b[0m {name}: devcmd {} every {}{} in {}", args.join(" "), human_every(every), at.map(|a| format!(" at {a}")).unwrap_or_default(), dir.display());
             if !crate::sync::service::installed() {
@@ -187,7 +206,7 @@ pub fn run(a: Action) -> Result<()> {
             let st = load_state();
             println!("\x1b[1m{:<18} {:<12} {:<22} COMMAND\x1b[0m", "NAME", "WHEN", "LAST RUN");
             for s in &cfg.schedules {
-                let when = format!("{}{}", human_every(s.every), s.at.as_deref().map(|a| format!(" {a}")).unwrap_or_default());
+                let when = format!("{}{}{}", human_every(s.every), s.at.as_deref().map(|a| format!(" {a}")).unwrap_or_default(), if s.paused { " ⏸" } else { "" });
                 let last = st.get(&s.name).map(|r| {
                     let (d, h) = crate::util::local_datetime(r.last);
                     let mark = match r.code {
@@ -209,6 +228,11 @@ pub fn run(a: Action) -> Result<()> {
             }
             cfg.save()?;
             println!("Removed {name}.");
+        }
+        Action::Pause { name, paused } => {
+            set_paused(&mut cfg, &name, paused)?;
+            cfg.save()?;
+            println!("{name} {}.", if paused { "paused – the service skips it until devcmd schedule resume" } else { "resumed" });
         }
         Action::Run { name } => {
             let s = cfg.schedules.iter().find(|s| s.name == name).ok_or_else(|| anyhow!("no scheduled job '{name}'"))?;

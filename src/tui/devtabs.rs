@@ -219,6 +219,10 @@ pub enum ProcKind {
     Debug,
     Logs,
     Up,
+    /// `devcmd dev`: remote dev server with live sync.
+    Dev,
+    /// A project action (hooks, env, stash, cache).
+    Task,
 }
 
 impl ProcKind {
@@ -229,6 +233,8 @@ impl ProcKind {
             ProcKind::Debug => "debug",
             ProcKind::Logs => "logs",
             ProcKind::Up => "up",
+            ProcKind::Dev => "dev",
+            ProcKind::Task => "task",
         }
     }
 }
