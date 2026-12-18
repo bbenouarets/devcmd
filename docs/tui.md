@@ -16,12 +16,14 @@ devcmd tui ~/code/project
 | `3` Branches | local & remote branches | `⏎` switch · `n` new · `w` as worktree · `m` merge · `r` rebase · `D`/`X` delete |
 | `4` Worktrees | all worktrees incl. status | `⏎` open a shell in the worktree · `n` new · `D`/`X` remove · `p` prune |
 | `5` Stash | stashes + contents | `⏎` apply · `o` pop · `n` new · `D` drop |
-| `6` Devices | this device, paired and nearby devices, their repositories | `p` show pairing code · `j` enter code · `S` share repo · `c` clone · `H` hand off · `O` pick up · `u` unpair · `r` rescan; CPU, memory and disk of the selected device in the title |
+| `6` Devices | this device, paired and nearby devices, their repositories | `p` show pairing code · `j` enter code · `S` share repo · `c` clone · `H` hand off · `O` pick up · `s` send files · `v`/`V` clipboard from/to the device · `C` shared clipboard on/off · `x` shell there · `w` wake · `m`/`M` mirror its repositories / update mirrors · `a` what the device may use here (shares) · `u` unpair · `r` rescan; CPU, memory and disk of the selected device in the title |
 | `7` Sync | vaults (last sync, errors) and open conflicts with word diff | `c` keep current · `o` take other · `b` keep both · `e`/`⏎` merge in the editor · `s` sync now |
-| `8` Docker | containers of this device and of connected engines ([`devcmd docker connect`](remote-docker.md)) with their logs | `⏎`/`l` logs · `s` start/stop · `r` restart · `e` shell in the container · `D` remove · `y` copy id |
+| `8` Docker | containers of this device and of connected engines ([`devcmd docker connect`](remote-docker.md)) with their logs | `⏎`/`l` logs · `s` start/stop · `r` restart · `e` shell in the container · `D` remove · `y` copy id; compose projects are grouped: `S` stop/start the project · `U` up (compose files on this device) · `X` down |
 | `9` Ports | development servers here and on paired devices that share their ports | `⏎`/`o` open in the browser (remote ports are forwarded first) · `f` forward / stop · `y` copy URL · `a` all ports · `r` refresh |
+| `0` Run | builds, tests, debug sessions and logs started here, with live output | `b` build · `t` test · `d` debug (writes `.vscode/launch.json`) – each on a device you pick, build/test also on `all` · `L` logs of the devcmd service, a container or a user service, here or on a device · `x` stop (again: kill) · `r` run again · `D` remove |
+| `-` Clean | build output below your project folders (`[clean] paths`, else `~/Projects`, `~/code`, …) and tool caches, with disk space | `␣` mark · `a` mark all · `D` delete · `o` only older than 30/90/180 days · `c` tool caches · `A` automatic cleanup on/off · `p` add a folder |
 
-The Docker and Ports tabs refresh every 5 seconds; forwardings started there end when the TUI closes or the port disappears.
+The Docker and Ports tabs refresh every 5 seconds; forwardings started there end when the TUI closes or the port disappears. Runs of the Run tab (builds, debug sessions, logs) are stopped when the TUI closes.
 
 Open sync conflicts are shown in the top right of every tab (`▲ 2 sync conflicts`, clickable). New conflicts also appear as a notice.
 
@@ -29,6 +31,7 @@ Open sync conflicts are shown in the top right of every tab (`▲ 2 sync conflic
 
 | Key | Action |
 | --- | --- |
+| `1`–`9`, `0`, `-` | switch tab (`[`/`]`: previous/next) |
 | `j`/`k`, arrows | move |
 | `g`/`G` | top/bottom |
 | `Tab`, `h`/`l` | switch pane |

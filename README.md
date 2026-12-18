@@ -43,7 +43,7 @@ devcmd connects your machines – say a MacBook and a Linux workstation – dire
 | 🐞 **Remote debugging** | `devcmd debug --on workstation` runs the project under dlv, debugpy, node, gdbserver/lldb or JDWP there and attaches VS Code from here. [More](docs/remote-debugging.md) |
 | 🤖 **MCP server** | `devcmd mcp` gives AI agents your devices as tools – builds, tests, shell, clipboard, handoff. [More](docs/mcp.md) |
 | 🔒 **Encrypted** | TLS with pinned certificates, pairing via SPAKE2 – the code never crosses the network. [More](docs/security.md) |
-| 🖥️ **Git TUI** | Status, diff, commit editor, log graph, branches, worktrees, stash, devices, sync, Docker containers and ports of all devices – keyboard and mouse. [More](docs/tui.md) |
+| 🖥️ **Git TUI** | Status, diff, commit editor, log graph, branches, worktrees, stash, devices, sync, Docker and compose, ports, builds/tests/debugging, logs and cleanup across all devices – keyboard and mouse. [More](docs/tui.md) |
 
 ## Installation
 

@@ -23,7 +23,7 @@ use crate::config::VaultConfig;
 use crate::sync::conflicts::{self, Choice, Conflict};
 use crate::sync::{self as vsync, SyncState};
 use crate::util;
-use super::devtabs::{self, Container, PortRow};
+use super::devtabs::{self, Container, PortRow, Proc, ProcKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -36,9 +36,14 @@ pub enum Tab {
     Sync,
     Docker,
     Ports,
+    Run,
+    Clean,
 }
 
-pub const TABS: [Tab; 9] = [Tab::Status, Tab::Log, Tab::Branches, Tab::Worktrees, Tab::Stash, Tab::Server, Tab::Sync, Tab::Docker, Tab::Ports];
+pub const TABS: [Tab; 11] = [Tab::Status, Tab::Log, Tab::Branches, Tab::Worktrees, Tab::Stash, Tab::Server, Tab::Sync, Tab::Docker, Tab::Ports, Tab::Run, Tab::Clean];
+
+/// Keys that switch to the tabs, in TABS order.
+pub const TAB_KEYS: [char; 11] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-'];
 
 impl Tab {
     pub fn title(self) -> &'static str {
@@ -52,14 +57,19 @@ impl Tab {
             Tab::Sync => "Sync",
             Tab::Docker => "Docker",
             Tab::Ports => "Ports",
+            Tab::Run => "Run",
+            Tab::Clean => "Clean",
         }
     }
     /// Tabs that only make sense inside a git repository.
     pub fn needs_repo(self) -> bool {
-        !matches!(self, Tab::Server | Tab::Sync | Tab::Docker | Tab::Ports)
+        !matches!(self, Tab::Server | Tab::Sync | Tab::Docker | Tab::Ports | Tab::Run | Tab::Clean)
     }
     fn index(self) -> usize {
         TABS.iter().position(|t| *t == self).unwrap()
+    }
+    pub fn key(self) -> char {
+        TAB_KEYS[self.index()]
     }
 }
 
@@ -81,6 +91,8 @@ pub enum ListId {
     Conflicts,
     Containers,
     Ports,
+    Procs,
+    Clean,
 }
 
 /// A clickable screen region, rebuilt on every frame.
@@ -185,6 +197,8 @@ pub enum InputAction {
     PairCode,
     Share { url: String },
     ClonePath { url: String },
+    SendFiles { to: String },
+    CleanPath,
 }
 
 pub enum ConfirmAction {
@@ -203,6 +217,8 @@ pub enum ConfirmAction {
     GitInit,
     Unpair { id: String, name: String },
     RemoveContainer(Box<Container>),
+    ComposeDown(Box<Container>),
+    CleanDelete(Vec<crate::clean::Entry>),
 }
 
 pub enum Modal {
@@ -212,6 +228,32 @@ pub enum Modal {
     Output { title: String, lines: Vec<Line<'static>>, scroll: usize },
     /// This device shows a pairing code and waits for the other device.
     Pairing { code: String, known: Vec<String> },
+    /// Choose from a list (devices, log sources, shares).
+    Pick { title: String, items: Vec<PickItem>, selected: usize, action: PickAction },
+}
+
+pub struct PickItem {
+    pub label: String,
+    pub detail: String,
+    pub value: String,
+    /// Switches (shares): current state.
+    pub on: Option<bool>,
+}
+
+impl PickItem {
+    fn new(label: impl Into<String>, detail: impl Into<String>, value: impl Into<String>) -> Self {
+        PickItem { label: label.into(), detail: detail.into(), value: value.into(), on: None }
+    }
+}
+
+pub enum PickAction {
+    /// Device for a build/test/debug run ("" = default, "all").
+    Run(ProcKind),
+    /// Device whose logs to read ("" = this device).
+    LogDevice,
+    LogSource { slug: Option<String>, device: String },
+    /// Shares of this device for one paired device.
+    Shares { peer_id: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,6 +288,9 @@ pub enum JobResult {
     Detail { key: String, title: String, text: Result<String, String> },
     /// An action in a dev tab finished: toast and reload that tab.
     DevDone(String, Tab),
+    CleanScan(Vec<crate::clean::Entry>),
+    CleanDone { freed: u64, errors: Vec<String> },
+    LogSources { slug: Option<String>, device: String, result: Result<Vec<(String, String)>, String> },
 }
 
 pub struct Hint {
@@ -316,6 +361,20 @@ pub struct App {
     pub forwards: std::collections::HashMap<(String, u16), crate::tunnel::Forwarding>,
     last_dev_refresh: Option<Instant>,
     dev_loading: Vec<Tab>,
+
+    /// Builds, tests, debug sessions and logs started in the Run tab.
+    pub procs: Vec<Proc>,
+    pub proc_pane: Pane,
+    /// (proc index, lines, finished) shown in the detail pane.
+    proc_shown: (usize, usize, bool),
+    pub clean_entries: Vec<crate::clean::Entry>,
+    pub clean_pane: Pane,
+    pub clean_marked: std::collections::HashSet<String>,
+    /// Only build output of projects untouched for this many days.
+    pub clean_min_age: u64,
+    pub clean_caches: bool,
+    pub clean_roots: Vec<PathBuf>,
+    pub clean_scanned: bool,
     /// The next load shows the spinner (user asked for it).
     dev_forced: bool,
 
@@ -394,6 +453,16 @@ impl App {
             forwards: std::collections::HashMap::new(),
             last_dev_refresh: None,
             dev_loading: Vec::new(),
+            procs: Vec::new(),
+            proc_pane: Pane::default(),
+            proc_shown: (usize::MAX, 0, false),
+            clean_entries: Vec::new(),
+            clean_pane: Pane::default(),
+            clean_marked: std::collections::HashSet::new(),
+            clean_min_age: 0,
+            clean_caches: false,
+            clean_roots: Vec::new(),
+            clean_scanned: false,
             dev_forced: false,
             modal: None,
             help: false,
@@ -648,7 +717,7 @@ impl App {
                     self.stashes = git::stashes(&repo)?;
                     self.stash_pane.set_len(self.stashes.len());
                 }
-                Tab::Server | Tab::Sync | Tab::Docker | Tab::Ports => {}
+                Tab::Server | Tab::Sync | Tab::Docker | Tab::Ports | Tab::Run | Tab::Clean => {}
             }
             Ok(())
         })();
@@ -701,6 +770,12 @@ impl App {
         if self.tab == Tab::Ports {
             return self.load_port_detail();
         }
+        if self.tab == Tab::Run {
+            return self.load_proc_detail(force);
+        }
+        if self.tab == Tab::Clean {
+            return self.load_clean_detail();
+        }
         let Some(repo) = self.repo.clone() else {
             self.detail = Detail::default();
             return;
@@ -734,7 +809,7 @@ impl App {
                 }
                 None => ("".into(), "Stash".into(), Ok(String::new())),
             },
-            Tab::Server | Tab::Sync | Tab::Docker | Tab::Ports => return,
+            Tab::Server | Tab::Sync | Tab::Docker | Tab::Ports | Tab::Run | Tab::Clean => return,
         };
         let same = key == self.detail.key;
         if same && !force {
@@ -1064,6 +1139,31 @@ impl App {
                     }
                 }
                 JobResult::Detail { key, title, text } => self.show_container_logs(key, title, text),
+                JobResult::CleanScan(list) => {
+                    self.clean_entries = list;
+                    self.clean_scanned = true;
+                    let keep: std::collections::HashSet<String> = self.clean_entries.iter().map(|e| e.label.clone()).collect();
+                    self.clean_marked.retain(|l| keep.contains(l));
+                    self.clean_pane.set_len(self.visible_clean().len());
+                    if self.tab == Tab::Clean {
+                        self.reload_detail(true);
+                    }
+                }
+                JobResult::CleanDone { freed, errors } => {
+                    if errors.is_empty() {
+                        self.toast(Level::Success, format!("{} freed", crate::sysinfo::human_bytes(freed)));
+                    } else {
+                        self.show_error(&format!("{} freed, but:\n{}", crate::sysinfo::human_bytes(freed), errors.join("\n")));
+                    }
+                    self.scan_clean();
+                }
+                JobResult::LogSources { slug, device, result } => match result {
+                    Ok(list) => {
+                        let items = list.into_iter().map(|(label, value)| PickItem::new(label, "", value)).collect();
+                        self.modal = Some(Modal::Pick { title: format!("Logs on {device}"), items, selected: 0, action: PickAction::LogSource { slug, device } });
+                    }
+                    Err(e) => self.toast(Level::Error, e),
+                },
                 JobResult::DevDone(msg, tab) => {
                     self.toast(Level::Success, msg);
                     self.dev_forced = true;
@@ -1112,6 +1212,16 @@ impl App {
                 }
             }
             dirty = true;
+        }
+        if self.tab == Tab::Run {
+            let shown = self.proc_state();
+            if shown != self.proc_shown {
+                self.load_proc_detail(false);
+                dirty = true;
+            }
+            if self.procs.iter().any(|p| p.running()) {
+                dirty = true;
+            }
         }
         if self.modal.is_none() && matches!(self.tab, Tab::Docker | Tab::Ports) && self.last_dev_refresh.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
             self.load_dev_tab(self.tab);
@@ -1180,6 +1290,8 @@ impl App {
             Tab::Sync => self.sync_key(key),
             Tab::Docker => self.docker_key(key),
             Tab::Ports => self.ports_key(key),
+            Tab::Run => self.run_key(key),
+            Tab::Clean => self.clean_key(key),
         }
     }
 
@@ -1191,6 +1303,13 @@ impl App {
         self.focus = Focus::List;
         if tab == Tab::Sync {
             self.refresh_sync(false);
+            self.reload_detail(true);
+        } else if tab == Tab::Run {
+            self.reload_detail(true);
+        } else if tab == Tab::Clean {
+            if !self.clean_scanned {
+                self.scan_clean();
+            }
             self.reload_detail(true);
         } else if matches!(tab, Tab::Docker | Tab::Ports) {
             self.load_dev_tab(tab);
@@ -1210,13 +1329,14 @@ impl App {
         match key.code {
             KeyCode::Char('q') => self.quit = true,
             KeyCode::Char('?') => self.help = true,
-            KeyCode::Char(c @ '1'..='9') => self.set_tab(TABS[(c as u8 - b'1') as usize]),
+            KeyCode::Char(c) if TAB_KEYS.contains(&c) => self.set_tab(TABS[TAB_KEYS.iter().position(|k| *k == c).unwrap_or(0)]),
             KeyCode::Char(']') => self.set_tab(TABS[(self.tab.index() + 1) % TABS.len()]),
             KeyCode::Char('[') => self.set_tab(TABS[(self.tab.index() + TABS.len() - 1) % TABS.len()]),
             KeyCode::Tab | KeyCode::BackTab => self.focus = if self.focus == Focus::List { Focus::Detail } else { Focus::List },
             KeyCode::Char('h') | KeyCode::Left if !shift => self.focus = Focus::List,
             KeyCode::Char('l') | KeyCode::Right if !shift => self.focus = Focus::Detail,
             KeyCode::Esc if self.focus == Focus::Detail => self.focus = Focus::List,
+            KeyCode::Char('R') if self.tab == Tab::Clean => self.scan_clean(),
             KeyCode::Char('R') if matches!(self.tab, Tab::Docker | Tab::Ports) => {
                 self.dev_forced = true;
                 self.load_dev_tab(self.tab);
@@ -1272,6 +1392,8 @@ impl App {
             Tab::Sync => ListId::Conflicts,
             Tab::Docker => ListId::Containers,
             Tab::Ports => ListId::Ports,
+            Tab::Run => ListId::Procs,
+            Tab::Clean => ListId::Clean,
         }
     }
 
@@ -1287,6 +1409,8 @@ impl App {
             ListId::Conflicts => &mut self.conflict_pane,
             ListId::Containers => &mut self.container_pane,
             ListId::Ports => &mut self.port_pane,
+            ListId::Procs => &mut self.proc_pane,
+            ListId::Clean => &mut self.clean_pane,
         }
     }
 
@@ -1550,6 +1674,40 @@ impl App {
             KeyCode::Char('c') => self.clone_selected(),
             KeyCode::Char('H') => self.handoff_selected(),
             KeyCode::Char('O') => self.pickup_here(),
+            KeyCode::Char('w') => self.device_command("wake", &["wake"], true),
+            KeyCode::Char('s') => {
+                if let Some(s) = self.selected_paired() {
+                    self.input("Send files", &format!("Files or folders for {} (space separated, ~ works)", s.name), "", InputAction::SendFiles { to: s.slug.unwrap_or_default() });
+                }
+            }
+            KeyCode::Char('v' | 'V') => {
+                let Some(d) = self.selected_paired() else { return };
+                let (slug, name, dir) = (d.slug.unwrap_or_default(), d.name, self.cwd.clone());
+                let to = key.code == KeyCode::Char('V');
+                self.spawn("clipboard", move || match clip_transfer(&dir, &slug, to) {
+                    Ok(n) if to => JobResult::Done { msg: format!("Clipboard ({n} characters) copied to {name}"), refresh: false },
+                    Ok(n) => JobResult::Done { msg: format!("Clipboard of {name} ({n} characters) copied here"), refresh: false },
+                    Err(e) => JobResult::Failed(e.to_string()),
+                });
+            }
+            KeyCode::Char('C') => {
+                self.reload_config();
+                let on = !self.cfg.clipboard.sync;
+                self.device_command("clipboard", &["clip", "--sync", if on { "on" } else { "off" }], false);
+            }
+            KeyCode::Char('m') => self.device_command("mirror", &["mirror", "add"], true),
+            KeyCode::Char('M') => self.device_command("mirror", &["mirror", "update"], false),
+            KeyCode::Char('x') => {
+                if let Some(s) = self.selected_paired() {
+                    let exe = util::self_exe().to_string_lossy().to_string();
+                    self.pending = Some(Effect::Command { dir: self.cwd.clone(), args: vec![exe, "shell".into(), "--on".into(), s.slug.unwrap_or_default()], refresh: false });
+                }
+            }
+            KeyCode::Char('a') => {
+                if let Some(s) = self.selected_paired() {
+                    self.open_shares(&s.id, &s.name, 0);
+                }
+            }
             KeyCode::Char('L') => {
                 if let Some(s) = self.selected_server().filter(|s| !s.local).cloned() {
                     self.input("Login", &format!("Token for {}", s.name), "", InputAction::Login { url: s.url });
@@ -1718,8 +1876,409 @@ impl App {
                 copy_to_clipboard(&c.id);
                 self.toast(Level::Info, "Container id copied");
             }
+            KeyCode::Char('S' | 'U' | 'X') if c.project.is_empty() => self.toast(Level::Info, format!("{} is not part of a compose project", c.name)),
+            KeyCode::Char('S') => {
+                let running = self.containers.iter().any(|o| o.project == c.project && o.device == c.device && o.running());
+                if running {
+                    self.compose_action(&c, &["stop"], "Stopped");
+                } else {
+                    self.compose_action(&c, &["start"], "Started");
+                }
+            }
+            KeyCode::Char('U') => {
+                // `up` needs the compose files – they live where the engine runs.
+                let files: Vec<&str> = c.compose_files.split(',').filter(|f| !f.is_empty()).collect();
+                if c.host.is_some() || files.is_empty() || !files.iter().all(|f| Path::new(f).is_file()) {
+                    return self.toast(Level::Info, format!("Compose files of {} are not on this device – use devcmd compose --on <device> up -d in the project", c.project));
+                }
+                let mut args: Vec<String> = Vec::new();
+                for f in files {
+                    args.extend(["-f".to_string(), f.to_string()]);
+                }
+                args.extend(["up".to_string(), "-d".to_string()]);
+                let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                self.compose_action(&c, &refs, "Started");
+            }
+            KeyCode::Char('X') => self.confirm("Compose down", &format!("Stop and remove all containers and networks of {} on {}? Volumes are kept.", c.project, c.device), ConfirmAction::ComposeDown(Box::new(c)), true),
             _ => {}
         }
+    }
+
+    fn compose_action(&mut self, c: &Container, args: &[&str], done: &'static str) {
+        let mut cmd = c.docker();
+        cmd.args(["compose", "-p", &c.project]).args(args);
+        if !c.compose_dir.is_empty() && c.host.is_none() && Path::new(&c.compose_dir).is_dir() {
+            cmd.current_dir(&c.compose_dir);
+        }
+        let project = c.project.clone();
+        self.spawn("compose", move || match devtabs::output_timeout(cmd, Duration::from_secs(300)) {
+            Ok(_) => JobResult::DevDone(format!("{done} {project}"), Tab::Docker),
+            Err(e) => JobResult::Failed(format!("{project}: {e}")),
+        });
+    }
+
+    // ------------------------------------------------------------ devices
+
+    fn selected_paired(&mut self) -> Option<ServerEntry> {
+        let s = self.selected_server().cloned();
+        match s {
+            Some(s) if s.paired() => Some(s),
+            Some(s) if s.local => {
+                self.toast(Level::Info, "Select another device");
+                None
+            }
+            _ => {
+                self.toast(Level::Info, "Select a paired device");
+                None
+            }
+        }
+    }
+
+    /// `devcmd <args> [<device>]` in the background, for the selected device.
+    fn device_command(&mut self, label: &str, args: &[&str], with_device: bool) {
+        let mut args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        if with_device {
+            let Some(s) = self.selected_paired() else { return };
+            args.push(s.slug.unwrap_or_default());
+        }
+        let dir = self.cwd.clone();
+        self.spawn(label, move || {
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            match run_self(&dir, &refs) {
+                Ok(msg) => JobResult::Done { msg: if msg.is_empty() { "Done".into() } else { msg }, refresh: true },
+                Err(e) => JobResult::Failed(e.to_string()),
+            }
+        });
+    }
+
+    fn open_shares(&mut self, peer_id: &str, name: &str, selected: usize) {
+        use crate::config::ShareKind as K;
+        let notes = [
+            (K::Builds, "build, test, run and remote commands here"),
+            (K::Docker, "the Docker engine (equals root access)"),
+            (K::Ports, "services on localhost here, debugging"),
+            (K::Logs, "devcmd, container and service logs"),
+            (K::Shell, "a shell as your user"),
+            (K::Files, "send files into the download folder"),
+            (K::Clipboard, "read and set the clipboard"),
+        ];
+        let items = notes
+            .iter()
+            .map(|(k, note)| PickItem { label: k.name().to_string(), detail: note.to_string(), value: k.name().to_string(), on: Some(self.cfg.allows(*k, peer_id)) })
+            .collect();
+        self.modal = Some(Modal::Pick { title: format!("What {name} may use on this device"), items, selected, action: PickAction::Shares { peer_id: peer_id.to_string() } });
+    }
+
+    fn pick_chosen(&mut self) {
+        let Some(Modal::Pick { items, selected, action, title }) = self.modal.take() else { return };
+        let Some(item) = items.get(selected) else { return };
+        let value = item.value.clone();
+        match action {
+            PickAction::Run(kind) => self.start_run(kind, &value),
+            PickAction::LogDevice => {
+                let (slug, device) = if value.is_empty() { (None, self.cfg.device_name()) } else { (Some(value.clone()), self.cfg.peer(&value).map(|p| p.name.clone()).unwrap_or(value)) };
+                let cfg = self.cfg.clone();
+                self.spawn("logs", move || {
+                    let result = devtabs::log_sources(&cfg, slug.as_deref());
+                    JobResult::LogSources { slug, device, result }
+                });
+            }
+            PickAction::LogSource { slug, device } => {
+                let mut args = vec!["logs".to_string(), value.clone(), "-f".into(), "-n".into(), "300".into()];
+                if let Some(s) = &slug {
+                    args.extend(["--on".to_string(), s.clone()]);
+                }
+                self.add_proc(ProcKind::Logs, format!("{} · {}", device, value.trim_start_matches("docker:")), &args);
+            }
+            PickAction::Shares { peer_id } => {
+                let Some(kind) = crate::config::ShareKind::ALL.iter().copied().find(|k| k.name() == value) else { return };
+                self.reload_config();
+                let on = !self.cfg.allows(kind, &peer_id);
+                let (all_on, devices) = self.cfg.share(kind);
+                if !on && all_on && devices.is_empty() {
+                    // Shared with every device: keep the others, drop this one.
+                    let others: Vec<String> = self.cfg.peers.iter().map(|p| p.id.clone()).filter(|id| *id != peer_id).collect();
+                    self.cfg.set_share(kind, false, &[]);
+                    if !others.is_empty() {
+                        self.cfg.set_share(kind, true, &others);
+                    }
+                } else {
+                    self.cfg.set_share(kind, on, std::slice::from_ref(&peer_id));
+                }
+                if let Err(e) = self.cfg.save() {
+                    self.toast(Level::Error, e.to_string());
+                }
+                let name = title.trim_start_matches("What ").split(" may use").next().unwrap_or("").to_string();
+                self.open_shares(&peer_id, &name, selected);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ run tab
+
+    fn run_dir(&self) -> PathBuf {
+        self.repo.clone().unwrap_or_else(|| self.cwd.clone())
+    }
+
+    fn add_proc(&mut self, kind: ProcKind, title: String, args: &[String]) {
+        match Proc::start(kind, title, &self.run_dir(), args) {
+            Ok(p) => {
+                self.procs.push(p);
+                self.proc_pane.set_len(self.procs.len());
+                self.proc_pane.select(self.procs.len() - 1);
+                self.set_tab(Tab::Run);
+                self.proc_shown = (usize::MAX, 0, false);
+                self.reload_detail(true);
+            }
+            Err(e) => self.toast(Level::Error, e),
+        }
+    }
+
+    /// Device picker for build/test/debug.
+    fn pick_run_device(&mut self, kind: ProcKind) {
+        let mut items = Vec::new();
+        if kind != ProcKind::Debug {
+            items.push(PickItem::new("default", "the only build device, or this one", ""));
+        }
+        for p in &self.cfg.peers {
+            items.push(PickItem::new(p.name.clone(), if p.addr.is_empty() { "offline?" } else { "" }, p.slug.clone()));
+        }
+        if kind != ProcKind::Debug {
+            items.push(PickItem::new("all", "this device and every build device at once", "all"));
+        }
+        if items.is_empty() {
+            return self.toast(Level::Info, "Pair a device first (Devices tab, p)");
+        }
+        let what = self.repo_name.clone();
+        self.modal = Some(Modal::Pick { title: format!("{} {what} on …", kind.label()), items, selected: 0, action: PickAction::Run(kind) });
+    }
+
+    fn start_run(&mut self, kind: ProcKind, device: &str) {
+        let mut args = vec![kind.label().to_string()];
+        if !device.is_empty() {
+            args.extend(["--on".to_string(), device.to_string()]);
+        }
+        if kind == ProcKind::Debug {
+            args.push("--vscode".into());
+        }
+        let on = if device.is_empty() { "default".to_string() } else { self.cfg.peer(device).map(|p| p.name.clone()).unwrap_or_else(|| device.to_string()) };
+        self.add_proc(kind, format!("{} · {on}", self.repo_name), &args);
+    }
+
+    fn pick_log_device(&mut self) {
+        let mut items = vec![PickItem::new(format!("{} (this device)", self.cfg.device_name()), "", "")];
+        for p in &self.cfg.peers {
+            items.push(PickItem::new(p.name.clone(), "needs `devcmd allow logs` there", p.slug.clone()));
+        }
+        self.modal = Some(Modal::Pick { title: "Read logs on …".into(), items, selected: 0, action: PickAction::LogDevice });
+    }
+
+    fn proc_state(&self) -> (usize, usize, bool) {
+        let i = self.proc_pane.selected();
+        match self.procs.get(i) {
+            Some(p) => (i, p.len(), p.running()),
+            None => (usize::MAX, 0, false),
+        }
+    }
+
+    fn load_proc_detail(&mut self, force: bool) {
+        let state = self.proc_state();
+        if state == self.proc_shown && !force {
+            return;
+        }
+        let new_proc = state.0 != self.proc_shown.0;
+        self.proc_shown = state;
+        let Some(p) = self.procs.get(state.0) else {
+            let lines = vec![
+                Line::styled("Nothing started yet.", theme::subtle()),
+                Line::raw(""),
+                Line::styled("b build · t test · d debug – on a device of your choice, or all", theme::subtle()),
+                Line::styled("L logs of the devcmd service, containers or services, here or there", theme::subtle()),
+            ];
+            self.detail = Detail { title: "Output".into(), lines, height: self.detail.height, ..Default::default() };
+            return;
+        };
+        let at_end = new_proc || self.detail.scroll + self.detail.height + 1 >= self.detail.lines.len();
+        let lines: Vec<Line<'static>> = p.lines.lock().map(|l| l.iter().map(|t| output_line(t)).collect()).unwrap_or_default();
+        let title = format!("{} · {}", p.kind.label(), p.title);
+        let scroll = if new_proc { 0 } else { self.detail.scroll };
+        self.detail = Detail { key: format!("proc{}", state.0), title, lines, scroll, height: self.detail.height, ..Default::default() };
+        self.detail.scroll_by(if at_end { isize::MAX / 2 } else { 0 });
+    }
+
+    fn run_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Char('b') => return self.pick_run_device(ProcKind::Build),
+            KeyCode::Char('t') => return self.pick_run_device(ProcKind::Test),
+            KeyCode::Char('d') => return self.pick_run_device(ProcKind::Debug),
+            KeyCode::Char('L') => return self.pick_log_device(),
+            _ => {}
+        }
+        let i = self.proc_pane.selected();
+        if i >= self.procs.len() {
+            return;
+        }
+        match key.code {
+            KeyCode::Char('x') => {
+                self.procs[i].stop();
+                self.toast(Level::Info, "Stopping … (x again kills it)");
+            }
+            KeyCode::Char('D') => {
+                self.procs.remove(i);
+                self.proc_pane.set_len(self.procs.len());
+                self.proc_shown = (usize::MAX, 0, false);
+                self.reload_detail(true);
+            }
+            KeyCode::Char('r') => {
+                // Run the same again.
+                let p = &self.procs[i];
+                let (kind, title) = (p.kind, p.title.clone());
+                let args: Vec<String> = p.lines.lock().ok().and_then(|l| l.first().cloned()).map(|c| shell_words(c.trim_start_matches("$ devcmd "))).unwrap_or_default();
+                if !args.is_empty() {
+                    self.add_proc(kind, title, &args);
+                }
+            }
+            KeyCode::Enter => {
+                self.focus = Focus::Detail;
+                self.detail.scroll_by(isize::MAX / 2);
+            }
+            _ => {}
+        }
+    }
+
+    // ------------------------------------------------------------ clean tab
+
+    fn scan_clean(&mut self) {
+        if self.clean_roots.is_empty() {
+            self.clean_roots = devtabs::clean_roots(&self.cfg, &self.cwd);
+        }
+        let roots = self.clean_roots.clone();
+        let caches = self.clean_caches;
+        self.spawn("scanning", move || JobResult::CleanScan(crate::clean::entries(&roots, caches)));
+    }
+
+    pub fn visible_clean(&self) -> Vec<&crate::clean::Entry> {
+        self.clean_entries.iter().filter(|e| e.age.is_none_or(|a| a >= self.clean_min_age)).collect()
+    }
+
+    fn load_clean_detail(&mut self) {
+        use crate::sysinfo::human_bytes;
+        let visible = self.visible_clean();
+        let total: u64 = visible.iter().map(|e| e.size).sum();
+        let marked: Vec<&&crate::clean::Entry> = visible.iter().filter(|e| self.clean_marked.contains(&e.label)).collect();
+        let marked_size: u64 = marked.iter().map(|e| e.size).sum();
+        let label = |k: &str, v: String, c| Line::from(vec![Span::styled(format!("{k:<13}"), theme::subtle()), Span::styled(v, ratatui::style::Style::new().fg(c))]);
+        let stats = crate::sysinfo::stats();
+        let mut lines = vec![label("Disk free", if stats.disk_free > 0 { human_bytes(stats.disk_free) } else { "?".into() }, if stats.disk_free > 0 && stats.disk_free < 10_000_000_000 { theme::RED } else { theme::GREEN })];
+        lines.push(label("Found", format!("{} in {} folder(s)", human_bytes(total), visible.len()), theme::TEXT));
+        if !marked.is_empty() {
+            lines.push(label("Marked", format!("{} in {} – D deletes", human_bytes(marked_size), marked.len()), theme::PEACH));
+        }
+        lines.push(label("Older than", if self.clean_min_age == 0 { "any age (o changes)".into() } else { format!("{} days (o changes)", self.clean_min_age) }, theme::TEXT));
+        lines.push(Line::raw(""));
+        lines.push(Line::styled("Folders", theme::bold(theme::MAUVE)));
+        for r in &self.clean_roots {
+            lines.push(Line::raw(format!("  {}", r.display())));
+        }
+        lines.push(Line::raw(""));
+        let c = &self.cfg.clean;
+        if c.auto {
+            lines.push(label("Automatic", format!("on – projects untouched for {} days, every 6 hours", c.older_than_days.unwrap_or(30)), theme::GREEN));
+            for p in &c.paths {
+                lines.push(Line::raw(format!("  {}", p.display())));
+            }
+        } else {
+            lines.push(label("Automatic", "off – A turns it on for the folders above".into(), theme::SUBTLE));
+        }
+        if let Some(e) = self.visible_clean().get(self.clean_pane.selected()) {
+            lines.push(Line::raw(""));
+            lines.push(Line::styled("Selected", theme::bold(theme::MAUVE)));
+            lines.push(label("What", format!("{} · {}", e.kind, e.label), theme::TEXT));
+            lines.push(label("Size", human_bytes(e.size), theme::TEXT));
+            if let Some(a) = e.age {
+                lines.push(label("Untouched", format!("{a} days"), theme::TEXT));
+            }
+            if let crate::clean::Clear::Dir(p) = &e.clear {
+                lines.push(label("Path", p.display().to_string(), theme::SUBTLE));
+            }
+        }
+        lines.push(Line::raw(""));
+        lines.push(Line::styled("Everything listed is rebuilt or reinstalled when needed.", theme::subtle()));
+        self.detail = Detail { title: "Disk".into(), lines, height: self.detail.height, ..Default::default() };
+    }
+
+    fn clean_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Char('r') => return self.scan_clean(),
+            KeyCode::Char('o') => {
+                self.clean_min_age = match self.clean_min_age {
+                    0 => 30,
+                    30 => 90,
+                    90 => 180,
+                    _ => 0,
+                };
+                self.clean_pane.set_len(self.visible_clean().len());
+            }
+            KeyCode::Char('c') => {
+                self.clean_caches = !self.clean_caches;
+                return self.scan_clean();
+            }
+            KeyCode::Char('p') => return self.input("Add folder", "Folder with projects to scan", "~/", InputAction::CleanPath),
+            KeyCode::Char('A') => {
+                let roots: Vec<String> = self.clean_roots.iter().map(|r| r.display().to_string()).collect();
+                let days = if self.clean_min_age > 0 { self.clean_min_age } else { self.cfg.clean.older_than_days.unwrap_or(30) as u64 };
+                let on = !self.cfg.clean.auto;
+                let dir = self.cwd.clone();
+                self.spawn("clean", move || {
+                    let mut last = Ok(String::new());
+                    if on {
+                        for r in &roots {
+                            last = run_self(&dir, &["clean", "--auto", "on", r, "--older-than", &days.to_string()]);
+                            if last.is_err() {
+                                break;
+                            }
+                        }
+                    } else {
+                        last = run_self(&dir, &["clean", "--auto", "off"]);
+                    }
+                    match last {
+                        Ok(_) if on => JobResult::Done { msg: format!("Automatic cleanup on ({days} days)"), refresh: true },
+                        Ok(_) => JobResult::Done { msg: "Automatic cleanup off".into(), refresh: true },
+                        Err(e) => JobResult::Failed(e.to_string()),
+                    }
+                });
+            }
+            KeyCode::Char(' ') => {
+                if let Some(label) = self.visible_clean().get(self.clean_pane.selected()).map(|e| e.label.clone()) {
+                    if !self.clean_marked.remove(&label) {
+                        self.clean_marked.insert(label);
+                    }
+                    self.move_selection(ListId::Clean, 1);
+                }
+            }
+            KeyCode::Char('a') => {
+                let labels: Vec<String> = self.visible_clean().iter().filter(|e| e.age.is_some()).map(|e| e.label.clone()).collect();
+                if labels.iter().all(|l| self.clean_marked.contains(l)) {
+                    self.clean_marked.clear();
+                } else {
+                    self.clean_marked.extend(labels);
+                }
+            }
+            KeyCode::Char('D') => {
+                let mut list: Vec<crate::clean::Entry> = self.visible_clean().into_iter().filter(|e| self.clean_marked.contains(&e.label)).cloned().collect();
+                if list.is_empty() {
+                    list.extend(self.visible_clean().get(self.clean_pane.selected()).map(|e| (*e).clone()));
+                }
+                if list.is_empty() {
+                    return;
+                }
+                let size: u64 = list.iter().map(|e| e.size).sum();
+                let what = if list.len() == 1 { list[0].label.clone() } else { format!("{} folders/caches", list.len()) };
+                self.confirm("Delete build output", &format!("Delete {what} ({})? It is rebuilt or reinstalled when needed.", crate::sysinfo::human_bytes(size)), ConfirmAction::CleanDelete(list), true);
+            }
+            _ => {}
+        }
+        self.reload_detail(true);
     }
 
     /// URL of `row` on this device, forwarding remote ports first.
@@ -1850,6 +2409,15 @@ impl App {
                 KeyCode::Up | KeyCode::Char('k') => *scroll = scroll.saturating_sub(1),
                 _ => self.modal = None,
             },
+            Modal::Pick { items, selected, .. } => match key.code {
+                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(items.len().saturating_sub(1)),
+                KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
+                KeyCode::Home | KeyCode::Char('g') => *selected = 0,
+                KeyCode::End | KeyCode::Char('G') => *selected = items.len().saturating_sub(1),
+                KeyCode::Enter | KeyCode::Char(' ') => self.pick_chosen(),
+                KeyCode::Esc | KeyCode::Char('q') => self.modal = None,
+                _ => {}
+            },
             Modal::Pairing { .. } => {
                 if matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) {
                     crate::peers::cancel_pairing();
@@ -1935,6 +2503,32 @@ impl App {
     fn run_input(&mut self, action: InputAction, value: String) {
         let repo = self.repo.clone();
         match action {
+            InputAction::SendFiles { .. } | InputAction::CleanPath if value.is_empty() => {}
+            InputAction::SendFiles { to } => {
+                let paths: Vec<String> = shell_words(&value).into_iter().map(|p| util::expand_tilde(&p)).collect();
+                let dir = self.cwd.clone();
+                self.spawn("send", move || {
+                    let mut args = vec!["send".to_string()];
+                    args.extend(paths);
+                    args.extend(["--to".to_string(), to]);
+                    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                    match run_self(&dir, &refs) {
+                        Ok(msg) => JobResult::Done { msg: if msg.is_empty() { "Sent".into() } else { msg }, refresh: false },
+                        Err(e) => JobResult::Failed(e.to_string()),
+                    }
+                });
+            }
+            InputAction::CleanPath => {
+                let p = PathBuf::from(util::expand_tilde(&value));
+                if !p.is_dir() {
+                    return self.toast(Level::Error, format!("{} is not a folder", p.display()));
+                }
+                let p = p.canonicalize().unwrap_or(p);
+                if !self.clean_roots.contains(&p) {
+                    self.clean_roots.push(p);
+                }
+                self.scan_clean();
+            }
             InputAction::NewBranch | InputAction::BranchAt(_) if value.is_empty() => {}
             InputAction::NewBranch => {
                 let Some(repo) = repo else { return };
@@ -2035,6 +2629,24 @@ impl App {
         if let ConfirmAction::RemoveContainer(c) = action {
             return self.container_action(&c, &["rm", "--force"], "Removed");
         }
+        if let ConfirmAction::ComposeDown(c) = action {
+            return self.compose_action(&c, &["down"], "Took down");
+        }
+        if let ConfirmAction::CleanDelete(list) = action {
+            self.clean_marked.clear();
+            self.spawn("clean", move || {
+                let mut freed = 0;
+                let mut errors = Vec::new();
+                for e in &list {
+                    match crate::clean::delete(e) {
+                        Ok(n) => freed += n,
+                        Err(err) => errors.push(format!("{err:#}")),
+                    }
+                }
+                JobResult::CleanDone { freed, errors }
+            });
+            return;
+        }
         if let ConfirmAction::Unpair { id, name } = &action {
             match crate::peers::unpair(id) {
                 Ok(_) => self.toast(Level::Success, format!("{name} is no longer paired")),
@@ -2115,7 +2727,7 @@ impl App {
                 let res = git::run_verbose(&repo, &["revert", "--no-edit", &h]);
                 self.report(res, &format!("Reverted {h}"));
             }
-            ConfirmAction::GitInit | ConfirmAction::TakeOther(_) | ConfirmAction::Unpair { .. } | ConfirmAction::RemoveContainer(_) => unreachable!(),
+            ConfirmAction::GitInit | ConfirmAction::TakeOther(_) | ConfirmAction::Unpair { .. } | ConfirmAction::RemoveContainer(_) | ConfirmAction::ComposeDown(_) | ConfirmAction::CleanDelete(_) => unreachable!(),
         }
     }
 
@@ -2242,7 +2854,24 @@ impl App {
                 hint("r", "restart", KeyCode::Char('r')),
                 hint("e", "shell", KeyCode::Char('e')),
                 hint("D", "remove", KeyCode::Char('D')),
-                hint("y", "copy id", KeyCode::Char('y')),
+                hint("S/U/X", "compose stop·start/up/down", KeyCode::Char('S')),
+            ],
+            Tab::Run => vec![
+                hint("b", "build", KeyCode::Char('b')),
+                hint("t", "test", KeyCode::Char('t')),
+                hint("d", "debug", KeyCode::Char('d')),
+                hint("L", "logs", KeyCode::Char('L')),
+                hint("x", "stop", KeyCode::Char('x')),
+                hint("D", "remove", KeyCode::Char('D')),
+            ],
+            Tab::Clean => vec![
+                hint("␣", "mark", KeyCode::Char(' ')),
+                hint("a", "mark all", KeyCode::Char('a')),
+                hint("D", "delete", KeyCode::Char('D')),
+                hint("o", "older than", KeyCode::Char('o')),
+                hint("c", if self.clean_caches { "hide caches" } else { "caches" }, KeyCode::Char('c')),
+                hint("A", if self.cfg.clean.auto { "auto off" } else { "auto on" }, KeyCode::Char('A')),
+                hint("p", "add folder", KeyCode::Char('p')),
             ],
             Tab::Ports => vec![
                 hint("⏎", "open", KeyCode::Enter),
@@ -2258,6 +2887,11 @@ impl App {
                 hint("c", "clone", KeyCode::Char('c')),
                 hint("H", "hand off", KeyCode::Char('H')),
                 hint("O", "pick up", KeyCode::Char('O')),
+                hint("s", "send files", KeyCode::Char('s')),
+                hint("v/V", "clipboard ←/→", KeyCode::Char('v')),
+                hint("x", "shell", KeyCode::Char('x')),
+                hint("w", "wake", KeyCode::Char('w')),
+                hint("a", "access", KeyCode::Char('a')),
                 hint("u", "unpair", KeyCode::Char('u')),
                 hint("r", "rescan", KeyCode::Char('r')),
             ],
@@ -2269,10 +2903,91 @@ impl App {
     }
 }
 
+/// `devcmd clip --to/--from`: the clipboard goes through stdin/stdout
+/// (devcmd reads/writes those when they are not a terminal). Characters moved.
+fn clip_transfer(dir: &Path, slug: &str, to: bool) -> Result<usize> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(util::self_exe());
+    cmd.args(["clip", if to { "--to" } else { "--from" }, slug]).current_dir(dir).env("NO_COLOR", "1").stdout(Stdio::piped()).stderr(Stdio::piped());
+    let text = if to { crate::transfer::get_clipboard()? } else { String::new() };
+    if to && text.is_empty() {
+        anyhow::bail!("the clipboard is empty");
+    }
+    cmd.stdin(if to { Stdio::piped() } else { Stdio::null() });
+    let mut child = cmd.spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(text.as_bytes())?;
+    }
+    let out = child.wait_with_output()?;
+    if !out.status.success() {
+        let err = util::strip_ansi(&String::from_utf8_lossy(&out.stderr));
+        anyhow::bail!("{}", err.trim().trim_start_matches("error:").trim());
+    }
+    if to {
+        return Ok(text.chars().count());
+    }
+    let got = String::from_utf8_lossy(&out.stdout).to_string();
+    crate::transfer::set_clipboard(&got)?;
+    Ok(got.chars().count())
+}
+
+/// A line of command output, coloured by what it says.
+fn output_line(t: &str) -> Line<'static> {
+    let s = t.trim_start();
+    let color = if s.starts_with('✓') || s.starts_with("ok") {
+        theme::GREEN
+    } else if s.starts_with('✗') || s.starts_with("error") || s.starts_with("FAIL") || s.contains("panicked") {
+        theme::RED
+    } else if s.starts_with('!') || s.starts_with("warning") {
+        theme::YELLOW
+    } else if s.starts_with('$') || s.starts_with('▶') || s.starts_with('●') || s.starts_with('■') {
+        theme::ACCENT
+    } else {
+        theme::TEXT
+    };
+    Line::styled(t.to_string(), ratatui::style::Style::new().fg(color))
+}
+
+/// Splits "a 'b c' d" like a shell (quotes, backslashes).
+fn shell_words(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut any = false;
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), c) => cur.push(c),
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                any = true;
+            }
+            (None, '\\') => {
+                if let Some(n) = chars.next() {
+                    cur.push(n);
+                    any = true;
+                }
+            }
+            (None, c) if c.is_whitespace() => {
+                if any || !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                    any = false;
+                }
+            }
+            (None, c) => cur.push(c),
+        }
+    }
+    if any || !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
 /// Runs this devcmd binary in `dir`; output without colors.
 fn run_self(dir: &Path, args: &[&str]) -> Result<String> {
-    let exe = std::env::current_exe()?;
-    let out = std::process::Command::new(exe).args(args).current_dir(dir).env("NO_COLOR", "1").stdin(std::process::Stdio::null()).output()?;
+    let out = std::process::Command::new(util::self_exe()).args(args).current_dir(dir).env("NO_COLOR", "1").stdin(std::process::Stdio::null()).output()?;
     let strip = |b: &[u8]| util::strip_ansi(&String::from_utf8_lossy(b));
     if out.status.success() {
         // The first line says what happened ("✓ Handed off …").
@@ -2351,5 +3066,14 @@ fn device_base(cfg: &crate::config::Config, s: &ServerEntry) -> String {
         Some(slug) => format!("{}{slug}", crate::peers::SCHEME),
         None if s.local => cfg.self_url(),
         None => s.url.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn shell_words() {
+        assert_eq!(super::shell_words(r#"a 'b c' "d e" f\ g ''"#), vec!["a", "b c", "d e", "f g", ""]);
+        assert_eq!(super::shell_words("  build --on mac  "), vec!["build", "--on", "mac"]);
     }
 }

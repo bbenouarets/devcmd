@@ -1,9 +1,11 @@
 //! Data of the Docker and Ports tabs: containers of this device and of
 //! connected Docker engines, and the listening ports of all devices.
 
-use std::path::PathBuf;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::config::Config;
 use crate::ports::Listener;
@@ -21,6 +23,11 @@ pub struct Container {
     pub state: String,
     pub status: String,
     pub ports: String,
+    /// Compose project (label com.docker.compose.project); empty if none.
+    pub project: String,
+    /// Compose files of the project (for `up`), as seen by its engine.
+    pub compose_files: String,
+    pub compose_dir: String,
 }
 
 impl Container {
@@ -65,6 +72,11 @@ pub fn output_timeout(mut cmd: Command, timeout: Duration) -> Result<String, Str
     }
 }
 
+/// Value of `key` in docker's "a=1,b=2" label list.
+fn label(labels: &str, key: &str) -> String {
+    labels.split(',').find_map(|kv| kv.strip_prefix(key).and_then(|r| r.strip_prefix('='))).unwrap_or_default().to_string()
+}
+
 fn parse_ps(out: &str, device: &str, host: Option<&PathBuf>) -> Vec<Container> {
     out.lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
@@ -79,6 +91,9 @@ fn parse_ps(out: &str, device: &str, host: Option<&PathBuf>) -> Vec<Container> {
                 state: s("State").to_lowercase(),
                 status: s("Status"),
                 ports: s("Ports"),
+                project: label(&s("Labels"), "com.docker.compose.project"),
+                compose_files: label(&s("Labels"), "com.docker.compose.project.config_files"),
+                compose_dir: label(&s("Labels"), "com.docker.compose.project.working_dir"),
             }
         })
         .collect()
@@ -120,7 +135,8 @@ pub fn containers(cfg: &Config) -> (Vec<Container>, Vec<String>) {
     for ((name, _), r) in engines.iter().zip(results) {
         match r {
             Ok(mut list) => {
-                list.sort_by(|a, b| b.running().cmp(&a.running()).then(a.name.cmp(&b.name)));
+                // Compose projects together, loose containers last.
+                list.sort_by(|a, b| a.project.is_empty().cmp(&b.project.is_empty()).then(a.project.cmp(&b.project)).then(b.running().cmp(&a.running())).then(a.name.cmp(&b.name)));
                 all.extend(list);
             }
             Err(e) => errors.push(format!("{name}: {e}")),
@@ -194,6 +210,175 @@ pub fn ports(cfg: &Config) -> (Vec<PortRow>, Vec<String>) {
     (rows, errors)
 }
 
+// ---------------------------------------------------------------- Run tab
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcKind {
+    Build,
+    Test,
+    Debug,
+    Logs,
+}
+
+impl ProcKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            ProcKind::Build => "build",
+            ProcKind::Test => "test",
+            ProcKind::Debug => "debug",
+            ProcKind::Logs => "logs",
+        }
+    }
+}
+
+/// A devcmd command started from the TUI, with its output.
+pub struct Proc {
+    pub kind: ProcKind,
+    pub title: String,
+    pub lines: Arc<Mutex<Vec<String>>>,
+    /// Set once it ended: the exit code (None: killed by a signal).
+    pub exit: Arc<Mutex<Option<Option<i32>>>>,
+    pid: u32,
+    pub started: Instant,
+    pub ended: Arc<Mutex<Option<Instant>>>,
+    stops: u8,
+}
+
+const MAX_LINES: usize = 20_000;
+
+impl Proc {
+    /// Runs this devcmd binary with `args` in `dir`, in its own process group.
+    pub fn start(kind: ProcKind, title: String, dir: &Path, args: &[String]) -> Result<Proc, String> {
+        use std::os::unix::process::CommandExt;
+        let mut child = Command::new(crate::util::self_exe())
+            .args(args)
+            .current_dir(dir)
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let lines = Arc::new(Mutex::new(vec![format!("$ devcmd {}", args.join(" "))]));
+        let exit = Arc::new(Mutex::new(None));
+        let ended = Arc::new(Mutex::new(None));
+        for stream in [child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>)].into_iter().flatten() {
+            let lines = lines.clone();
+            std::thread::spawn(move || {
+                for chunk in BufReader::new(stream).split(b'\n').map_while(|r| r.ok()) {
+                    let text = String::from_utf8_lossy(&chunk);
+                    // Progress lines redraw with \r: keep what is shown last.
+                    let last = text.rsplit('\r').find(|p| !p.trim().is_empty()).unwrap_or("");
+                    let line = crate::util::strip_ansi(last).replace('\t', "    ");
+                    if let Ok(mut l) = lines.lock() {
+                        l.push(line);
+                        if l.len() > MAX_LINES {
+                            l.drain(..MAX_LINES / 10);
+                        }
+                    }
+                }
+            });
+        }
+        let pid = child.id();
+        let (e2, d2, l2) = (exit.clone(), ended.clone(), lines.clone());
+        std::thread::spawn(move || {
+            let status = child.wait();
+            let code = status.as_ref().ok().and_then(|s| s.code());
+            // Let the readers drain first.
+            std::thread::sleep(Duration::from_millis(150));
+            if let Ok(mut l) = l2.lock() {
+                l.push(match code {
+                    Some(0) => "✓ done".into(),
+                    Some(c) => format!("✗ exit code {c}"),
+                    None => "■ stopped".into(),
+                });
+            }
+            *d2.lock().unwrap() = Some(Instant::now());
+            *e2.lock().unwrap() = Some(code);
+        });
+        Ok(Proc { kind, title, lines, exit, pid, started: Instant::now(), ended, stops: 0 })
+    }
+
+    pub fn running(&self) -> bool {
+        self.exit.lock().map(|e| e.is_none()).unwrap_or(false)
+    }
+
+    pub fn exit_code(&self) -> Option<Option<i32>> {
+        *self.exit.lock().unwrap()
+    }
+
+    pub fn len(&self) -> usize {
+        self.lines.lock().map(|l| l.len()).unwrap_or(0)
+    }
+
+    pub fn elapsed(&self) -> Duration {
+        self.ended.lock().ok().and_then(|e| *e).unwrap_or_else(Instant::now).duration_since(self.started)
+    }
+
+    /// Ctrl-C to the whole group (stops the remote job too); again: kill.
+    pub fn stop(&mut self) {
+        if !self.running() {
+            return;
+        }
+        let sig = if self.stops == 0 { libc::SIGINT } else { libc::SIGKILL };
+        self.stops += 1;
+        // SAFETY: plain kill(2) on our own child's process group.
+        unsafe {
+            libc::kill(-(self.pid as i32), sig);
+        }
+    }
+}
+
+impl Drop for Proc {
+    fn drop(&mut self) {
+        if self.running() {
+            // SAFETY: see stop().
+            unsafe {
+                libc::kill(-(self.pid as i32), libc::SIGTERM);
+            }
+        }
+    }
+}
+
+/// Log sources of a device: (label, source argument).
+pub fn log_sources(cfg: &Config, slug: Option<&str>) -> Result<Vec<(String, String)>, String> {
+    let s: crate::logs::Sources = match slug {
+        None => crate::logs::list_sources(),
+        Some(slug) => {
+            let p = cfg.peer(slug).ok_or("not paired")?;
+            let (status, body) = crate::server::http("GET", &crate::peers::endpoint(cfg, Some(p)), "/api/logs/sources", None, Duration::from_secs(10)).map_err(|_| format!("{} is not reachable", p.name))?;
+            match status {
+                200 => serde_json::from_str(&body).map_err(|e| e.to_string())?,
+                403 => return Err(format!("{} does not share logs – run `devcmd allow logs` there", p.name)),
+                404 => return Err(format!("{} runs an older devcmd – devcmd update --all", p.name)),
+                _ => return Err(body.trim().to_string()),
+            }
+        }
+    };
+    let mut out = vec![("devcmd service".to_string(), "devcmd".to_string())];
+    for c in s.containers {
+        let name = c.split_whitespace().next().unwrap_or_default().to_string();
+        out.push((format!("docker: {c}"), format!("docker:{name}")));
+    }
+    for u in s.units {
+        out.push((format!("unit: {u}"), format!("unit:{u}")));
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------- Clean tab
+
+/// Folders the Clean tab scans: `[clean] paths`, else usual project folders.
+pub fn clean_roots(cfg: &Config, cwd: &Path) -> Vec<PathBuf> {
+    if !cfg.clean.paths.is_empty() {
+        return cfg.clean.paths.clone();
+    }
+    let home = dirs::home_dir().unwrap_or_default();
+    let found: Vec<PathBuf> = ["Projects", "projects", "code", "Code", "src", "dev", "Developer", "workspace", "repos", "git"].iter().map(|d| home.join(d)).filter(|p| p.is_dir()).collect();
+    if found.is_empty() { vec![cwd.to_path_buf()] } else { found }
+}
+
 /// Opens `url` in the default browser.
 pub fn open_url(url: &str) -> Result<(), String> {
     let cmd = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
@@ -213,5 +398,8 @@ mod tests {
         assert_eq!(list[0].name, "db");
         assert!(list[0].running());
         assert!(!list[1].running());
+        assert_eq!(list[0].project, "");
+        assert_eq!(label("com.docker.compose.project=web,com.docker.compose.service=db", "com.docker.compose.project"), "web");
+        assert_eq!(label("com.docker.compose.project.working_dir=/x,com.docker.compose.project=web", "com.docker.compose.project"), "web");
     }
 }

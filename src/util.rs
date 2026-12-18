@@ -136,6 +136,19 @@ pub fn local_datetime(ts: u64) -> (String, String) {
 }
 
 /// Removes terminal color codes.
+/// This devcmd binary (`DEVCMD_EXE` overrides it, for tests).
+pub fn self_exe() -> std::path::PathBuf {
+    std::env::var_os("DEVCMD_EXE").map(std::path::PathBuf::from).or_else(|| std::env::current_exe().ok()).unwrap_or_else(|| "devcmd".into())
+}
+
+/// "~/x" → "$HOME/x".
+pub fn expand_tilde(p: &str) -> String {
+    match (p.strip_prefix('~'), dirs::home_dir()) {
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", home.display()),
+        _ => p.to_string(),
+    }
+}
+
 pub fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();

@@ -117,7 +117,7 @@ pub struct Sources {
     pub units: Vec<String>,
 }
 
-fn list_sources() -> Sources {
+pub fn list_sources() -> Sources {
     let out = |cmd: &str, args: &[&str]| Command::new(cmd).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
     let containers = out("docker", &["ps", "-a", "--format", "{{.Names}}\t{{.Status}}"]).lines().map(|l| l.replace('\t', "  ")).collect();
     let units = if cfg!(target_os = "linux") {

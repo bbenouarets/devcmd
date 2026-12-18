@@ -145,7 +145,8 @@ struct Cache {
     clear: Clear,
 }
 
-enum Clear {
+#[derive(Debug, Clone)]
+pub enum Clear {
     Dir(PathBuf),
     Cmd(Vec<String>),
 }
@@ -210,6 +211,50 @@ fn find(root: &Path, min_days: u64) -> Vec<Item> {
     items.retain(|i| i.size > 0 && i.age >= min_days);
     items.sort_by_key(|i| std::cmp::Reverse(i.size));
     items
+}
+
+/// Something the TUI can delete: build output of a project or a tool cache.
+#[derive(Debug, Clone)]
+pub struct Entry {
+    /// Folder relative to its root, or the cache name.
+    pub label: String,
+    pub kind: String,
+    pub size: u64,
+    /// Days since the project was touched; None for caches.
+    pub age: Option<u64>,
+    pub clear: Clear,
+}
+
+/// Build output below `roots` (and tool caches), largest first.
+pub fn entries(roots: &[PathBuf], with_caches: bool) -> Vec<Entry> {
+    let mut out: Vec<Entry> = Vec::new();
+    for root in roots {
+        for it in find(root, 0) {
+            let rel = it.path.strip_prefix(root).map(|r| r.display().to_string()).unwrap_or_else(|_| it.path.display().to_string());
+            let base = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let label = if roots.len() > 1 { format!("{base}/{rel}") } else { rel };
+            out.push(Entry { label, kind: it.kind.to_string(), size: it.size, age: Some(it.age), clear: Clear::Dir(it.path) });
+        }
+    }
+    if with_caches {
+        out.extend(caches().into_iter().map(|c| Entry { label: c.name, kind: "cache".into(), size: c.size, age: None, clear: c.clear }));
+    }
+    out.sort_by_key(|e| std::cmp::Reverse(e.size));
+    out
+}
+
+/// Deletes `e`; the bytes freed.
+pub fn delete(e: &Entry) -> Result<u64> {
+    match &e.clear {
+        Clear::Dir(p) => fs::remove_dir_all(p).map_err(|err| anyhow::anyhow!("{}: {err}", p.display()))?,
+        Clear::Cmd(args) => {
+            let ok = Command::new(&args[0]).args(&args[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+            if !ok {
+                bail!("{} failed", args.join(" "));
+            }
+        }
+    }
+    Ok(e.size)
 }
 
 /// `devcmd clean --auto on|off [path]`

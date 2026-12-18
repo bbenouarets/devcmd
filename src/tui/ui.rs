@@ -7,7 +7,7 @@ use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, List, ListItem, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap};
+use ratatui::widgets::{Block, BorderType, Clear, List, ListItem, ListState, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap};
 
 use super::app::*;
 use super::highlight;
@@ -47,6 +47,8 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             Tab::Sync => draw_sync(f, app, body),
             Tab::Docker => draw_docker(f, app, body),
             Tab::Ports => draw_ports(f, app, body),
+            Tab::Run => draw_run(f, app, body),
+            Tab::Clean => draw_clean(f, app, body),
         }
     }
     draw_footer(f, app, footer);
@@ -121,18 +123,19 @@ fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
 fn draw_tabs(f: &mut Frame, app: &mut App, area: Rect) {
     let mut x = area.x + 1;
     let mut spans = vec![Span::raw(" ")];
-    for (i, tab) in TABS.iter().enumerate() {
+    for tab in TABS.iter() {
         let badge = match tab {
             Tab::Status if !app.status.files.is_empty() => format!(" {}", app.status.files.len()),
             Tab::Stash if !app.stashes.is_empty() => format!(" {}", app.stashes.len()),
             Tab::Sync if !app.conflicts.is_empty() => format!(" {}", app.conflicts.len()),
             Tab::Worktrees if app.worktrees.len() > 1 => format!(" {}", app.worktrees.len()),
+            Tab::Run if app.procs.iter().any(|p| p.running()) => format!(" {}", app.procs.iter().filter(|p| p.running()).count()),
             _ => String::new(),
         };
         let active = *tab == app.tab;
         let bg = Style::new();
         let parts = [
-            Span::styled(format!("  {} ", i + 1), bg.fg(if active { ACCENT } else { OVERLAY })),
+            Span::styled(format!("  {} ", tab.key()), bg.fg(if active { ACCENT } else { OVERLAY })),
             Span::styled(tab.title().to_string(), if active { bg.fg(TEXT).add_modifier(Modifier::BOLD) } else { bg.fg(SUBTLE) }),
             Span::styled(format!("{badge}  "), bg.fg(if *tab == Tab::Sync { PEACH } else { YELLOW }).add_modifier(Modifier::BOLD)),
         ];
@@ -621,6 +624,7 @@ fn draw_docker(f: &mut Frame, app: &mut App, area: Rect) {
     let (list_area, detail_area) = split(rest, 45);
     let focused = app.focus == Focus::List;
     let multi = app.containers.iter().any(|c| c.host.is_some());
+    let has_projects = app.containers.iter().any(|c| !c.project.is_empty());
     let mut items = Vec::new();
     for c in &app.containers {
         let (icon, color) = match c.state.as_str() {
@@ -636,6 +640,10 @@ fn draw_docker(f: &mut Frame, app: &mut App, area: Rect) {
             spans.push(Span::styled(format!(" {ports}"), Style::new().fg(TEAL)));
         }
         spans.push(Span::styled(format!("  {}", c.status), subtle()));
+        if has_projects {
+            let p = if c.project.is_empty() { "–".to_string() } else { truncate(&c.project, 14) };
+            spans.insert(0, Span::styled(format!("{p:<14} "), Style::new().fg(PEACH)));
+        }
         if multi {
             spans.insert(0, Span::styled(format!("{:<10} ", truncate(&c.device, 10)), Style::new().fg(MAUVE)));
         }
@@ -709,6 +717,62 @@ fn draw_ports(f: &mut Frame, app: &mut App, area: Rect) {
     let block = pane_block(title_line("Ports", Some(extra), focused), focused);
     let empty = if app.ports_all { "No listening ports" } else { "No development servers running\na shows all listening ports" };
     render_list(f, app, ListId::Ports, list_area, block, items, focused, empty);
+    draw_detail(f, app, detail_area);
+}
+
+fn draw_run(f: &mut Frame, app: &mut App, area: Rect) {
+    let (list_area, detail_area) = split(area, 36);
+    let focused = app.focus == Focus::List;
+    let spin = SPINNER[app.spinner % SPINNER.len()];
+    let items: Vec<ListItem> = app
+        .procs
+        .iter()
+        .map(|p| {
+            let (icon, color) = match p.exit_code() {
+                None => (spin, YELLOW),
+                Some(Some(0)) => ("✓", GREEN),
+                Some(None) => ("■", SUBTLE),
+                Some(Some(_)) => ("✗", RED),
+            };
+            let secs = p.elapsed().as_secs();
+            let time = if secs >= 60 { format!("{}m{:02}s", secs / 60, secs % 60) } else { format!("{secs}s") };
+            ListItem::new(Line::from(vec![
+                Span::styled(format!("{icon} "), bold(color)),
+                Span::styled(format!("{:<6}", p.kind.label()), Style::new().fg(ACCENT)),
+                Span::styled(truncate(&p.title, 30), bold(TEXT)),
+                Span::styled(format!("  {time}"), subtle()),
+            ]))
+        })
+        .collect();
+    let running = app.procs.iter().filter(|p| p.running()).count();
+    let extra = if running > 0 { Some(format!("{running} running")) } else { None };
+    let block = pane_block(title_line("Runs", extra, focused), focused);
+    render_list(f, app, ListId::Procs, list_area, block, items, focused, "b build · t test · d debug · L logs");
+    draw_detail(f, app, detail_area);
+}
+
+fn draw_clean(f: &mut Frame, app: &mut App, area: Rect) {
+    let (list_area, detail_area) = split(area, 60);
+    let focused = app.focus == Focus::List;
+    let rows: Vec<(bool, String, String, u64, Option<u64>)> = app.visible_clean().iter().map(|e| (app.clean_marked.contains(&e.label), e.label.clone(), e.kind.clone(), e.size, e.age)).collect();
+    let items: Vec<ListItem> = rows
+        .iter()
+        .map(|(marked, label, kind, size, age)| {
+            let size_color = if *size >= 1_000_000_000 { RED } else if *size >= 100_000_000 { PEACH } else { TEXT };
+            ListItem::new(Line::from(vec![
+                Span::styled(if *marked { "◉ " } else { "○ " }, bold(if *marked { PEACH } else { OVERLAY })),
+                Span::styled(format!("{:>9} ", crate::sysinfo::human_bytes(*size)), bold(size_color)),
+                Span::styled(format!("{:>5} ", age.map(|a| format!("{a}d")).unwrap_or_default()), subtle()),
+                Span::styled(format!("{:<10} ", truncate(kind, 10)), Style::new().fg(if kind == "cache" { TEAL } else { ACCENT })),
+                Span::styled(label.clone(), theme::text()),
+            ]))
+        })
+        .collect();
+    let total: u64 = rows.iter().map(|r| r.3).sum();
+    let extra = format!("{} · {}", rows.len(), crate::sysinfo::human_bytes(total));
+    let block = pane_block(title_line("Build output", Some(extra), focused), focused);
+    let empty = if !app.clean_scanned { "Scanning …" } else if app.clean_min_age > 0 { "Nothing that old – o changes the age" } else { "No build output found – p adds a folder" };
+    render_list(f, app, ListId::Clean, list_area, block, items, focused, empty);
     draw_detail(f, app, detail_area);
 }
 
@@ -925,6 +989,35 @@ fn draw_modal(f: &mut Frame, app: &mut App) {
             button(app, &mut spans, &mut x, y, "esc", "Cancel", KeyCode::Esc, KeyModifiers::NONE, SUBTLE);
             f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(inner.x, y, inner.width, 1));
         }
+        Modal::Pick { title, items, selected, .. } => {
+            let lw = items.iter().map(|i| i.label.chars().count().min(40)).max().unwrap_or(0);
+            let dw = items.iter().map(|i| i.detail.chars().count()).max().unwrap_or(0);
+            let w = (lw + dw + 10).clamp(40, 100) as u16;
+            let area = centered(screen, w + 4, (items.len() as u16 + 4).min(screen.height.saturating_sub(4)).max(6));
+            f.render_widget(Clear, area);
+            let switches = items.iter().any(|i| i.on.is_some());
+            let foot = if switches { " ⏎/␣ toggle · esc done " } else { " ⏎ choose · esc cancel " };
+            let block = modal_block(title, ACCENT).title_bottom(Line::styled(foot, subtle()).right_aligned());
+            let inner = block.inner(area);
+            f.render_widget(block, area);
+            let label_w = items.iter().map(|i| i.label.chars().count()).max().unwrap_or(0).min(40);
+            let list: Vec<ListItem> = items
+                .iter()
+                .map(|i| {
+                    let mut spans = Vec::new();
+                    if let Some(on) = i.on {
+                        spans.push(Span::styled(if on { "● " } else { "○ " }, bold(if on { GREEN } else { SUBTLE })));
+                    }
+                    spans.push(Span::styled(format!("{:<label_w$}", truncate(&i.label, 40)), bold(TEXT)));
+                    if !i.detail.is_empty() {
+                        spans.push(Span::styled(format!("  {}", i.detail), subtle()));
+                    }
+                    ListItem::new(Line::from(spans))
+                })
+                .collect();
+            let mut state = ListState::default().with_selected(Some(*selected));
+            f.render_stateful_widget(List::new(list).highlight_style(theme::selected()).highlight_symbol(Line::styled("▌ ", Style::new().fg(ACCENT))), inner, &mut state);
+        }
         Modal::Output { title, lines, scroll } => {
             let area = centered(screen, screen.width.saturating_sub(10).min(110), (lines.len() as u16 + 4).min(screen.height.saturating_sub(4)).max(8));
             f.render_widget(Clear, area);
@@ -951,7 +1044,8 @@ fn draw_help(f: &mut Frame, app: &mut App) {
     let head = |t: &str| Line::styled(t.to_string(), bold(MAUVE));
     let global = vec![
         head("Navigation"),
-        row("1-7  [ ]", "switch tab"),
+        row("1-9 0 -", "switch tab"),
+        row("[ ]", "previous / next tab"),
         row("j/k  ↑/↓", "move selection"),
         row("g/G", "first / last"),
         row("tab  h/l", "switch pane"),
@@ -980,8 +1074,10 @@ fn draw_help(f: &mut Frame, app: &mut App) {
         Tab::Status => &[("X", ""), ("D", "discard everything"), ("", ""), ("Commit dialog", ""), ("ctrl+s", "commit"), ("alt+⏎", "commit"), ("ctrl+a", "toggle amend"), ("esc", "close (keeps draft)")],
         Tab::Branches => &[("X", "force delete")],
         Tab::Worktrees => &[("X", "force remove"), ("", ""), ("exit", "leave shell → back here")],
-        Tab::Server => &[("⏎", "show repos / clone"), ("H", "hand off this repo to the device"), ("O", "pick up a handoff here"), ("", ""), ("Pairing", ""), ("p", "show a code here"), ("j", "enter a code from there"), ("u", "unpair")],
+        Tab::Server => &[("C", "shared clipboard on/off"), ("m / M", "mirror the device's repos / update mirrors"), ("⏎", "show repos / clone"), ("H", "hand off this repo to the device"), ("O", "pick up a handoff here"), ("", ""), ("Pairing", ""), ("p", "show a code here"), ("j", "enter a code from there"), ("u", "unpair")],
         Tab::Docker => &[("", ""), ("Engines", ""), ("local", "docker on this device"), ("remote", "devcmd docker connect <device>"), ("", ""), ("J/K", "scroll logs")],
+        Tab::Run => &[("⏎", "focus the output"), ("r", "run the same again"), ("", ""), ("Debug", ""), ("d", "starts it there, writes .vscode/launch.json"), ("", "attach from VS Code: Run and Debug")],
+        Tab::Clean => &[("R", "scan again"), ("", ""), ("Automatic", ""), ("A", "every 6 h, projects untouched for 30 days"), ("", "(or the age chosen with o)")],
         Tab::Ports => &[("", ""), ("Remote ports", ""), ("⏎", "forward + open in browser"), ("f", "forward / stop forwarding"), ("", ""), ("share", "devcmd allow ports (there)")],
         Tab::Sync => &[("⏎", "merge in editor"), ("J/K", "scroll diff"), ("", ""), ("Versions", ""), ("current", "version in the vault now"), ("other", "version set aside"), ("both", "other saved next to the note")],
         _ => &[],
