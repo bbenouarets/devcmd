@@ -11,8 +11,8 @@ devcmd tui ~/code/project
 
 | Tab | Contents | Main keys |
 | --- | --- | --- |
-| `1` Status | changed files (staged / changes / untracked / conflicts) + diff | `␣` stage/unstage · `a` all · `c` commit · `A` amend · `d` discard · `e` open in editor · `s` stash |
-| `2` Log | commit graph + details | `a` all branches · `b` branch here · `c` checkout · `r` revert · `y` copy hash |
+| `1` Status | changed files (staged / changes / untracked / conflicts) + diff | `␣` stage/unstage · `a` all · `c` commit · `A` amend · `d` discard · `e` open in editor · `s` stash · `v` stage hunks or single lines · `b` blame · `H` file history · `m` merge conflicts |
+| `2` Log | commit graph + details | `a` all branches · `b` branch here · `c` checkout · `r` revert · `y` copy hash · `/` search (esc clears) · `i` interactive rebase from here · `C` cherry-pick · `t` tags · `z` reflog / undo · `o` pull requests (`gh`) · `F` history of a file |
 | `3` Branches | local & remote branches | `⏎` switch · `n` new · `w` as worktree · `m` merge · `r` rebase · `D`/`X` delete |
 | `4` Worktrees | all worktrees incl. status | `⏎` open a shell in the worktree · `n` new · `D`/`X` remove · `p` prune |
 | `5` Stash | stashes + contents | `⏎` apply · `o` pop · `n` new · `D` drop |
@@ -26,6 +26,22 @@ devcmd tui ~/code/project
 The Docker and Ports tabs refresh every 5 seconds; forwardings started there end when the TUI closes or the port disappears. Runs of the Run tab (builds, debug sessions, logs) are stopped when the TUI closes.
 
 Open sync conflicts are shown in the top right of every tab (`▲ 2 sync conflicts`, clickable). New conflicts also appear as a notice.
+
+## Git tools
+
+These open over the body; `esc` closes them (or goes back one step), `?` shows their keys.
+
+| Tool | Opens with | Keys |
+| --- | --- | --- |
+| Stage lines | `v` on a file in Status | `j`/`k` changed lines · `n`/`N` next/previous hunk · `␣` stage the hunk · `s`/`⏎` stage the line · `v` select a range of lines, then `s` · `tab` switch between unstaged and staged (there the same keys unstage). Untracked files are added with `--intent-to-add` first. |
+| Interactive rebase | `i` on a commit in Log (rebases from that commit up to `HEAD`, oldest first) | `p` pick · `r` reword · `e` edit · `s` squash · `f` fixup · `d` drop · `J`/`K` move the commit · `⏎` start (`git rebase -i --autostash` in the terminal, so reword and edit open your editor). Ranges with merge commits are refused. |
+| Merge conflicts | `m` in Status, `v` on a conflicted file, or automatically when a rebase or cherry-pick from here stops | per file: ours, base and theirs side by side for every conflict · `o` take ours · `t` take theirs · `a` mark resolved · `e` edit · `C` continue the merge, rebase, cherry-pick or revert · `X` abort it |
+| Reflog | `z` in Log | `⏎`/`u` undo: move the branch back there (`reset --keep`, uncommitted changes stay) · `U` hard reset · `c` check out |
+| Tags | `t` in Log | `n` new tag at the selected commit (with a message it is annotated) · `p` push · `P` push all · `d` delete · `D` delete here and on the remote · `c` check out |
+| Blame / history | `b` / `H` in Status, `F` in Log, `b` in a file history | `j`/`k` line · `⏎` show the commit · `J`/`K` page |
+| Pull requests | `o` in Log (needs the [GitHub CLI](https://cli.github.com)) | `⏎` view with comments · `d` diff · `c` check out · `w` open in the browser · `a` open / all states · `r` reload |
+
+Cherry-pick (`C` in Log) applies the selected commit on the current branch; on conflicts the conflict view opens.
 
 ## Global keys
 

@@ -199,6 +199,7 @@ pub enum InputAction {
     ClonePath { url: String },
     SendFiles { to: String },
     CleanPath,
+    GitX(super::gitx::Ask),
 }
 
 pub enum ConfirmAction {
@@ -219,6 +220,7 @@ pub enum ConfirmAction {
     RemoveContainer(Box<Container>),
     ComposeDown(Box<Container>),
     CleanDelete(Vec<crate::clean::Entry>),
+    GitX(super::gitx::Act),
 }
 
 pub enum Modal {
@@ -298,6 +300,8 @@ pub enum JobResult {
     LogSources { slug: Option<String>, device: String, result: Result<Vec<(String, String)>, String> },
     /// A folder of another device for the file browser.
     Listing { slug: String, device: String, result: Result<crate::browse::Listing, String> },
+    /// Background results of the git overlays.
+    GitX(super::gitx::Loaded),
 }
 
 pub struct Hint {
@@ -388,6 +392,8 @@ pub struct App {
     dev_forced: bool,
 
     pub modal: Option<Modal>,
+    /// Git overlays (hunk staging, rebase, conflicts, …) and log search.
+    pub gx: super::gitx::State,
     pub help: bool,
     pub toast: Option<Toast>,
     pub jobs: Vec<String>,
@@ -475,6 +481,7 @@ impl App {
             clean_scanned: false,
             dev_forced: false,
             modal: None,
+            gx: Default::default(),
             help: false,
             toast: None,
             jobs: Vec::new(),
@@ -712,7 +719,7 @@ impl App {
             match tab {
                 Tab::Status => self.refresh_status(),
                 Tab::Log => {
-                    self.log = git::log(&repo, self.log_all, 1000)?;
+                    self.log = super::gitx::load_log(&repo, self.log_all, &self.gx.log_filter)?;
                     self.log_pane.set_len(self.log.len());
                 }
                 Tab::Branches => {
@@ -739,6 +746,7 @@ impl App {
     /// Re-reads everything that a git operation may have changed.
     pub fn after_change(&mut self) {
         self.refresh_all();
+        super::gitx::refresh(self);
     }
 
     pub fn selected_file(&self) -> Option<&FileChange> {
@@ -1180,6 +1188,7 @@ impl App {
                     Ok(l) => self.show_listing(slug, device, l),
                     Err(e) => self.toast(Level::Error, e),
                 },
+                JobResult::GitX(l) => super::gitx::on_loaded(self, l),
                 JobResult::DevDone(msg, tab) => {
                     self.toast(Level::Success, msg);
                     self.dev_forced = true;
@@ -1287,6 +1296,9 @@ impl App {
         if self.help {
             self.help = false;
             return;
+        }
+        if self.gx.view.is_some() {
+            return super::gitx::on_key(self, key);
         }
         if self.global_key(key) {
             return;
@@ -1467,6 +1479,9 @@ impl App {
     // ------------------------------------------------------------ tab keys
 
     fn status_key(&mut self, key: KeyEvent) {
+        if super::gitx::tab_key(self, key) {
+            return;
+        }
         let Some(repo) = self.repo.clone() else { return };
         match key.code {
             KeyCode::Char(' ') | KeyCode::Enter => {
@@ -1529,6 +1544,9 @@ impl App {
     }
 
     fn log_key(&mut self, key: KeyEvent) {
+        if super::gitx::tab_key(self, key) {
+            return;
+        }
         match key.code {
             KeyCode::Enter => self.focus = Focus::Detail,
             KeyCode::Char('a') => {
@@ -2597,6 +2615,7 @@ impl App {
     fn run_input(&mut self, action: InputAction, value: String) {
         let repo = self.repo.clone();
         match action {
+            InputAction::GitX(a) => super::gitx::on_input(self, a, value),
             InputAction::SendFiles { .. } | InputAction::CleanPath if value.is_empty() => {}
             InputAction::SendFiles { to } => {
                 let paths: Vec<String> = shell_words(&value).into_iter().map(|p| util::expand_tilde(&p)).collect();
@@ -2720,6 +2739,9 @@ impl App {
     }
 
     fn run_confirm(&mut self, action: ConfirmAction) {
+        if let ConfirmAction::GitX(a) = action {
+            return super::gitx::on_confirm(self, a);
+        }
         if let ConfirmAction::RemoveContainer(c) = action {
             return self.container_action(&c, &["rm", "--force"], "Removed");
         }
@@ -2821,7 +2843,7 @@ impl App {
                 let res = git::run_verbose(&repo, &["revert", "--no-edit", &h]);
                 self.report(res, &format!("Reverted {h}"));
             }
-            ConfirmAction::GitInit | ConfirmAction::TakeOther(_) | ConfirmAction::Unpair { .. } | ConfirmAction::RemoveContainer(_) | ConfirmAction::ComposeDown(_) | ConfirmAction::CleanDelete(_) => unreachable!(),
+            ConfirmAction::GitInit | ConfirmAction::TakeOther(_) | ConfirmAction::Unpair { .. } | ConfirmAction::RemoveContainer(_) | ConfirmAction::ComposeDown(_) | ConfirmAction::CleanDelete(_) | ConfirmAction::GitX(_) => unreachable!(),
         }
     }
 
@@ -2880,6 +2902,9 @@ impl App {
                     Some(_) => return,
                     None => {}
                 }
+                if self.gx.view.is_some() {
+                    return super::gitx::scroll(self, delta);
+                }
                 match hit.map(|(_, h)| h) {
                     Some(Hit::Detail) => self.detail.scroll_by(delta),
                     Some(Hit::List(id)) => self.move_selection(id, delta.signum()),
@@ -2893,6 +2918,9 @@ impl App {
     // ------------------------------------------------------------ hints
 
     pub fn hints(&self) -> Vec<Hint> {
+        if let Some(h) = super::gitx::hints(self) {
+            return h;
+        }
         if self.repo.is_none() && self.tab.needs_repo() {
             return vec![hint("i", "git init", KeyCode::Char('i')), hint("6", "server", KeyCode::Char('6')), hint("7", "sync", KeyCode::Char('7'))];
         }
@@ -2992,6 +3020,7 @@ impl App {
                 hint("r", "rescan", KeyCode::Char('r')),
             ],
         };
+        h.extend(super::gitx::tab_hints(self));
         if self.tab.needs_repo() {
             h.extend([hint("f", "fetch", KeyCode::Char('f')), hint("P", "push", KeyCode::Char('P'))]);
         }

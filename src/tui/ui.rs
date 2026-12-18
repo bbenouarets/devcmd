@@ -51,6 +51,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             Tab::Clean => draw_clean(f, app, body),
         }
     }
+    super::gitx::draw(f, app, body);
     draw_footer(f, app, footer);
     draw_toast(f, app, body);
 
@@ -387,8 +388,11 @@ fn draw_log(f: &mut Frame, app: &mut App, area: Rect) {
             ListItem::new(Line::from(spans))
         })
         .collect();
-    let extra = Some(if app.log_all { "all branches".into() } else { app.status.branch.clone() });
-    let block = pane_block(title_line("History", extra, focused), focused);
+    let mut extra = if app.log_all { "all branches".to_string() } else { app.status.branch.clone() };
+    if !app.gx.log_filter.is_empty() {
+        extra = format!("{extra} · /{}", app.gx.log_filter);
+    }
+    let block = pane_block(title_line("History", Some(extra), focused), focused);
     render_list(f, app, ListId::Log, list_area, block, items, focused, "No commits yet");
     draw_detail(f, app, detail_area);
 }
