@@ -22,6 +22,7 @@
 | [Development tools](dev-tools.md) | `test --split`, `bench`, `release`, `profile`, `devcontainer` |
 | [Data & services](data-services.md) | `image push/pull`, database snapshots, `expose` with a QR code |
 | [Overview & everyday use](overview.md) | `dashboard`, `schedule`, battery and `--on auto`, `session` handover |
+| [macOS app](../apps/macos/README.md) | The SwiftUI app: build, run, pages |
 | [TUI](tui.md) | The git interface in the terminal: tabs, keys, mouse |
 | [Configuration](configuration.md) | `config.toml`, files and directories, environment variables |
 | [Skill for AI agents](agent-skill.md) | `npx skills add bbenouarets/devcmd` |

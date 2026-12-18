@@ -114,7 +114,7 @@ fn store_path() -> PathBuf {
     dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("devcmd").join("handoffs.json")
 }
 
-fn load() -> Vec<Handoff> {
+pub(crate) fn load() -> Vec<Handoff> {
     fs::read(store_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 

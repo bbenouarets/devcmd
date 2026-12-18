@@ -136,7 +136,7 @@ impl Lang {
         }
     }
 
-    fn detect(dir: &Path) -> Option<Lang> {
+    pub(crate) fn detect(dir: &Path) -> Option<Lang> {
         [Lang::Rust, Lang::Go, Lang::CSharp, Lang::Xcode, Lang::Swift, Lang::Java, Lang::Python, Lang::Node].into_iter().find(|l| l.marks(dir))
     }
 }

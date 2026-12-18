@@ -23,7 +23,7 @@ fn dir() -> PathBuf {
     dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("devcmd").join("schedule")
 }
 
-fn load_state() -> BTreeMap<String, RunState> {
+pub fn load_state() -> BTreeMap<String, RunState> {
     fs::read_to_string(dir().join("state.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 

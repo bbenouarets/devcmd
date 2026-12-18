@@ -44,6 +44,7 @@ DEVCMD_SNAPSHOT=/path/to/repo DEVCMD_KEYS="2,3,?" cargo test render_tabs -- --ig
 | `src/schedule.rs` | `devcmd schedule` and the scheduler in the service |
 | `src/session.rs` | `devcmd session`: tmux/zellij session handover via the remote shell |
 | `src/security.rs` | `devcmd revoke` / `rotate`, `/api/revoke`, `/api/rotate`, retrying revocations |
+| `src/appjson.rs` | `devcmd app <query>`: JSON for the macOS app (`apps/macos`) |
 | `src/mcp.rs` | MCP server on stdio (JSON-RPC; tools run the devcmd binary) |
 | `src/update.rs` | Self-update from GitHub releases, remote update of paired devices |
 | `src/sync/` | Vault sync: `mod.rs` engine & service, `merge.rs` conflict resolution, `conflicts.rs` conflict CLI, `service.rs` background service |

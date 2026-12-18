@@ -46,6 +46,7 @@ devcmd connects your machines – say a MacBook and a Linux workstation – dire
 | 📊 **Overview** | `devcmd dashboard` (terminal or web), scheduled jobs, battery-aware `--on auto`, and tmux sessions handed over with their scrollback. [More](docs/overview.md) |
 | 🤖 **MCP server** | `devcmd mcp` gives AI agents your devices as tools – builds, tests, shell, clipboard, handoff. [More](docs/mcp.md) |
 | 🔒 **Encrypted** | TLS with pinned certificates, pairing via SPAKE2 – the code never crosses the network. `devcmd revoke` locks out a lost device everywhere, `devcmd rotate` replaces keys. [More](docs/security.md) |
+| 🍏 **macOS app** | A native SwiftUI app with every feature in one translucent window – dashboard, builds, Docker, ports, logs, vaults, sharing and a terminal panel. [More](apps/macos/README.md) |
 | 🖥️ **Git TUI** | Status, diff, commit editor, log graph, branches, worktrees, stash, devices, sync, Docker and compose, ports, builds/tests/debugging, logs and cleanup across all devices – keyboard and mouse. [More](docs/tui.md) |
 
 ## Installation

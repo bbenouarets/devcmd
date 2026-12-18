@@ -1,3 +1,4 @@
+mod appjson;
 mod bench;
 mod build;
 mod clean;
@@ -214,6 +215,16 @@ enum Cmd {
         /// Open it as a local web page instead
         #[arg(long)]
         web: bool,
+    },
+    /// JSON for front ends such as the macOS app: state, overview, containers,
+    /// ports, log-sources [device], repos [device], clean [path], project [path]
+    #[command(hide = true)]
+    App {
+        query: String,
+        arg: Option<String>,
+        /// clean: include tool caches
+        #[arg(long)]
+        caches: bool,
     },
     /// Hand the current tmux (or zellij) session over to another device –
     /// windows, folders and scrollback – and attach to it there
@@ -877,6 +888,7 @@ fn real_main() -> Result<()> {
                 DcCmd::Down => devcontainer::DcCmd::Down,
             },
         ),
+        Some(Cmd::App { query, arg, caches }) => appjson::run(&query, arg, caches),
         Some(Cmd::Session { to, session, lines, no_attach, kill }) => session::run(session::SessionOpts { to, session, lines, no_attach, kill }),
         Some(Cmd::Schedule(c)) => schedule::run(match c {
             ScheduleCmd::Add { name, every, at, dir, args } => schedule::Action::Add { name, every, at, dir, args },
