@@ -37,6 +37,8 @@ devcmd connects your machines – say a MacBook and a Linux workstation – dire
 | 📤 **Files & clipboard** | `devcmd send` like AirDrop between macOS and Linux, `devcmd clip` and an optional shared clipboard. [More](docs/files-clipboard.md) |
 | 🌍 **Beyond the LAN** | Reach devices over Tailscale or a VPN, wake them with Wake-on-LAN, see CPU/RAM/disk with `devcmd status`. [More](docs/network.md) |
 | 🗄️ **Mirrors** | Backup copies of another device's repositories, kept up to date in the background. [More](docs/mirror.md) |
+| 🧹 **Cleaning up** | `devcmd clean` frees the disk from `target/`, `node_modules`, venvs, tool caches and old build workspaces. [More](docs/clean.md) |
+| 📡 **Dev servers** | `devcmd ports` shows which dev servers run where – Vite, Django, Docker … – and how to reach them. [More](docs/ports.md) |
 | 🤖 **MCP server** | `devcmd mcp` gives AI agents your devices as tools – builds, tests, shell, clipboard, handoff. [More](docs/mcp.md) |
 | 🔒 **Encrypted** | TLS with pinned certificates, pairing via SPAKE2 – the code never crosses the network. [More](docs/security.md) |
 | 🖥️ **Git TUI** | Status, diff, commit editor, log graph, branches, worktrees, stash, devices and sync – keyboard and mouse. [More](docs/tui.md) |
@@ -108,6 +110,7 @@ Or as an MCP server: `claude mcp add devcmd -- devcmd mcp`. [More](docs/mcp.md)
 | [Handoff](docs/handoff.md) · [Remote shell](docs/shell.md) | Move work between devices, work on another device |
 | [Files & clipboard](docs/files-clipboard.md) · [Network](docs/network.md) | `send`, `clip`, Tailscale/VPN, Wake-on-LAN, `status` |
 | [Mirrors](docs/mirror.md) · [MCP server](docs/mcp.md) | Backups of other devices' repositories, devices as AI tools |
+| [Cleaning up](docs/clean.md) · [Dev servers & ports](docs/ports.md) | Free disk space, see running dev servers |
 | [TUI](docs/tui.md) · [Configuration](docs/configuration.md) | Interface, `config.toml`, paths |
 | [Troubleshooting](docs/troubleshooting.md) · [Development](docs/development.md) | Help and contributing |
 

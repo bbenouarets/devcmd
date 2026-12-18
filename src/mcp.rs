@@ -45,6 +45,12 @@ const TOOLS: &[Tool] = &[
     Tool { name: "devcmd_pickup", description: "Take over a handoff from another device in the repository `dir` (or list waiting handoffs with list=true).", params: &[DIR, ("name", "string", "Repository or device, if several handoffs wait", false), ("list", "boolean", "Only list waiting handoffs", false)] },
     Tool { name: "devcmd_compose", description: "Run `docker compose` with the project in `dir` on a paired device (e.g. args [\"up\",\"-d\"] or [\"ps\"]).", params: &[DIR, DEVICE, ("args", "array", "Arguments for docker compose", true)] },
     Tool { name: "devcmd_wake", description: "Wake a sleeping paired device (Wake-on-LAN) and wait until it is online.", params: &[DEVICE_REQ] },
+    Tool {
+        name: "devcmd_clean_scan",
+        description: "Show which build output and dependency folders (target, node_modules, .venv, …) and tool caches take disk space below `dir`. Only lists them; deleting is up to the user (devcmd clean).",
+        params: &[DIR, ("older_than", "string", "Only projects untouched for this long, e.g. 30d", false), ("caches", "boolean", "Include tool caches", false)],
+    },
+    Tool { name: "devcmd_ports", description: "Show the dev servers running on this or a paired device: port, program (Vite, Next.js, Django, …), project folder, Docker container, and how to reach them.", params: &[("device", "string", "Paired device name, or \"all\" (default: this device)", false), ("all", "boolean", "Also other programs and system services", false)] },
     Tool { name: "devcmd_mirror_list", description: "Show which repositories of other devices are mirrored here as backups.", params: &[] },
 ];
 
@@ -154,6 +160,22 @@ fn command_for(name: &str, a: &Value) -> Result<Invocation, String> {
         }
         "devcmd_wake" => args.extend(["wake".into(), need("device")?]),
         "devcmd_mirror_list" => args.extend(["mirror".into(), "list".into()]),
+        "devcmd_ports" => {
+            args.push("ports".into());
+            on(&mut args, "--on");
+            if b("all") {
+                args.push("--all".into());
+            }
+        }
+        "devcmd_clean_scan" => {
+            args.extend(["clean".into(), "--dry-run".into()]);
+            if let Some(a) = s("older_than") {
+                args.extend(["--older-than".into(), a]);
+            }
+            if b("caches") {
+                args.push("--caches".into());
+            }
+        }
         _ => return Err(format!("unknown tool {name}")),
     }
     Ok((args, dir, stdin))

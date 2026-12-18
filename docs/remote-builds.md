@@ -87,7 +87,8 @@ The nearest project file above the current directory decides. Dependencies (`nod
 ## Cleaning up and turning it off
 
 ```sh
-devcmd builder clean     # delete the workspaces
+devcmd builder clean     # delete the workspaces (all devices' workspaces here)
+devcmd clean --remote    # on the client: delete its workspaces on every build device
 devcmd builder off       # stop accepting builds (= devcmd deny builds)
 ```
 

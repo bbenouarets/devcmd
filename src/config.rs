@@ -122,6 +122,10 @@ pub struct BuildConfig {
     /// Only these paired devices (ids); empty: all paired devices.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<String>,
+    /// Delete build workspaces of other devices that were not used for this
+    /// many days (default 14; 0: keep them).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_days: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

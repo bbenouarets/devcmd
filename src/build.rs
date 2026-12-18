@@ -496,6 +496,8 @@ impl Workspace {
         }
         let dir = builds_dir().join(client).join(project);
         fs::create_dir_all(dir.join("src"))?;
+        // Last use, for removing forgotten workspaces.
+        let _ = fs::write(dir.join(".used"), b"");
         Ok(Self { dir })
     }
     fn src(&self) -> PathBuf {
@@ -562,6 +564,14 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
     let Some(client) = requester(own_token, password.as_deref()) else {
         return reply(req, 403, "remote builds are only available to paired devices\n");
     };
+    // Removing one's own workspaces is always allowed (also after builds were turned off).
+    if path == "/api/build/clean" && *req.method() == Method::Post {
+        let (count, bytes) = prune_workspaces(Some(&client), None);
+        if count > 0 {
+            log(format!("removed {count} build workspace(s) on request ({})", human(bytes)));
+        }
+        return req.respond(Response::from_string(serde_json::json!({ "count": count, "bytes": bytes }).to_string())).map_err(Into::into);
+    }
     let cfg = Config::load().unwrap_or_default();
     if !cfg.allows(crate::config::ShareKind::Builds, &client) {
         return reply(req, 403, format!("{} does not accept builds – run `devcmd builder on` there\n", cfg.device_name()));
@@ -1253,13 +1263,64 @@ pub fn clean() -> Result<u64> {
     Ok(size)
 }
 
+/// Removes workspaces (of `client`, or of everyone) that were not used for
+/// `max_age` (`None`: all). Running builds are skipped. Returns (count, bytes).
+pub fn prune_workspaces(client: Option<&str>, max_age: Option<Duration>) -> (usize, u64) {
+    let (mut count, mut bytes) = (0, 0);
+    let clients: Vec<PathBuf> = match client {
+        Some(c) if valid_key(c) => vec![builds_dir().join(c)],
+        Some(_) => return (0, 0),
+        None => fs::read_dir(builds_dir()).into_iter().flatten().flatten().map(|e| e.path()).collect(),
+    };
+    for cdir in clients {
+        let cname = cdir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        for e in fs::read_dir(&cdir).into_iter().flatten().flatten() {
+            let ws = e.path();
+            let used = fs::metadata(ws.join(".used")).or_else(|_| fs::metadata(&ws)).and_then(|m| m.modified()).ok();
+            let old = match (max_age, used) {
+                (None, _) => true,
+                (Some(max), Some(t)) => t.elapsed().is_ok_and(|age| age > max),
+                (Some(_), None) => false,
+            };
+            if !old {
+                continue;
+            }
+            let Some(_busy) = Busy::take(format!("{cname}/{}", e.file_name().to_string_lossy())) else { continue };
+            let size = dir_size(&ws);
+            if fs::remove_dir_all(&ws).is_ok() {
+                count += 1;
+                bytes += size;
+            }
+        }
+        let _ = fs::remove_dir(&cdir); // only if empty
+    }
+    (count, bytes)
+}
+
+/// The service removes workspaces nobody used for `[build] keep_days`.
+pub fn prune_loop(log: fn(String)) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(120));
+        loop {
+            let days = Config::load().ok().and_then(|c| c.build.keep_days).unwrap_or(14);
+            if days > 0 {
+                let (n, bytes) = prune_workspaces(None, Some(Duration::from_secs(days as u64 * 86400)));
+                if n > 0 {
+                    log(format!("removed {n} build workspace(s) unused for {days} days ({})", human(bytes)));
+                }
+            }
+            std::thread::sleep(Duration::from_secs(6 * 3600));
+        }
+    });
+}
+
 pub fn workspace_usage() -> (usize, u64) {
     let dir = builds_dir();
     let count = fs::read_dir(&dir).into_iter().flatten().flatten().map(|c| fs::read_dir(c.path()).into_iter().flatten().count()).sum();
     (count, dir_size(&dir))
 }
 
-fn dir_size(dir: &Path) -> u64 {
+pub(crate) fn dir_size(dir: &Path) -> u64 {
     let mut files = Vec::new();
     walk_files(dir, &|_| false, &mut files);
     files.iter().filter_map(|f| fs::metadata(f).ok()).map(|m| m.len()).sum()

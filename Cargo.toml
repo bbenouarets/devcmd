@@ -1,6 +1,6 @@
 [package]
 name = "devcmd"
-version = "0.3.0"
+version = "0.3.1"
 description = "Developer toolbox for your own devices: encrypted LAN git, Obsidian vault sync, remote builds, remote Docker and a git TUI"
 license = "MIT"
 repository = "https://github.com/bbenouarets/devcmd"

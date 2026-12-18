@@ -15,6 +15,8 @@
 | [Network](network.md) | Devices outside the LAN (Tailscale, VPN), Wake-on-LAN, `status` |
 | [Mirrors](mirror.md) | Backup copies of other devices' repositories |
 | [MCP server](mcp.md) | `devcmd mcp` – your devices as tools for AI agents |
+| [Cleaning up](clean.md) | `devcmd clean` – build output, caches and workspaces |
+| [Dev servers & ports](ports.md) | `devcmd ports` – running dev servers here and on other devices |
 | [TUI](tui.md) | The git interface in the terminal: tabs, keys, mouse |
 | [Configuration](configuration.md) | `config.toml`, files and directories, environment variables |
 | [Skill for AI agents](agent-skill.md) | `npx skills add bbenouarets/devcmd` |
@@ -42,6 +44,8 @@
 | `devcmd address <device> [host[:port]]` | Addresses outside the LAN | [Network](network.md) |
 | `devcmd mirror add\|list\|update\|remove` | Backup mirrors | [Mirrors](mirror.md) |
 | `devcmd mcp` | MCP server on stdio | [MCP server](mcp.md) |
+| `devcmd clean [path] [--older-than N] [--caches] [--remote]` | Free disk space taken by builds | [Cleaning up](clean.md) |
+| `devcmd ports [--on D\|all] [--all]` | Running dev servers and their ports | [Dev servers & ports](ports.md) |
 | `devcmd vault add\|list\|sync\|remove\|conflicts\|diff\|resolve` | Vault sync | [Vault sync](vault-sync.md) |
 | `devcmd build\|test\|run [--on D\|all] [--watch]` | Remote builds (`all`: every build device at once) | [Remote builds](remote-builds.md) |
 | `devcmd remote --on D -- <command>` | Run any command in the project there | [Remote builds](remote-builds.md) |

@@ -35,6 +35,7 @@ notify = true      # desktop notifications
 [build]
 accept = false     # accept builds from paired devices (devcmd allow builds)
 devices = []       # only these paired devices (ids; devcmd allow builds --for …); empty: all
+keep_days = 14     # delete workspaces of other devices unused for this many days (0: keep)
                    # – every share below takes `devices` as well
 
 [docker]

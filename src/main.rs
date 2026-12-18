@@ -1,4 +1,5 @@
 mod build;
+mod clean;
 mod config;
 mod discovery;
 mod git;
@@ -7,6 +8,7 @@ mod mcp;
 mod mirror;
 mod notify;
 mod peers;
+mod ports;
 mod server;
 mod sync;
 mod sysinfo;
@@ -179,6 +181,31 @@ enum Cmd {
         #[arg(long)]
         remove: bool,
     },
+    /// Free disk space: build output and dependency folders of projects
+    /// (target, node_modules, .build, bin/obj, .venv …), optionally tool caches
+    /// and this device's build workspaces on other devices
+    Clean {
+        /// Folder with projects (default: the current one)
+        path: Option<PathBuf>,
+        /// Only projects untouched for this long: 30 (days), 4w, 6m
+        #[arg(long, value_name = "AGE")]
+        older_than: Option<String>,
+        /// Also tool caches: Go, Xcode DerivedData, npm, pip, uv, Gradle, Cargo, Bun, Docker build cache
+        #[arg(long)]
+        caches: bool,
+        /// Also this device's build workspaces on paired devices
+        #[arg(long)]
+        remote: bool,
+        /// Everything: --caches and --remote
+        #[arg(long)]
+        all: bool,
+        /// Only show what would be deleted
+        #[arg(short = 'n', long)]
+        dry_run: bool,
+        /// Delete without asking
+        #[arg(short, long)]
+        yes: bool,
+    },
     /// Keep backup copies of a paired device's repositories here
     #[command(subcommand)]
     Mirror(MirrorCmd),
@@ -190,6 +217,16 @@ enum Cmd {
         #[arg(long)]
         check: bool,
         /// Also update all paired devices that are online
+        #[arg(long)]
+        all: bool,
+    },
+    /// Show running dev servers (ports, program, project, Docker container)
+    /// here or on a paired device: devcmd ports [--on <device>|all]
+    Ports {
+        /// Device to look at (default: this one; `all`: this and every paired device)
+        #[arg(long)]
+        on: Option<String>,
+        /// Also ports of other programs and system services
         #[arg(long)]
         all: bool,
     },
@@ -512,6 +549,7 @@ fn real_main() -> Result<()> {
         }
         Some(Cmd::Builder(cmd)) => builder(cmd),
         Some(Cmd::Forward { on, ports }) => tunnel::forward(on, ports),
+        Some(Cmd::Ports { on, all }) => ports::run(on, all),
         Some(Cmd::Shell { on, command }) => {
             let code = tunnel::shell(on, command)?;
             if code != 0 {
@@ -538,6 +576,14 @@ fn real_main() -> Result<()> {
             mirror::run(action)
         }
         Some(Cmd::Mcp) => mcp::run(),
+        Some(Cmd::Clean { path, older_than, caches, remote, all, dry_run, yes }) => clean::run(clean::Opts {
+            path,
+            older_than: older_than.as_deref().map(clean::parse_age).transpose()?,
+            yes,
+            dry_run,
+            remote: remote || all,
+            caches: caches || all,
+        }),
         Some(Cmd::Send { paths, to }) => transfer::send(paths, to),
         Some(Cmd::Clip { sync: Some(on), .. }) => clip_sync(matches!(on, OnOff::On)),
         Some(Cmd::Clip { to, from, sync: None }) => transfer::clip(to, from),

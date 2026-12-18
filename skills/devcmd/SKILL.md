@@ -84,7 +84,11 @@ devcmd status [<device>]                # CPU load, memory, free disk, uptime
 devcmd wake <device> [--no-wait]        # Wake-on-LAN (MAC learned while it was online)
 devcmd address <device> [host[:port]] [--remove]   # extra addresses: Tailscale name/IP, VPN, fixed IP
 devcmd mirror add <device> [repo] | list | update | remove <device> [repo] [--delete]
+devcmd ports [--on <device>|all] [--all]   # running dev servers: port, program, project, container, how to reach
+devcmd clean [path] [--older-than 30] [--caches] [--remote] [--dry-run] [--yes]   # free disk: target/, node_modules, venvs, caches
 ```
+- **`devcmd clean` deletes.** Run it with `--dry-run` first and only delete (`--yes`) when the user asked for it. Without `--yes` and without a terminal it only lists.
+- **`devcmd ports --on <device>`** needs `allow ports` there; localhost-only servers are reached with `devcmd forward --on <device> <port>`.
 - **Outside the LAN:** devcmd tries the last address, mDNS, `devcmd address` entries and the addresses the device reported (e.g. its Tailscale IP). The pinned certificate is checked on every address.
 - **Mirrors** are bare repos under `<data>/devcmd/repos/mirrors/<device>/`, updated by the service every 15 minutes. Restore with `git clone <path>`.
 
@@ -190,6 +194,8 @@ Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] aut
   - `sysinfo.rs`: stats, interfaces, MAC, Wake-on-LAN
   - `mirror.rs`: repository mirrors
   - `mcp.rs`: the MCP server
+  - `clean.rs`: `devcmd clean`
+  - `ports.rs`: `devcmd ports`, `/api/ports`
   - `update.rs`: self-update and `/api/update`
   - `discovery.rs`: mDNS
   - `sync/`: vault sync and the service
