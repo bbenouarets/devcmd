@@ -343,6 +343,10 @@ fn handle(ctx: &Ctx, mut req: Request) {
             let password = basic_password(&req);
             crate::dashboard::serve(req, ctx.opts.token.as_deref(), password)
         }
+        (Method::Get, "/api/space") if ctx.opts.peers => {
+            let password = basic_password(&req);
+            crate::space::serve(req, ctx.opts.token.as_deref(), password)
+        }
         (Method::Get, "/api/top") if ctx.opts.peers => {
             let password = basic_password(&req);
             crate::top::serve(req, &query, ctx.opts.token.as_deref(), password)

@@ -79,6 +79,7 @@ struct PageView: View {
         case .mirrors: MirrorsView()
         case .files: FilesView()
         case .schedules: SchedulesView()
+        case .storage: StorageView()
         case .clean: CleanView()
         case .sharing: SharingView()
         case .security: SecurityView()

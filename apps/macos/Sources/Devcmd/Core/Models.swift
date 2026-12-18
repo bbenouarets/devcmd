@@ -315,6 +315,41 @@ struct Repo: Decodable, Identifiable, Hashable {
     var shortName: String { name.hasSuffix(".git") ? String(name.dropLast(4)) : name }
 }
 
+/// `devcmd app space`: what fills the disk.
+struct SpaceReport: Decodable {
+    var device: String
+    var diskTotal: Int64
+    var diskFree: Int64
+    var home: Int64
+    var items: [SpaceItem]
+    var folders: [SpaceFolder]
+    var skipped: [String]
+}
+
+struct SpaceItem: Decodable, Identifiable, Hashable {
+    var key: String
+    var name: String
+    var group: String
+    var size: Int64
+    var safe: Bool
+    var note: String
+    var paths: [String]
+    var action: SpaceAction
+    var id: String { key }
+    var deletable: Bool { action.kind != "none" }
+}
+
+struct SpaceAction: Decodable, Hashable {
+    var kind: String
+    var args: [String]?
+}
+
+struct SpaceFolder: Decodable, Identifiable, Hashable {
+    var path: String
+    var size: Int64
+    var id: String { path }
+}
+
 struct CleanScan: Decodable {
     var roots: [String]
     var entries: [CleanEntry]

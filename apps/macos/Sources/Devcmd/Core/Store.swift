@@ -19,6 +19,7 @@ enum Page: Hashable, Identifiable {
     case mirrors
     case files
     case schedules
+    case storage
     case clean
     case sharing
     case security
@@ -43,6 +44,7 @@ enum Page: Hashable, Identifiable {
         case .mirrors: return "externaldrive.badge.timemachine"
         case .files: return "doc.on.clipboard"
         case .schedules: return "calendar.badge.clock"
+        case .storage: return "internaldrive"
         case .clean: return "sparkles"
         case .sharing: return "person.2.badge.key"
         case .security: return "lock.shield"
@@ -55,7 +57,7 @@ enum Page: Hashable, Identifiable {
         case .build, .benchmarks, .release, .profile, .devcontainer, .handoff: return Theme.yellow
         case .docker, .databases, .ports, .logs: return Theme.cyan
         case .vaults, .mirrors, .files: return Theme.green
-        case .schedules, .clean: return Theme.magenta
+        case .schedules, .storage, .clean: return Theme.magenta
         case .sharing, .security: return Theme.red
         }
     }
@@ -78,6 +80,7 @@ enum Page: Hashable, Identifiable {
         case .mirrors: return "Mirrors"
         case .files: return "Files & Clipboard"
         case .schedules: return "Schedules"
+        case .storage: return "Storage"
         case .clean: return "Cleanup"
         case .sharing: return "Sharing"
         case .security: return "Devices & Keys"
@@ -90,7 +93,7 @@ enum Page: Hashable, Identifiable {
         case .build, .benchmarks, .release, .profile, .devcontainer, .handoff: return "Project"
         case .docker, .databases, .ports, .logs: return "Services"
         case .vaults, .mirrors, .files: return "Sync"
-        case .schedules, .clean: return "Automation"
+        case .schedules, .storage, .clean: return "Automation"
         case .sharing, .security: return "Security"
         }
     }

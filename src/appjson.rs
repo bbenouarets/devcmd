@@ -195,7 +195,12 @@ pub fn run(query: &str, arg: Option<String>, caches: bool) -> Result<()> {
         "project" => project(arg.map(PathBuf::from).unwrap_or(std::env::current_dir()?)),
         "update" => crate::update::status_json(),
         "top" => serde_json::to_value(crate::top::fetch(arg.as_deref(), 25)?)?,
-        q => bail!("unknown query '{q}': state, overview, containers, ports, log-sources [device], repos [device], clean [path], project [path], update, top [device]"),
+        // `space` (this device), `space deep`, or `space <device>`.
+        "space" => match arg.as_deref() {
+            Some("deep") => serde_json::to_value(crate::space::scan(true))?,
+            other => serde_json::to_value(crate::space::fetch(other, false)?)?,
+        },
+        q => bail!("unknown query '{q}': state, overview, containers, ports, log-sources [device], repos [device], clean [path], project [path], update, top [device], space [deep|device]"),
     };
     println!("{}", serde_json::to_string(&v)?);
     Ok(())

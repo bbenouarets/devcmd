@@ -187,7 +187,7 @@ enum Snapshot {
         window.setContentSize(NSSize(width: 1380, height: 860))
         guard let store = Snapshot.store else { print("no store"); exit(1) }
         await store.refresh()
-        let pages: [(String, Page)] = [("dashboard", .dashboard), ("device", .device("local")), ("build", .build), ("docker", .docker), ("sharing", .sharing), ("security", .security), ("schedules", .schedules), ("ports", .ports), ("vaults", .vaults)]
+        let pages: [(String, Page)] = [("dashboard", .dashboard), ("device", .device("local")), ("build", .build), ("docker", .docker), ("sharing", .sharing), ("security", .security), ("schedules", .schedules), ("ports", .ports), ("vaults", .vaults), ("storage", .storage)]
         for (name, page) in pages {
             if name == "docker" { store.run("version", ["--version"], icon: "info.circle") }
             store.open(page)

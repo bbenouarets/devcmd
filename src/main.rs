@@ -29,6 +29,7 @@ mod sync;
 mod sysinfo;
 mod testsplit;
 mod tls;
+mod space;
 mod top;
 mod transfer;
 mod tui;
@@ -220,6 +221,26 @@ enum Cmd {
         web: bool,
     },
     /// The processes that use the most CPU – here or on another device
+    /// What fills the disk: tool and app caches, simulators, Xcode archives,
+    /// Docker, AI models, VMs, toolchain versions and the largest folders.
+    /// --clean deletes what is safe to delete (rebuilt or downloaded when needed)
+    Space {
+        /// Device to look at (default: this one; read-only)
+        #[arg(long)]
+        on: Option<String>,
+        /// macOS: also Desktop, Documents, Downloads, other apps' data and the Trash (asks for permission)
+        #[arg(long)]
+        deep: bool,
+        /// Delete all safe items, or the items named by their key (from the list)
+        #[arg(long, num_args = 0.., value_name = "KEY")]
+        clean: Option<Vec<String>>,
+        /// Only show what --clean would delete
+        #[arg(short = 'n', long)]
+        dry_run: bool,
+        /// Delete without asking
+        #[arg(short, long)]
+        yes: bool,
+    },
     Top {
         /// Device to look at (default: this one)
         #[arg(long)]
@@ -233,7 +254,7 @@ enum Cmd {
     },
     /// JSON for front ends such as the macOS app: state, overview, containers,
     /// ports, log-sources [device], repos [device], clean [path], project [path],
-    /// update, top [device]
+    /// update, top [device], space [deep|device]
     #[command(hide = true)]
     App {
         query: String,
@@ -917,6 +938,7 @@ fn real_main() -> Result<()> {
         }),
         Some(Cmd::Dashboard { watch, web }) => dashboard::run(web, watch),
         Some(Cmd::Top { on, count, watch }) => top::run(on, count, watch),
+        Some(Cmd::Space { on, deep, clean, dry_run, yes }) => space::run(space::Opts { on, deep, clean, yes, dry_run }),
         Some(Cmd::Expose { port, minutes, path }) => expose::run(port, minutes, path),
         Some(Cmd::Image(ImageCmd::Push { images, to })) => dockerx::image(true, images, to),
         Some(Cmd::Image(ImageCmd::Pull { images, from })) => dockerx::image(false, images, from),

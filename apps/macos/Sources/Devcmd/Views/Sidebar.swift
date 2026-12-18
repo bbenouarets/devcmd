@@ -35,6 +35,7 @@ struct SidebarView: View {
             }
             section("Automation") {
                 row(.schedules)
+                row(.storage)
                 row(.clean)
             }
             section("Security") {
