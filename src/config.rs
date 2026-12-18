@@ -34,6 +34,7 @@ pub struct Config {
     pub clipboard: ClipboardConfig,
     /// Logs for paired devices (`devcmd logs`).
     pub logs: LogsConfig,
+    pub browse: BrowseConfig,
     /// Automatic cleanup of build output (`devcmd clean`).
     pub clean: CleanConfig,
     /// Shared build cache between paired devices (`devcmd cache`).
@@ -363,6 +364,22 @@ pub struct ClipboardConfig {
     pub sync: bool,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BrowseConfig {
+    /// Paired devices may list and fetch files of the home directory here
+    /// (`devcmd ls` / `devcmd fetch`, the TUI's file browser). Off by default.
+    pub accept: bool,
+    /// Only these paired devices (ids); empty: all paired devices.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
+    /// Hidden files and folders (dotfiles) are left out unless this is on.
+    pub hidden: bool,
+    /// macOS: also folders the system guards with a permission prompt
+    /// (Desktop, Documents, Downloads …). Off: such a prompt would block requests.
+    pub guarded: bool,
+}
+
 /// Something a device can share with paired devices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShareKind {
@@ -373,10 +390,11 @@ pub enum ShareKind {
     Files,
     Clipboard,
     Logs,
+    Browse,
 }
 
 impl ShareKind {
-    pub const ALL: [ShareKind; 7] = [ShareKind::Builds, ShareKind::Docker, ShareKind::Ports, ShareKind::Shell, ShareKind::Files, ShareKind::Clipboard, ShareKind::Logs];
+    pub const ALL: [ShareKind; 8] = [ShareKind::Builds, ShareKind::Docker, ShareKind::Ports, ShareKind::Shell, ShareKind::Files, ShareKind::Clipboard, ShareKind::Logs, ShareKind::Browse];
 
     pub fn from_name(s: &str) -> Option<ShareKind> {
         Self::ALL.into_iter().find(|k| k.name() == s)
@@ -391,6 +409,7 @@ impl ShareKind {
             ShareKind::Files => "files",
             ShareKind::Clipboard => "clipboard",
             ShareKind::Logs => "logs",
+            ShareKind::Browse => "browse",
         }
     }
 }
@@ -458,6 +477,7 @@ impl Config {
             ShareKind::Files => (&mut self.files.accept, &mut self.files.devices),
             ShareKind::Clipboard => (&mut self.clipboard.accept, &mut self.clipboard.devices),
             ShareKind::Logs => (&mut self.logs.accept, &mut self.logs.devices),
+            ShareKind::Browse => (&mut self.browse.accept, &mut self.browse.devices),
         }
     }
 

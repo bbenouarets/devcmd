@@ -10,7 +10,7 @@ devcmd is made for your own devices – also on networks you do not fully trust 
 | Identity | Each device has its own certificate, **pinned** at pairing (SHA-256 fingerprint) |
 | Pairing | SPAKE2 with the 6-digit code, bound to both certificates; the code never leaves the device |
 | Access | A separate token per device pair; `unpair` revokes it |
-| Sharing | Builds, Docker, ports, logs, the shell and the clipboard are **off** by default and only enabled with `devcmd allow` – for all or only some paired devices |
+| Sharing | Builds, Docker, ports, logs, the shell, the clipboard and browsing files are **off** by default and only enabled with `devcmd allow` – for all or only some paired devices |
 | Updates | Release binaries are verified against their SHA-256 checksums; paired devices can only trigger an update to the latest official release |
 | Plain HTTP | Only from the device itself (loopback); everyone else gets `426 Upgrade Required` |
 
@@ -59,7 +59,8 @@ An active attacker gets at most 5 attempts per code (a 5 in 1,000,000 chance); t
 | `logs` | Read the devcmd service log, container logs and user service logs ([`devcmd logs`](logs.md)) | `devcmd allow logs` |
 | `shell` | Open a shell as your user ([`devcmd shell`](shell.md)) | `devcmd allow shell` |
 | `files` | Put files into the download folder ([`devcmd send`](files-clipboard.md)) – **on** by default, nothing is overwritten | `devcmd allow files` |
-| `clipboard` | Read and set the clipboard ([`devcmd clip`](files-clipboard.md)) | `devcmd allow clipboard` |
+| `clipboard` | Read and set the clipboard, text and images ([`devcmd clip`](files-clipboard.md)) | `devcmd allow clipboard` |
+| `browse` | List and fetch files of the home directory – no hidden files, no keys or tokens, nothing outside home ([`devcmd ls` / `fetch`](files-clipboard.md#browsing-another-device)) | `devcmd allow browse` |
 
 `devcmd allow` without an argument shows what is shared; `devcmd deny <share>` takes it back.
 

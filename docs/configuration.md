@@ -72,6 +72,11 @@ dir = "/home/me/Inbox"   # where they land (default: Downloads)
 [clipboard]
 accept = false     # paired devices may read/set the clipboard (devcmd allow clipboard)
 sync = false       # shared clipboard (devcmd clip --sync on)
+
+[browse]
+accept = false     # paired devices may list and fetch files of the home directory (devcmd allow browse)
+hidden = false     # also hidden files (dotfiles); keys and tokens are never handed out
+guarded = false    # macOS: also Desktop, Documents, Downloads … (macOS asks for permission)
 ```
 
 Time-limited shares (`devcmd allow … --for-time`) are kept as `[[timed]]` entries (`what`, `peer`, `until` as Unix time) until they end.

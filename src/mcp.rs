@@ -136,9 +136,9 @@ fn command_for(name: &str, a: &Value) -> Result<Invocation, String> {
             args.extend(paths);
             on(&mut args, "--to");
         }
-        "devcmd_clipboard_get" => args.extend(["clip".into(), "--from".into(), need("device")?]),
+        "devcmd_clipboard_get" => args.extend(["clip".into(), "--text".into(), "--from".into(), need("device")?]),
         "devcmd_clipboard_set" => {
-            args.extend(["clip".into(), "--to".into(), need("device")?]);
+            args.extend(["clip".into(), "--text".into(), "--to".into(), need("device")?]);
             stdin = Some(need("text")?);
         }
         "devcmd_handoff" => {
@@ -316,7 +316,7 @@ mod tests {
         let bad = handle(&json!({"jsonrpc":"2.0","id":3,"method":"nope"})).unwrap();
         assert_eq!(bad["error"]["code"], -32601);
         let (args, _, stdin) = command_for("devcmd_clipboard_set", &json!({"device":"mac","text":"hi"})).unwrap();
-        assert_eq!(args, ["clip", "--to", "mac"]);
+        assert_eq!(args, ["clip", "--text", "--to", "mac"]);
         assert_eq!(stdin.as_deref(), Some("hi"));
         let (args, _, _) = command_for("devcmd_build", &json!({"device":"pc","release":true,"args":["--bin","x"]})).unwrap();
         assert_eq!(args, ["build", "--on", "pc", "--release", "--", "--bin", "x"]);

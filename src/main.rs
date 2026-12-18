@@ -1,6 +1,7 @@
 mod appjson;
 mod audit;
 mod bench;
+mod browse;
 mod build;
 mod cache;
 mod clean;
@@ -368,9 +369,31 @@ enum Cmd {
         /// Copy the device's clipboard here (to stdout when piped)
         #[arg(long)]
         from: Option<String>,
+        /// With --to: send this file (text or a PNG image) instead of the clipboard
+        #[arg(long, requires = "to")]
+        file: Option<PathBuf>,
+        /// With --from: save the clipboard (text or PNG image) to this file
+        #[arg(long, requires = "from")]
+        out: Option<PathBuf>,
+        /// Text only, never images (for scripts)
+        #[arg(long)]
+        text: bool,
         /// Keep the clipboard in sync with paired devices that do the same
         #[arg(long, value_name = "on|off", conflicts_with_all = ["to", "from"])]
         sync: Option<OnOff>,
+    },
+    /// List a folder of another device: devcmd ls mac:Projects (it must share
+    /// its files: devcmd allow browse)
+    Ls {
+        /// <device>:<path> – the path is relative to its home directory
+        spec: String,
+    },
+    /// Copy a file or folder of another device here: devcmd fetch mac:notes.md
+    Fetch {
+        /// <device>:<path> – the path is relative to its home directory
+        spec: String,
+        /// Target folder (default: the download folder)
+        dest: Option<PathBuf>,
     },
     /// Wake a sleeping paired device (Wake-on-LAN)
     Wake {
@@ -789,6 +812,8 @@ enum Share {
     Clipboard,
     /// the devcmd log, container and service logs (devcmd logs)
     Logs,
+    /// listing and fetching files of the home directory (devcmd ls / fetch, TUI file browser)
+    Browse,
 }
 
 #[derive(Subcommand)]
@@ -1126,7 +1151,9 @@ fn real_main() -> Result<()> {
         }),
         Some(Cmd::Send { paths, to }) => transfer::send(paths, to),
         Some(Cmd::Clip { sync: Some(on), .. }) => clip_sync(matches!(on, OnOff::On)),
-        Some(Cmd::Clip { to, from, sync: None }) => transfer::clip(to, from),
+        Some(Cmd::Clip { to, from, file, out, text, sync: None }) => transfer::clip(to, from, file, out, text),
+        Some(Cmd::Ls { spec }) => browse::ls(&spec),
+        Some(Cmd::Fetch { spec, dest }) => browse::fetch(&spec, dest),
         Some(Cmd::Wake { device, no_wait }) => wake(&device, !no_wait),
         Some(Cmd::Status { device }) => status(device),
         Some(Cmd::Address { device, addr, remove }) => address(&device, addr, remove),
@@ -1516,6 +1543,7 @@ impl Share {
             Share::Files => config::ShareKind::Files,
             Share::Clipboard => config::ShareKind::Clipboard,
             Share::Logs => config::ShareKind::Logs,
+            Share::Browse => config::ShareKind::Browse,
         }
     }
 }
@@ -1581,7 +1609,7 @@ fn share_access(what: Option<Share>, on: bool, only: Vec<String>, projects: Vec<
         }
         cfg.save()?;
     } else if !only.is_empty() {
-        bail!("name what to share: devcmd allow <builds|docker|ports|shell|files|clipboard|logs> --for <device>");
+        bail!("name what to share: devcmd allow <builds|docker|ports|shell|files|clipboard|logs|browse> --for <device>");
     }
     let names = |ids: &[String]| ids.iter().map(|id| cfg.peers.iter().find(|p| p.id == *id).map(|p| p.name.clone()).unwrap_or_else(|| format!("unpaired {}", &id[..id.len().min(6)]))).collect::<Vec<_>>().join(", ");
     let row = |k: config::ShareKind, note: &str| {
@@ -1608,10 +1636,12 @@ fn share_access(what: Option<Share>, on: bool, only: Vec<String>, projects: Vec<
     row(K::Files, "receive files into the download folder (devcmd send)");
     row(K::Clipboard, "read and set the clipboard (devcmd clip)");
     row(K::Logs, "read the devcmd log, container and service logs (devcmd logs)");
+    row(K::Browse, "list and fetch files of the home directory (devcmd ls / fetch)");
     let slug = util::slug(&cfg.device_name());
     match (what, on) {
-        (None, _) => println!("\nChange with: devcmd allow|deny <builds|docker|ports|shell|files|clipboard|logs> [--for <device>]"),
+        (None, _) => println!("\nChange with: devcmd allow|deny <builds|docker|ports|shell|files|clipboard|logs|browse> [--for <device>]"),
         (Some(Share::Docker), true) => println!("\nOn a paired device:  devcmd docker connect {slug}"),
+        (Some(Share::Browse), true) => println!("\nOn a paired device:  devcmd ls {slug}:   (hidden files: [browse] hidden = true)"),
         (Some(Share::Shell), true) => println!("\nOn a paired device:  devcmd shell --on {slug}"),
         (Some(Share::Ports), true) => println!("\nOn a paired device:  devcmd forward --on {slug} <port>"),
         (Some(Share::Clipboard), true) => println!("\nOn a paired device:  devcmd clip --from {slug}  /  devcmd clip --to {slug}"),
