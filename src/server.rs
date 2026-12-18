@@ -117,6 +117,9 @@ pub struct ServerInfo {
     /// Remote build support (devices paired with this one).
     #[serde(default)]
     pub build: Option<crate::build::BuildInfo>,
+    /// What paired devices may use here (builds, Docker, ports).
+    #[serde(default)]
+    pub access: Option<crate::tunnel::Access>,
 }
 
 pub struct ServerHandle {
@@ -258,6 +261,10 @@ fn handle(ctx: &Ctx, mut req: Request) {
                 ctx.logger.log(format!("{remote} unpaired"));
             }
             req.respond(Response::from_string("").with_status_code(code)).map_err(Into::into)
+        }
+        (_, p) if ctx.opts.peers && p.starts_with("/api/tunnel/") => {
+            let password = basic_password(&req);
+            crate::tunnel::serve(req, p, &query, ctx.opts.token.as_deref(), password, &|m| ctx.logger.log(m))
         }
         (_, p) if ctx.opts.peers && p.starts_with("/api/build/") => {
             let password = basic_password(&req);
@@ -519,6 +526,7 @@ fn respond_info(ctx: &Ctx, req: Request) -> Result<()> {
         read_only: ctx.opts.read_only,
         repos: list_repos(&ctx.opts.root),
         build: ctx.opts.peers.then(|| crate::build::local_info(crate::config::Config::load().map(|c| c.build.accept).unwrap_or(false))),
+        access: ctx.opts.peers.then(|| crate::tunnel::local_access(&crate::config::Config::load().unwrap_or_default())),
     };
     let json = serde_json::to_string(&info)?;
     req.respond(Response::from_string(json).with_header(header("Content-Type", "application/json")))?;

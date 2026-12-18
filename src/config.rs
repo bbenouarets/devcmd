@@ -22,6 +22,10 @@ pub struct Config {
     pub service: ServiceConfig,
     /// Remote builds for paired devices.
     pub build: BuildConfig,
+    /// Docker: share this device's engine, use those of paired devices.
+    pub docker: DockerConfig,
+    /// Port forwarding to services of this device.
+    pub ports: PortsConfig,
     /// Devices linked with `devcmd pair`.
     #[serde(rename = "peer")]
     pub peers: Vec<Peer>,
@@ -94,6 +98,25 @@ impl Default for ServiceConfig {
 pub struct BuildConfig {
     /// Paired devices may build, test and run projects here
     /// (`devcmd builder on`). Off by default: it runs their code.
+    pub accept: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DockerConfig {
+    /// Paired devices may use this device's Docker engine (`devcmd allow docker`).
+    /// Off by default: Docker access equals root access.
+    pub accept: bool,
+    /// Paired devices whose Docker engine the service makes available locally
+    /// (`devcmd docker connect <device>`).
+    pub connect: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PortsConfig {
+    /// Paired devices may reach services listening on localhost here
+    /// (`devcmd allow ports`).
     pub accept: bool,
 }
 

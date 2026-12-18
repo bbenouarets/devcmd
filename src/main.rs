@@ -7,6 +7,7 @@ mod peers;
 mod server;
 mod sync;
 mod tui;
+mod tunnel;
 mod util;
 
 use std::io::{BufRead, Write};
@@ -25,7 +26,7 @@ use config::{Config, KnownServer};
     version,
     about = "Developer toolbox: git between your devices, Obsidian vault sync and a git TUI",
     long_about = None,
-    after_help = "Getting started:\n  devcmd pair            on the first device: shows a 6-digit code\n  devcmd pair <code>     on the second device: links both for good\n  devcmd share           publish the current repository on this device\n  devcmd clone <device>/<repo>\n  devcmd vault add <folder>\n  devcmd build --on <device>   build Go/Rust/C# there (after `devcmd builder on` on it)\n\nEvery installation is server and client; a small background service keeps\neverything reachable and in sync."
+    after_help = "Getting started:\n  devcmd pair            on the first device: shows a 6-digit code\n  devcmd pair <code>     on the second device: links both for good\n  devcmd share           publish the current repository on this device\n  devcmd clone <device>/<repo>\n  devcmd vault add <folder>\n  devcmd build --on <device>   build Go/Rust/C# there (after `devcmd allow builds` on it)\n  devcmd docker connect <device>   use its Docker engine (after `devcmd allow docker` on it)\n\nEvery installation is server and client; a small background service keeps\neverything reachable and in sync."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -91,6 +92,34 @@ enum Cmd {
     /// Let paired devices build on this device (off by default)
     #[command(subcommand)]
     Builder(BuilderCmd),
+    /// Reach ports of a paired device as localhost: devcmd forward 5432 8080:80
+    Forward {
+        /// Device whose ports to reach (default: the only one sharing ports)
+        #[arg(long)]
+        on: Option<String>,
+        /// `PORT` or `LOCAL:REMOTE`
+        #[arg(required = true)]
+        ports: Vec<String>,
+    },
+    /// Use the Docker engine of a paired device (Docker itself stays private)
+    #[command(subcommand)]
+    Docker(DockerCmd),
+    /// Run `docker compose` on a paired device with the project files sent
+    /// along: devcmd compose --on <device> up -d
+    #[command(trailing_var_arg = true)]
+    Compose {
+        /// Device to run on (default: the only one that accepts builds)
+        #[arg(long)]
+        on: Option<String>,
+        /// Arguments for docker compose
+        #[arg(required = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Let paired devices use builds, Docker or ports of this device
+    /// (without argument: show what is shared)
+    Allow { what: Option<Share> },
+    /// Stop sharing builds, Docker or ports with paired devices
+    Deny { what: Share },
     /// Keep folders such as Obsidian vaults in sync across devices
     #[command(subcommand)]
     Vault(VaultCmd),
@@ -149,6 +178,29 @@ struct BuildArgs {
     /// Extra arguments for the build tool (for `run`: for the program)
     #[arg(last = true)]
     args: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, clap::ValueEnum)]
+enum Share {
+    /// build, test, run and remote commands
+    Builds,
+    /// the Docker engine (equals root access on this device)
+    Docker,
+    /// services listening on localhost here
+    Ports,
+}
+
+#[derive(Subcommand)]
+enum DockerCmd {
+    /// Make the Docker engine of a paired device available here (as a docker
+    /// context named after the device)
+    Connect { device: Option<String> },
+    /// Remove a connected Docker engine
+    Disconnect { device: String },
+    /// Show shared and connected Docker engines
+    Status,
+    /// Serve the socket in the foreground (when the background service is off)
+    Proxy { device: String },
 }
 
 #[derive(Subcommand)]
@@ -309,6 +361,16 @@ fn real_main() -> Result<()> {
             remote_build(build::Action::Exec, BuildArgs { on, release: false, lang: None, args: command })
         }
         Some(Cmd::Builder(cmd)) => builder(cmd),
+        Some(Cmd::Forward { on, ports }) => tunnel::forward(on, ports),
+        Some(Cmd::Docker(cmd)) => match cmd {
+            DockerCmd::Connect { device } => tunnel::docker_connect(device),
+            DockerCmd::Disconnect { device } => tunnel::docker_disconnect(&device),
+            DockerCmd::Status => tunnel::docker_status(),
+            DockerCmd::Proxy { device } => tunnel::docker_proxy(&device),
+        },
+        Some(Cmd::Compose { on, args }) => compose(on, args),
+        Some(Cmd::Allow { what }) => share_access(what, true),
+        Some(Cmd::Deny { what }) => share_access(Some(what), false),
         Some(Cmd::Vault(cmd)) => vault(cmd),
         Some(Cmd::Service(cmd)) => match cmd {
             ServiceCmd::Install => sync::service::install(),
@@ -386,10 +448,18 @@ fn devices() -> Result<()> {
             Ok((200, body)) => {
                 let info = serde_json::from_str::<server::ServerInfo>(&body).ok();
                 let n = info.as_ref().map(|i| i.repos.len()).unwrap_or(0);
-                let builds = match info.and_then(|i| i.build) {
+                let mut builds = match info.as_ref().and_then(|i| i.build.clone()) {
                     Some(b) if b.accept => format!(" · builds {} ({})", b.platform(), if b.tools.is_empty() { "no toolchains".into() } else { b.tools.join(", ") }),
                     _ => String::new(),
                 };
+                if let Some(a) = info.and_then(|i| i.access) {
+                    if a.docker && a.docker_engine {
+                        builds.push_str(" · docker");
+                    }
+                    if a.ports {
+                        builds.push_str(" · ports");
+                    }
+                }
                 println!("  \x1b[32m●\x1b[0m {:<20} {:<22} online · {n} repositories{builds}", p.name, p.addr);
             }
             Ok((401, _)) => println!("  \x1b[31m●\x1b[0m {:<20} {:<22} refuses access – pair again", p.name, p.addr),
@@ -411,6 +481,47 @@ fn remote_build(action: build::Action, a: BuildArgs) -> Result<()> {
     let code = build::run(build::Opts { on: a.on, action, release: a.release, lang: a.lang, args: a.args })?;
     if code != 0 {
         std::process::exit(if (1..=255).contains(&code) { code } else { 1 });
+    }
+    Ok(())
+}
+
+fn compose(on: Option<String>, args: Vec<String>) -> Result<()> {
+    let cwd = std::env::current_dir()?;
+    let mut full = vec!["docker".to_string(), "compose".to_string()];
+    // The files live in a build workspace there: keep the project name of this folder.
+    if !args.iter().any(|a| a == "-p" || a.starts_with("--project-name")) {
+        let name = cwd.file_name().map(|n| util::slug(&n.to_string_lossy())).unwrap_or_else(|| "devcmd".into());
+        full.extend(["-p".to_string(), name]);
+    }
+    full.extend(args);
+    remote_build(build::Action::Exec, BuildArgs { on, release: false, lang: None, args: full })
+}
+
+fn share_access(what: Option<Share>, on: bool) -> Result<()> {
+    let mut cfg = Config::load()?;
+    if let Some(w) = what {
+        match w {
+            Share::Builds => cfg.build.accept = on,
+            Share::Docker => cfg.docker.accept = on,
+            Share::Ports => cfg.ports.accept = on,
+        }
+        cfg.save()?;
+    }
+    let a = tunnel::local_access(&cfg);
+    let row = |name: &str, shared: bool, note: &str| {
+        let mark = if shared { "\x1b[32m● shared\x1b[0m    " } else { "\x1b[2m○ not shared\x1b[0m" };
+        println!("  {name:<8} {mark}  \x1b[2m{note}\x1b[0m");
+    };
+    println!("\x1b[1m{}\x1b[0m shares with paired devices:", cfg.device_name());
+    row("builds", a.builds, "build, test, run and remote commands (runs their code here)");
+    row("docker", a.docker, if a.docker_engine { "the Docker engine (equals root access here)" } else { "the Docker engine – none running here" });
+    row("ports", a.ports, "services listening on localhost here");
+    if what.is_none() {
+        println!("\nChange with: devcmd allow <builds|docker|ports>, devcmd deny <…>");
+    } else if on && what == Some(Share::Docker) {
+        println!("\nOn a paired device:  devcmd docker connect {}", util::slug(&cfg.device_name()));
+    } else if on && what == Some(Share::Ports) {
+        println!("\nOn a paired device:  devcmd forward --on {} <port>", util::slug(&cfg.device_name()));
     }
     Ok(())
 }

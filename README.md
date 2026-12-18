@@ -3,6 +3,7 @@
 Entwickler-Werkzeugkasten in einem einzigen, schlanken Binary (Rust, ~2,7 MB, ~5 MB RAM):
 
 - **Git zwischen deinen Geräten** – jede Installation ist Server und Client zugleich. Geräte werden einmal per 6-stelligem Code gepaart und bleiben verknüpft, auch wenn sich ihre IP ändert. Keine Cloud, kein externer Server.
+- **Remote Docker & Port-Forwarding** – die Docker-Engine eines anderen Geräts nutzen, als wäre sie lokal, und dessen Dienste als `localhost` erreichen. Docker selbst bleibt dabei privat.
 - **Remote Builds** – Go-, Rust- und C#-Projekte auf einem gepaarten Gerät bauen, testen oder starten; Ausgabe live, fertige Binaries kommen zurück.
 - **Obsidian-/Ordner-Sync** – hält Vaults auf allen Geräten synchron, löst Konflikte selbst und fragt nur im Zweifel nach.
 - **Git-TUI** – Status/Staging mit Diff, Commit-Editor, Log mit Graph, Branches, Worktrees, Stash, Geräte und Sync. Für die Tastatur optimiert, komplett mausbedienbar.
@@ -32,7 +33,7 @@ Von Hand geht es auch mit `cargo install --path .`. Voraussetzung ist `git` im `
 
 ### Skill für KI-Agenten
 
-`.claude/skills/devcmd/SKILL.md` erklärt Agenten wie Claude Code die Nutzung von devcmd: Befehle und welche davon interaktiv sind, Sicherheitsregeln (kein `builder on` ohne Zustimmung, Tokens nicht ausgeben) und isoliertes Testen. In diesem Repository gilt der Skill automatisch. `scripts/install.sh` installiert ihn zusätzlich global, damit er in allen Projekten verfügbar ist.
+`.claude/skills/devcmd/SKILL.md` erklärt Agenten wie Claude Code die Nutzung von devcmd: Befehle und welche davon interaktiv sind, Sicherheitsregeln (keine Freigaben wie `allow docker` ohne Zustimmung, Tokens nicht ausgeben) und isoliertes Testen. In diesem Repository gilt der Skill automatisch. `scripts/install.sh` installiert ihn zusätzlich global, damit er in allen Projekten verfügbar ist.
 
 ## Schnellstart
 
@@ -148,7 +149,14 @@ name = "Laptop"    # Gerätename im Netz, bei Peers und in der Historie (Standar
 auto = true        # Dienst beim ersten Aufruf automatisch einrichten
 
 [build]
-accept = false     # Builds gepaarter Geräte annehmen (devcmd builder on)
+accept = false     # Builds gepaarter Geräte annehmen (devcmd allow builds)
+
+[docker]
+accept = false     # Docker-Engine mit gepaarten Geräten teilen (devcmd allow docker)
+connect = []       # Docker-Engines gepaarter Geräte, die hier bereitstehen (devcmd docker connect)
+
+[ports]
+accept = false     # Dienste auf localhost für gepaarte Geräte erreichbar (devcmd allow ports)
 
 [server]
 serve = true       # Git-Server im Dienst (Standard)
@@ -165,7 +173,7 @@ Baue, teste oder starte das Projekt im aktuellen Ordner auf einem gepaarten Ger�
 
 ```sh
 # Auf dem Build-Gerät, einmalig (Opt-in – es führt Code der gepaarten Geräte aus):
-devcmd builder on
+devcmd allow builds             # gleichbedeutend: devcmd builder on
 
 # Im Projekt, auf einem anderen gepaarten Gerät:
 devcmd build                    # baut auf dem Gerät, das Builds annimmt
@@ -187,6 +195,30 @@ devcmd remote --on linux -- 'make all && ./check.sh'   # beliebiger Befehl
 - **Toolchains:** Der Dienst findet `go`, `cargo` und `dotnet` über den PATH der Login-Shell und die üblichen Installationsorte. `devcmd builder status` zeigt, was gefunden wurde, und `devcmd devices` zeigt für jedes Gerät Plattform und Toolchains.
 - **Aufräumen:** `devcmd builder clean` löscht die Arbeitsordner, `devcmd builder off` beendet die Annahme von Builds.
 - **Grenzen:** `run` leitet keine Eingaben (stdin) weiter. Eine Cross-Compilation für das eigene OS findet nicht automatisch statt; das Ziel ist die Plattform des Build-Geräts oder ein explizites `--target`/`GOOS` über `remote`.
+
+## Remote Docker und Port-Forwarding
+
+Docker und lokale Dienste eines Geräts bleiben privat: Docker lauscht weiter nur auf seinem Unix-Socket, und Dienste können auf `127.0.0.1` bleiben. Gepaarte Geräte erreichen sie ausschließlich über devcmd, also über denselben Port 9420, mit dem Pairing-Token, und nur nach ausdrücklicher Freigabe.
+
+```sh
+# Auf dem Gerät mit Docker (z. B. Linux), einmalig:
+devcmd allow docker              # Docker-Engine teilen (entspricht root-Zugriff!)
+devcmd allow ports               # Dienste auf localhost erreichbar machen
+devcmd allow                     # zeigt, was geteilt wird; zurücknehmen: devcmd deny docker
+
+# Auf dem anderen Gerät (z. B. MacBook, nur das docker-CLI nötig: brew install docker):
+devcmd docker connect nb-unix001       # legt den Docker-Kontext "nb-unix001" an
+docker --context nb-unix001 ps         # oder: docker context use nb-unix001
+devcmd compose --on nb-unix001 up -d   # compose mit den Projektdateien von hier
+devcmd forward --on nb-unix001 5432 8080:80   # localhost:5432 → Port 5432 dort, localhost:8080 → 80
+```
+
+- **Docker:** Der Hintergrunddienst stellt einen lokalen Socket bereit (macOS: `~/.devcmd/run/`, Linux: `$XDG_RUNTIME_DIR/devcmd/`). Jede Docker-Verbindung läuft durch devcmd zur Engine des anderen Geräts. `run`, `exec -it`, `logs -f`, `build`, `save`/`load` und parallele Aufrufe funktionieren wie lokal. `devcmd docker status` zeigt den Zustand, `devcmd docker disconnect <gerät>` entfernt Kontext und Socket.
+- **`devcmd compose`** schickt den Projektordner wie bei Remote Builds (nur geänderte Dateien) und startet `docker compose` dort im Arbeitsordner. Relative Bind-Mounts wie `./site:/usr/share/nginx/html` zeigen so auf die gesendeten Dateien. Der Compose-Projektname entspricht dem Ordnernamen hier, deshalb passt auch `docker --context … compose -p <name> ps`. Voraussetzung auf dem anderen Gerät: `devcmd allow builds`. Ctrl-C bei `compose up` stoppt die Container sauber.
+- **`devcmd forward`** reicht nur an Dienste auf `localhost` des anderen Geräts weiter, nie weiter ins Netz. Container-Ports kannst du daher auf `127.0.0.1:…` veröffentlichen und trotzdem vom Mac aus nutzen.
+- **Ohne Hintergrunddienst:** `devcmd docker proxy <gerät>` stellt den Socket im Vordergrund bereit.
+
+> Achtung: Die Verbindung ist noch unverschlüsselt (HTTP im LAN). Gib Docker und Ports nur in vertrauenswürdigen Netzen frei.
 
 ## TUI
 
@@ -222,4 +254,4 @@ cargo clippy --all-targets
 DEVCMD_SNAPSHOT=/pfad/zum/repo DEVCMD_KEYS="2,3,?" cargo test render_tabs -- --ignored --nocapture
 ```
 
-Aufbau: `src/server.rs` (HTTP/CGI-Server), `src/discovery.rs` (mDNS), `src/peers.rs` (Pairing, gepaarte Geräte, `devcmd://`-Remotes), `src/build.rs` (Remote Builds), `src/sync/` (Vault-Sync: `mod.rs` Engine & Dienst, `merge.rs` automatische Konfliktlösung, `conflicts.rs` Konflikt-CLI, `service.rs` Hintergrunddienst), `src/notify.rs`, `src/git.rs` (git-CLI-Wrapper), `src/config.rs`, `src/tui/` (`app.rs` Zustand & Eingaben, `ui.rs` Rendering, `editor.rs`, `highlight.rs`, `theme.rs`).
+Aufbau: `src/server.rs` (HTTP/CGI-Server), `src/discovery.rs` (mDNS), `src/peers.rs` (Pairing, gepaarte Geräte, `devcmd://`-Remotes), `src/build.rs` (Remote Builds), `src/tunnel.rs` (Remote Docker, Port-Forwarding), `src/sync/` (Vault-Sync: `mod.rs` Engine & Dienst, `merge.rs` automatische Konfliktlösung, `conflicts.rs` Konflikt-CLI, `service.rs` Hintergrunddienst), `src/notify.rs`, `src/git.rs` (git-CLI-Wrapper), `src/config.rs`, `src/tui/` (`app.rs` Zustand & Eingaben, `ui.rs` Rendering, `editor.rs`, `highlight.rs`, `theme.rs`).

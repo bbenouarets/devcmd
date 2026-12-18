@@ -1,6 +1,6 @@
 ---
 name: devcmd
-description: Use devcmd, the user's own CLI, to move git repositories between their devices, sync Obsidian vaults or folders, pair devices, and build, test or run Go, Rust and C# projects on another paired device (remote builds). Use it when the user mentions devcmd, pairing a laptop/MacBook/PC, sharing or cloning a repo to or from another of their machines, vault sync or sync conflicts, building on the Linux box or Mac, or devcmd:// git remotes. Also use it when changing or testing devcmd itself.
+description: Use devcmd, the user's own CLI, to move git repositories between their devices, sync Obsidian vaults or folders, pair devices, build, test or run Go, Rust and C# projects on another paired device (remote builds), use the Docker engine of another device (remote Docker, compose) and forward its ports. Use it when the user mentions devcmd, pairing a laptop/MacBook/PC, sharing or cloning a repo to or from another of their machines, vault sync or sync conflicts, building on the Linux box or Mac, remote Docker or docker contexts that point to another device, reaching a service of another device as localhost, or devcmd:// git remotes. Also use it when changing or testing devcmd itself.
 ---
 
 # devcmd
@@ -11,6 +11,7 @@ description: Use devcmd, the user's own CLI, to move git repositories between th
 - It shares git repositories over the LAN.
 - It keeps Obsidian vaults in sync.
 - It runs remote builds.
+- It lets one device use another device's Docker engine and ports, while Docker itself stays private.
 - It includes a git TUI.
 
 A background service is set up automatically the first time a command runs. That service runs the server, keeps the vaults in sync, and finds paired devices again after an IP change.
@@ -21,7 +22,8 @@ A background service is set up automatically the first time a command runs. That
 - **`devcmd pair` without a code blocks for up to 5 minutes.** It waits for the other device. Start it in the background and read the code from its output. To join, run `devcmd pair <code>` on the other device.
 - **Running `devcmd vault resolve` without a flag is interactive.** Pass a flag: `devcmd vault resolve <id> --current|--other|--both`.
 - **The first `devcmd` command on a machine installs a user service** (systemd user unit `devcmd.service` on Linux, LaunchAgent `dev.devcmd` on macOS). That is intended on the user's own machines. In tests and sandboxes, set `DEVCMD_NO_SERVICE=1` to prevent it.
-- **Do not run `devcmd builder on` without the user's say-so.** It lets paired devices run code on this machine. Builds are opt-in for that reason.
+- **Do not grant access without the user's say-so.** That covers `devcmd allow builds|docker|ports` and `devcmd builder on`. Builds let paired devices run code here. Docker access equals root. Ports expose services that are bound to localhost.
+- **`devcmd forward` and `devcmd docker proxy` run until they are stopped.** Start them in the background and stop them when you are done.
 - **Do not print or copy tokens.** The tokens in the config file are secrets.
 
 ## Commands
@@ -58,7 +60,8 @@ devcmd vault remove NAME          # stops syncing; files and history stay
 
 ### Remote builds (Go, Rust, C#)
 ```sh
-devcmd builder on|off|status|clean   # on the build device (opt-in)
+devcmd allow builds                  # on the build device (opt-in; same as: devcmd builder on)
+devcmd builder status|clean
 devcmd build [--on <device>] [-r] [--lang go|rust|csharp] [-- tool args]
 devcmd test  [--on <device>] [-r] [-- tool args]
 devcmd run   [--on <device>] [-r] [-- program args]
@@ -70,6 +73,22 @@ devcmd remote [--on <device>] -- '<shell command>'
 - **Binaries:** after a successful `build` they are in `.devcmd/out/<device>/`. They are built natively for the build device's OS and architecture. `.devcmd/` is git-excluded automatically.
 - **Choosing a device:** without `--on`, devcmd picks the only online device that accepts builds and has the toolchain. If several qualify, pass `--on`.
 - **Limits:** `run` does not forward stdin. Ctrl-C stops the remote job.
+
+### Remote Docker, compose and port forwarding
+```sh
+devcmd allow [builds|docker|ports]   # on the device that shares; no argument: show what is shared
+devcmd deny builds|docker|ports
+devcmd docker connect [<device>]     # creates docker context "<device>" -> local socket -> devcmd -> its engine
+docker --context <device> ps         # then use docker as usual (or: docker context use <device>)
+devcmd docker status | disconnect <device> | proxy <device>
+devcmd compose [--on <device>] up -d       # sends the project (like builds), runs `docker compose -p <folder>` there
+devcmd forward [--on <device>] 5432 8080:80   # localhost:LOCAL -> that device's localhost:REMOTE
+```
+- **Docker connections:** the background service serves the local socket (macOS: `~/.devcmd/run/docker-<device>.sock`, Linux: `$XDG_RUNTIME_DIR/devcmd/`). Every Docker connection is tunnelled through devcmd's port 9420. `exec -it`, `attach`, `logs -f`, `build` and `save` all work.
+- **Bind mounts with plain `docker -v $(pwd):…`** refer to paths on the other device. For project files, use `devcmd compose`: it syncs the folder first, so relative bind mounts work. It needs `allow builds` on the other device. Ctrl-C on `compose up` stops the containers cleanly.
+- **Port forwarding** only reaches services on the other device's localhost, never further into the network. Publish container ports on `127.0.0.1:…` there and forward them here.
+- **Tunnel errors:** they show up as Docker errors that start with `devcmd:`, for example "does not share Docker", "no Docker engine is running there" or "not paired".
+- **Encryption:** traffic is not encrypted yet (HTTP on the LAN). Do not share Docker or ports on untrusted networks.
 
 ### Service
 ```sh
@@ -89,7 +108,7 @@ Logs:
 | Config (`config.toml`, mode 0600, contains tokens) | `~/.config/devcmd/` | `~/Library/Application Support/devcmd/` |
 | Data (repos, build workspaces, pairing state) | `~/.local/share/devcmd/` | `~/Library/Application Support/devcmd/` |
 
-Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] auto`, `[build] accept`, `[sync] ...`, `[[peer]]` and `[[vault]]` entries.
+Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] auto`, `[build] accept`, `[docker] accept / connect`, `[ports] accept`, `[sync] ...`, `[[peer]]` and `[[vault]]` entries.
 
 ## Troubleshooting
 
@@ -103,11 +122,13 @@ Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] aut
 
 - **Checks:** `cargo test`, `cargo clippy --all-targets`. Keep both clean.
 - **Never touch the real config or vaults in tests.** Isolate each simulated device with `XDG_CONFIG_HOME=<tmp>/cfg XDG_DATA_HOME=<tmp>/data DEVCMD_DEVICE=<name> DEVCMD_NO_SERVICE=1 DEVCMD_NO_NOTIFY=1`.
+- **Isolating Docker in tests:** set `DOCKER_CONFIG=<tmp>/docker`, so docker contexts do not touch `~/.docker`, and `DEVCMD_RUNTIME_DIR=/run/user/$UID/<short>` (unix socket paths are limited to about 100 bytes).
 - **Simulating two devices:** give each its own `[server] port`, start each with `devcmd service run &`, then pair them with `--host 127.0.0.1:<port>`. `scripts/demo-sync.sh` does this for vault sync.
 - **Module map:**
   - `server.rs`: HTTP, git http-backend, `/api/*`
   - `peers.rs`: pairing, `devcmd://`
   - `build.rs`: remote builds
+  - `tunnel.rs`: remote Docker and port forwarding (two-connection tunnel: `/api/tunnel/open` + `/api/tunnel/up`)
   - `discovery.rs`: mDNS
   - `sync/`: vault sync and the service
   - `tui/`: the TUI

@@ -489,7 +489,7 @@ fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
 }
 
 /// Who is asking: `local` for this device's own token, else the peer id.
-fn requester(own_token: Option<&str>, password: Option<&str>) -> Option<String> {
+pub(crate) fn requester(own_token: Option<&str>, password: Option<&str>) -> Option<String> {
     let pass = password?;
     if own_token.is_some_and(|t| util::secure_eq(t, pass)) {
         return Some("local".into());
@@ -736,9 +736,21 @@ impl Drop for JobGuard {
         if self.done {
             return;
         }
+        // Like Ctrl-C locally: let the job clean up (e.g. `docker compose up`
+        // stops its containers), then make sure nothing is left.
         #[cfg(unix)]
-        unsafe {
-            libc::kill(-(self.child.id() as i32), libc::SIGKILL);
+        {
+            let group = -(self.child.id() as i32);
+            unsafe {
+                libc::kill(group, libc::SIGINT);
+            }
+            let until = Instant::now() + Duration::from_secs(15);
+            while Instant::now() < until && matches!(self.child.try_wait(), Ok(None)) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            unsafe {
+                libc::kill(group, libc::SIGKILL);
+            }
         }
         #[cfg(windows)]
         let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &self.child.id().to_string()]).output();
@@ -817,10 +829,10 @@ fn run_job(req: Request, client: &str, job: Job) -> Result<()> {
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
+                // Keep draining after the client left: a job that is shutting
+                // down (e.g. compose stopping containers) must not die on SIGPIPE.
                 Ok(n) => {
-                    if tx.send(buf[..n].to_vec()).is_err() {
-                        break;
-                    }
+                    let _ = tx.send(buf[..n].to_vec());
                 }
             }
         }

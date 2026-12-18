@@ -553,6 +553,8 @@ pub fn daemon(serve: bool) -> Result<()> {
     let mut browser = crate::discovery::Browser::new().map_err(|e| log(format!("device discovery disabled: {e}"))).ok();
     let mut browser_since = Instant::now();
     let mut rediscover = false;
+    // Local sockets for the Docker engines of paired devices (`devcmd docker connect`).
+    let mut docker = crate::tunnel::Proxies::default();
 
     loop {
         // A fresh browse queries the network again: regularly, and soon after a
@@ -585,6 +587,7 @@ pub fn daemon(serve: bool) -> Result<()> {
             }
         }
         update_server(&mut cfg, &mut server, &mut server_retry);
+        docker.reconcile(&cfg, &|m| log(m));
         let s = cfg.sync.clone();
         for vault in &cfg.vaults {
             let state = states.entry(vault.path.clone()).or_insert_with(|| {
