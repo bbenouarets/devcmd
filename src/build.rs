@@ -43,6 +43,39 @@ pub enum Lang {
     #[serde(rename = "csharp")]
     #[value(name = "csharp", alias = "cs", alias = "dotnet")]
     CSharp,
+    #[serde(rename = "swift")]
+    #[value(name = "swift")]
+    Swift,
+    #[serde(rename = "xcode")]
+    #[value(name = "xcode", alias = "xcodebuild")]
+    Xcode,
+    #[serde(rename = "node")]
+    #[value(name = "node", alias = "js", alias = "ts", alias = "bun", alias = "npm")]
+    Node,
+    #[serde(rename = "python")]
+    #[value(name = "python", alias = "py")]
+    Python,
+    #[serde(rename = "java")]
+    #[value(name = "java", alias = "kotlin", alias = "gradle", alias = "maven")]
+    Java,
+}
+
+/// All toolchains `devcmd builder status` and `/api/info` report.
+const TOOLS: [&str; 13] = ["go", "cargo", "dotnet", "swift", "xcodebuild", "node", "bun", "python3", "uv", "java", "gradle", "mvn", "npm"];
+
+fn has_file(dir: &Path, name: &str) -> bool {
+    dir.join(name).is_file()
+}
+
+fn has_ext(dir: &Path, exts: &[&str]) -> bool {
+    fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().to_lowercase();
+                exts.iter().any(|x| n.ends_with(x))
+            })
+        })
+        .unwrap_or(false)
 }
 
 impl Lang {
@@ -51,14 +84,35 @@ impl Lang {
             Lang::Go => "Go",
             Lang::Rust => "Rust",
             Lang::CSharp => "C#",
+            Lang::Swift => "Swift",
+            Lang::Xcode => "Xcode",
+            Lang::Node => "Node.js",
+            Lang::Python => "Python",
+            Lang::Java => "Java/Kotlin",
         }
     }
 
+    /// The toolchain a device needs (as listed in `BuildInfo::tools`).
     fn tool(self) -> &'static str {
         match self {
             Lang::Go => "go",
             Lang::Rust => "cargo",
             Lang::CSharp => "dotnet",
+            Lang::Swift => "swift",
+            Lang::Xcode => "xcodebuild",
+            Lang::Node => "node",
+            Lang::Python => "python3",
+            Lang::Java => "java",
+        }
+    }
+
+    /// Can a device with these toolchains build this language?
+    fn available(self, tools: &[String]) -> bool {
+        let has = |t: &str| tools.iter().any(|x| x == t);
+        match self {
+            Lang::Node => has("node") || has("bun"),
+            Lang::Python => has("python3") || has("uv"),
+            l => has(l.tool()),
         }
     }
 
@@ -74,11 +128,16 @@ impl Lang {
                 })
             })
             .unwrap_or(false),
+            Lang::Swift => has_file(dir, "Package.swift"),
+            Lang::Xcode => has_ext(dir, &[".xcodeproj", ".xcworkspace"]),
+            Lang::Node => has_file(dir, "package.json"),
+            Lang::Python => ["pyproject.toml", "requirements.txt", "setup.py"].iter().any(|f| has_file(dir, f)),
+            Lang::Java => ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml"].iter().any(|f| has_file(dir, f)),
         }
     }
 
     fn detect(dir: &Path) -> Option<Lang> {
-        [Lang::Rust, Lang::Go, Lang::CSharp].into_iter().find(|l| l.marks(dir))
+        [Lang::Rust, Lang::Go, Lang::CSharp, Lang::Xcode, Lang::Swift, Lang::Java, Lang::Python, Lang::Node].into_iter().find(|l| l.marks(dir))
     }
 }
 
@@ -121,7 +180,7 @@ pub struct BuildInfo {
     pub accept: bool,
     pub os: String,
     pub arch: String,
-    /// Toolchains found: `go`, `cargo`, `dotnet`.
+    /// Toolchains found: `go`, `cargo`, `dotnet`, `swift`, `node`, …
     pub tools: Vec<String>,
 }
 
@@ -136,7 +195,7 @@ pub fn local_info(accept: bool) -> BuildInfo {
         accept,
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
-        tools: ["go", "cargo", "dotnet"].iter().filter(|t| which(t).is_some()).map(|t| t.to_string()).collect(),
+        tools: TOOLS.iter().filter(|t| which(t).is_some()).map(|t| t.to_string()).collect(),
     }
 }
 
@@ -504,7 +563,7 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
         return reply(req, 403, "remote builds are only available to paired devices\n");
     };
     let cfg = Config::load().unwrap_or_default();
-    if client != "local" && !cfg.build.accept {
+    if !cfg.allows(crate::config::ShareKind::Builds, &client) {
         return reply(req, 403, format!("{} does not accept builds – run `devcmd builder on` there\n", cfg.device_name()));
     }
     let peer_name = cfg.peers.iter().find(|p| p.id == client).map(|p| p.name.clone()).unwrap_or_else(|| client.clone());
@@ -640,7 +699,7 @@ fn flag_value(args: &[String], names: &[&str]) -> Option<String> {
 /// Program, arguments and extra environment of a job.
 type JobCommand = (PathBuf, Vec<String>, Vec<(&'static str, &'static str)>);
 
-fn command_for(job: &Job, lang: Option<Lang>, out: &Path) -> Result<JobCommand> {
+fn command_for(job: &Job, lang: Option<Lang>, out: &Path, workdir: &Path) -> Result<JobCommand> {
     let mut env: Vec<(&str, &str)> = Vec::new();
     let a = &job.args;
     if job.action == Action::Exec {
@@ -656,7 +715,13 @@ fn command_for(job: &Job, lang: Option<Lang>, out: &Path) -> Result<JobCommand> 
         let prog = which(&a[0]).unwrap_or_else(|| PathBuf::from(&a[0]));
         return Ok((prog, a[1..].to_vec(), env));
     }
-    let lang = lang.ok_or_else(|| anyhow!("no Go, Rust or C# project in this directory"))?;
+    let lang = lang.ok_or_else(|| anyhow!("no supported project in this directory"))?;
+    if let Some(script) = script_for(job, lang, workdir)? {
+        #[cfg(unix)]
+        return Ok((PathBuf::from("/bin/sh"), vec!["-c".into(), script], env));
+        #[cfg(windows)]
+        return Ok((PathBuf::from("cmd"), vec!["/C".into(), script], env));
+    }
     let tool = which(lang.tool()).ok_or_else(|| anyhow!("{} is not installed on this device", lang.tool()))?;
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     let mut args: Vec<String> = Vec::new();
@@ -721,8 +786,149 @@ fn command_for(job: &Job, lang: Option<Lang>, out: &Path) -> Result<JobCommand> 
             }
             args.extend(a.iter().cloned());
         }
+        _ => unreachable!("handled by script_for"),
     }
     Ok((tool, args, env))
+}
+
+/// Single-quotes `s` for /bin/sh.
+fn sh_quote(s: &str) -> String {
+    if !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./=:,@+".contains(&b)) {
+        return s.to_string();
+    }
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+fn sh_args(a: &[String]) -> String {
+    a.iter().map(|x| sh_quote(x)).collect::<Vec<_>>().join(" ")
+}
+
+/// Shell scripts for the toolchains that need several steps (install
+/// dependencies, pick the package manager, …). `None`: run the tool directly.
+fn script_for(job: &Job, lang: Lang, dir: &Path) -> Result<Option<String>> {
+    let a = sh_args(&job.args);
+    let need = |t: &str| which(t).map(|_| ()).ok_or_else(|| anyhow!("{t} is not installed on this device"));
+    let script = match lang {
+        Lang::Go | Lang::Rust | Lang::CSharp => return Ok(None),
+        Lang::Swift => {
+            need("swift")?;
+            let conf = if job.release { " -c release" } else { "" };
+            match job.action {
+                Action::Build => format!("swift build{conf} {a}"),
+                Action::Test => format!("swift test {a}"),
+                _ => format!("swift run{conf} {a}"),
+            }
+        }
+        Lang::Xcode => {
+            need("xcodebuild")?;
+            let conf = if job.release { "Release" } else { "Debug" };
+            let conf_arg = if job.args.iter().any(|x| x == "-configuration") { String::new() } else { format!(" -configuration {conf}") };
+            // Build products stay in the workspace (incremental, found afterwards).
+            let base = format!("xcodebuild -derivedDataPath .devcmd-xcode{conf_arg}");
+            match job.action {
+                Action::Build => format!("{base} build {a}"),
+                Action::Test => format!("{base} test {a}"),
+                _ => bail!("Xcode projects can be built and tested remotely; run the app on the Mac itself"),
+            }
+        }
+        Lang::Node => {
+            let pm = if has_file(dir, "bun.lockb") || has_file(dir, "bun.lock") {
+                "bun"
+            } else if has_file(dir, "pnpm-lock.yaml") {
+                "pnpm"
+            } else if has_file(dir, "yarn.lock") {
+                "yarn"
+            } else {
+                "npm"
+            };
+            need(pm)?;
+            let scripts: Vec<String> = fs::read(dir.join("package.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                .and_then(|v| v.get("scripts").and_then(|s| s.as_object()).map(|o| o.keys().cloned().collect()))
+                .unwrap_or_default();
+            let has = |n: &str| scripts.iter().any(|s| s == n);
+            let install = match pm {
+                "npm" if has_file(dir, "package-lock.json") => "npm ci --no-audit --no-fund",
+                "npm" => "npm install --no-audit --no-fund",
+                "pnpm" => "pnpm install --frozen-lockfile",
+                "yarn" => "yarn install --frozen-lockfile",
+                _ => "bun install",
+            };
+            let run = |script: &str| format!("{pm} run {script}{}", if a.is_empty() { String::new() } else if pm == "npm" { format!(" -- {a}") } else { format!(" {a}") });
+            let step = match job.action {
+                Action::Build if has("build") => run("build"),
+                Action::Build => "echo 'no build script in package.json – dependencies installed'".into(),
+                Action::Test if has("test") => run("test"),
+                Action::Test => bail!("package.json has no test script"),
+                _ if has("start") => run("start"),
+                _ if has("dev") => run("dev"),
+                _ => bail!("package.json has neither a start nor a dev script"),
+            };
+            format!("{install} && {step}")
+        }
+        Lang::Python => {
+            let uv = which("uv").is_some() && has_file(dir, "pyproject.toml");
+            let setup = if uv {
+                "uv sync --quiet".to_string()
+            } else {
+                need("python3")?;
+                let deps = if has_file(dir, "requirements.txt") {
+                    ".venv/bin/pip install --quiet -r requirements.txt"
+                } else {
+                    ".venv/bin/pip install --quiet -e ."
+                };
+                format!("{{ [ -x .venv/bin/python ] || python3 -m venv .venv; }} && {deps}")
+            };
+            let py = if uv { "uv run python" } else { ".venv/bin/python" };
+            let step = match job.action {
+                Action::Build if uv => format!("uv build {a}"),
+                Action::Build => format!(".venv/bin/pip install --quiet build && .venv/bin/python -m build {a}"),
+                Action::Test if uv => format!("uv run --with pytest pytest {a}"),
+                Action::Test => format!(".venv/bin/pip install --quiet pytest && .venv/bin/python -m pytest {a}"),
+                _ if !job.args.is_empty() => format!("{py} {a}"),
+                _ => {
+                    let entry = ["main.py", "app.py", "__main__.py"].into_iter().find(|f| has_file(dir, f));
+                    match entry {
+                        Some(f) => format!("{py} {f}"),
+                        None => bail!("no main.py/app.py – pass the program: devcmd run -- <script.py | -m module>"),
+                    }
+                }
+            };
+            format!("{setup} && {step}")
+        }
+        Lang::Java => {
+            let gradle = ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"].iter().any(|f| has_file(dir, f));
+            if gradle {
+                let g = if has_file(dir, "gradlew") {
+                    "sh ./gradlew".to_string()
+                } else {
+                    need("gradle")?;
+                    "gradle".into()
+                };
+                let task = match job.action {
+                    Action::Build => "build -x test",
+                    Action::Test => "test",
+                    _ => "run",
+                };
+                let extra = if job.action == Action::Run && !a.is_empty() { format!(" --args={}", sh_quote(&job.args.join(" "))) } else { format!(" {a}") };
+                format!("{g} --console=plain {task}{extra}")
+            } else {
+                let m = if has_file(dir, "mvnw") {
+                    "sh ./mvnw".to_string()
+                } else {
+                    need("mvn")?;
+                    "mvn".into()
+                };
+                match job.action {
+                    Action::Build => format!("{m} -B package -DskipTests {a}"),
+                    Action::Test => format!("{m} -B test {a}"),
+                    _ => format!("{m} -B compile exec:java {a}"),
+                }
+            }
+        }
+    };
+    Ok(Some(script))
 }
 
 /// Kills the job (with everything it started) unless it finished.
@@ -782,7 +988,7 @@ fn run_job(req: Request, client: &str, job: Job) -> Result<()> {
         return reply(req, 400, format!("{} does not exist on the build device – send the project first\n", job.workdir));
     }
     let lang = job.lang.or_else(|| Lang::detect(&workdir));
-    let (program, args, env) = match command_for(&job, lang, &ws.out()) {
+    let (program, args, env) = match command_for(&job, lang, &ws.out(), &workdir) {
         Ok(c) => c,
         Err(e) => return reply(req, 400, format!("{e:#}\n")),
     };
@@ -925,6 +1131,68 @@ fn find_artifacts(job: &Job, lang: Option<Lang>, workdir: &Path, ws: &Workspace)
                 for f in files {
                     if let Some(n) = rel_name(&dir, &f) {
                         found.push((format!("{project}/{n}"), f));
+                    }
+                }
+            }
+        }
+        Some(Lang::Swift) => {
+            let conf = if job.release { "release" } else { "debug" };
+            let dir = workdir.join(".build").join(conf);
+            for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let Ok(meta) = e.metadata() else { continue };
+                let name = e.file_name().to_string_lossy().to_string();
+                let ext = e.path().extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+                if meta.is_file() && !name.starts_with('.') && (is_exec(&meta) || ["dylib", "so", "a"].contains(&ext.as_str())) && !["o", "json"].contains(&ext.as_str()) {
+                    found.push((name, e.path()));
+                }
+            }
+        }
+        Some(Lang::Xcode) => {
+            let products = workdir.join(".devcmd-xcode/Build/Products");
+            let mut files = Vec::new();
+            walk_files(&products, &|_| false, &mut files);
+            for f in files {
+                if let Some(n) = rel_name(&products, &f)
+                    && !n.contains(".swiftmodule/")
+                    && !n.ends_with(".swiftmodule")
+                {
+                    found.push((n, f));
+                }
+            }
+        }
+        Some(Lang::Node) => {
+            if let Some(d) = ["dist", "build", "out"].iter().map(|d| workdir.join(d)).find(|d| d.is_dir()) {
+                let mut files = Vec::new();
+                walk_files(&d, &|_| false, &mut files);
+                for f in files {
+                    if let Some(n) = rel_name(&d, &f) {
+                        found.push((n, f));
+                    }
+                }
+            }
+        }
+        Some(Lang::Python) => {
+            for e in fs::read_dir(workdir.join("dist")).into_iter().flatten().flatten() {
+                if e.metadata().is_ok_and(|m| m.is_file()) {
+                    found.push((e.file_name().to_string_lossy().to_string(), e.path()));
+                }
+            }
+        }
+        Some(Lang::Java) => {
+            // Gradle: build/libs (also in subprojects), Maven: target/*.jar
+            let mut dirs = vec![workdir.join("build/libs"), workdir.join("target")];
+            for e in fs::read_dir(workdir).into_iter().flatten().flatten() {
+                if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    dirs.push(e.path().join("build/libs"));
+                    dirs.push(e.path().join("target"));
+                }
+            }
+            for d in dirs {
+                for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+                    let p = e.path();
+                    if p.extension().is_some_and(|x| x == "jar" || x == "war") {
+                        let prefix = rel_name(workdir, &d).map(|r| format!("{}/", r.replace('/', "-"))).unwrap_or_default();
+                        found.push((format!("{prefix}{}", e.file_name().to_string_lossy()), p));
                     }
                 }
             }
@@ -1124,6 +1392,7 @@ fn error_text(status: u16, body: &[u8]) -> String {
     }
 }
 
+#[derive(Clone)]
 pub struct Opts {
     pub on: Option<String>,
     pub action: Action,
@@ -1184,6 +1453,60 @@ fn project_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     Ok(files)
 }
 
+/// Changes whenever a project file is added, removed or modified.
+fn fingerprint(root: &Path) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut eat = |bytes: &[u8]| {
+        for b in bytes {
+            h ^= *b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+    };
+    for (name, path) in project_files(root).unwrap_or_default() {
+        eat(name.as_bytes());
+        if let Ok(m) = fs::metadata(&path) {
+            eat(&m.len().to_le_bytes());
+            let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+            eat(&t.to_le_bytes());
+        }
+    }
+    h
+}
+
+/// `devcmd build|test --watch`: run, then again after every change.
+pub fn watch(opts: Opts) -> Result<()> {
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    let root = git_root(&cwd).and_then(|r| r.canonicalize().ok()).unwrap_or(cwd);
+    loop {
+        let before = fingerprint(&root);
+        match run(opts.clone()) {
+            Ok(0) => {}
+            Ok(code) => eprintln!("\x1b[31m✗\x1b[0m exit code {code}"),
+            Err(e) => eprintln!("\x1b[31merror:\x1b[0m {e:#}"),
+        }
+        if fingerprint(&root) == before {
+            eprintln!("\x1b[2mWatching {} for changes… (Ctrl-C stops)\x1b[0m", root.display());
+            loop {
+                std::thread::sleep(Duration::from_millis(500));
+                if fingerprint(&root) != before {
+                    break;
+                }
+            }
+        }
+        // Let editors finish writing (save-all, formatters).
+        let mut last = fingerprint(&root);
+        loop {
+            std::thread::sleep(Duration::from_millis(300));
+            let now = fingerprint(&root);
+            if now == last {
+                break;
+            }
+            last = now;
+        }
+        eprintln!("\n\x1b[1m── change detected ──\x1b[0m");
+    }
+}
+
 fn human(bytes: u64) -> String {
     match bytes {
         b if b >= 1 << 30 => format!("{:.1} GB", b as f64 / (1u64 << 30) as f64),
@@ -1236,7 +1559,7 @@ fn choose_target(cfg: &mut Config, on: Option<&str>, lang: Option<Lang>) -> Resu
             }
         }
     }
-    let fits = |i: &BuildInfo| i.accept && lang.is_none_or(|l| i.tools.iter().any(|t| t == l.tool()));
+    let fits = |i: &BuildInfo| i.accept && lang.is_none_or(|l| l.available(&i.tools));
     if on.is_some() {
         let (p, r) = results.pop().expect("one candidate");
         let (http, info) = r.with_context(|| format!("{} is not reachable", p.name))?;
@@ -1244,7 +1567,7 @@ fn choose_target(cfg: &mut Config, on: Option<&str>, lang: Option<Lang>) -> Resu
             bail!("{} does not accept builds – run `devcmd builder on` there", p.name);
         }
         if let Some(l) = lang
-            && !info.tools.iter().any(|t| t == l.tool())
+            && !l.available(&info.tools)
         {
             bail!("{} is not installed on {} ({})", l.tool(), p.name, info.platform());
         }
@@ -1289,7 +1612,7 @@ pub fn run(opts: Opts) -> Result<i32> {
         match hit {
             Some((d, l)) => (d, Some(l)),
             None => bail!(
-                "no {} found here – remote builds support Go (go.mod), Rust (Cargo.toml) and C# (*.csproj, *.sln).\n  Anything else: devcmd remote --on <device> -- <command>",
+                "no {} found here – remote builds support Go (go.mod), Rust (Cargo.toml), C# (*.csproj, *.sln), Swift (Package.swift),\n  Xcode (*.xcodeproj), Node.js (package.json), Python (pyproject.toml, requirements.txt) and Java/Kotlin (Gradle, Maven).\n  Anything else: devcmd remote --on <device> -- <command>",
                 opts.lang.map(|l| format!("{} project", l.label())).unwrap_or_else(|| "project".into())
             ),
         }

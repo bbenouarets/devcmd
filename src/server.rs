@@ -573,14 +573,17 @@ fn repo_info(dir: &Path, name: String) -> RepoInfo {
 }
 
 fn respond_info(ctx: &Ctx, req: Request) -> Result<()> {
+    // Sharing can be limited per device: answer for the asking one.
+    let cfg = crate::config::Config::load().unwrap_or_default();
+    let asking = crate::build::requester(ctx.opts.token.as_deref(), basic_password(&req).as_deref()).unwrap_or_default();
     let info = ServerInfo {
         name: ctx.opts.name.clone(),
         id: ctx.opts.device_id.clone().unwrap_or_default(),
         version: env!("CARGO_PKG_VERSION").into(),
         read_only: ctx.opts.read_only,
         repos: list_repos(&ctx.opts.root),
-        build: ctx.opts.peers.then(|| crate::build::local_info(crate::config::Config::load().map(|c| c.build.accept).unwrap_or(false))),
-        access: ctx.opts.peers.then(|| crate::tunnel::local_access(&crate::config::Config::load().unwrap_or_default())),
+        build: ctx.opts.peers.then(|| crate::build::local_info(cfg.allows(crate::config::ShareKind::Builds, &asking))),
+        access: ctx.opts.peers.then(|| crate::tunnel::access_for(&cfg, &asking)),
     };
     let json = serde_json::to_string(&info)?;
     req.respond(Response::from_string(json).with_header(header("Content-Type", "application/json")))?;

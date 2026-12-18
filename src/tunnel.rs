@@ -45,10 +45,26 @@ pub struct Access {
     /// Interactive shells (`devcmd shell`).
     #[serde(default)]
     pub shell: bool,
+    /// Receiving files (`devcmd send`).
+    #[serde(default)]
+    pub files: bool,
+    /// Reading and setting the clipboard (`devcmd clip`).
+    #[serde(default)]
+    pub clipboard: bool,
 }
 
-pub fn local_access(cfg: &Config) -> Access {
-    Access { builds: cfg.build.accept, docker: cfg.docker.accept, docker_engine: docker_socket().is_some(), ports: cfg.ports.accept, shell: cfg.shell.accept }
+/// What `peer` (a paired device id, or `"local"`) may use here.
+pub fn access_for(cfg: &Config, peer: &str) -> Access {
+    use crate::config::ShareKind as K;
+    Access {
+        builds: cfg.allows(K::Builds, peer),
+        docker: cfg.allows(K::Docker, peer),
+        docker_engine: docker_socket().is_some(),
+        ports: cfg.allows(K::Ports, peer),
+        shell: cfg.allows(K::Shell, peer),
+        files: cfg.allows(K::Files, peer),
+        clipboard: cfg.allows(K::Clipboard, peer),
+    }
 }
 
 /// The local Docker engine socket.
@@ -188,7 +204,7 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
             let kind = query_param(query, "kind").unwrap_or_default();
             let target = match kind {
                 "docker" => {
-                    if !local && !cfg.docker.accept {
+                    if !cfg.allows(crate::config::ShareKind::Docker, &client) {
                         return reply(req, 403, format!("{} does not share Docker – run `devcmd allow docker` there\n", cfg.device_name()));
                     }
                     #[cfg(unix)]
@@ -205,7 +221,7 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
                     return reply(req, 501, "sharing Docker is not supported on this platform yet\n");
                 }
                 "tcp" => {
-                    if !local && !cfg.ports.accept {
+                    if !cfg.allows(crate::config::ShareKind::Ports, &client) {
                         return reply(req, 403, format!("{} does not share its ports – run `devcmd allow ports` there\n", cfg.device_name()));
                     }
                     let Some(port) = query_param(query, "port").and_then(|p| p.parse::<u16>().ok()).filter(|p| *p > 0) else {
@@ -223,7 +239,7 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
                     }
                 }
                 "shell" => {
-                    if !local && !cfg.shell.accept {
+                    if !cfg.allows(crate::config::ShareKind::Shell, &client) {
                         return reply(req, 403, format!("{} does not share a shell – run `devcmd allow shell` there\n", cfg.device_name()));
                     }
                     #[cfg(unix)]
@@ -249,6 +265,14 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
             };
             let mut reader = target.try_clone()?;
             let closer = target.try_clone()?;
+            // Shells from devcmd ≥ 0.3 get framed output with the exit code at the end.
+            #[cfg(unix)]
+            let shell_pid = match &target {
+                Target::Pty(_, pid) if query_param(query, "frames") == Some("1") => Some(*pid),
+                _ => None,
+            };
+            #[cfg(not(unix))]
+            let shell_pid: Option<i32> = None;
             let id = util::random_token();
             PENDING.lock().unwrap_or_else(|e| e.into_inner()).push((id.clone(), client.clone(), target));
             // The upload connection must follow quickly.
@@ -261,9 +285,14 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
                 }
             });
             let mut out = req.into_writer();
-            out.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n{id}\n").as_bytes())?;
+            let frames_header = if shell_pid.is_some() { "X-Devcmd-Frames: 1\r\n" } else { "" };
+            out.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-cache\r\n{frames_header}Connection: close\r\n\r\n{id}\n").as_bytes())?;
             out.flush()?;
-            if let Err(e) = pump(&mut reader, &mut out)
+            let result = match shell_pid {
+                Some(pid) => shell_output(&mut reader, &mut out, pid),
+                None => pump(&mut reader, &mut out).map(|_| ()),
+            };
+            if let Err(e) = result
                 && e.kind() != io::ErrorKind::BrokenPipe
                 && e.kind() != io::ErrorKind::ConnectionReset
             {
@@ -302,6 +331,8 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
 pub struct Tunnel {
     down: BufReader<Stream>,
     up: Stream,
+    /// The device frames its output (shells: data + exit code).
+    framed: bool,
 }
 
 fn auth_header(token: Option<&str>) -> String {
@@ -324,10 +355,14 @@ pub fn open(ep: &Endpoint, query: &str) -> Result<Tunnel> {
     let mut line = String::new();
     down.read_line(&mut line)?;
     let status: u16 = line.split_whitespace().nth(1).and_then(|s| s.parse().ok()).ok_or_else(|| anyhow!("invalid answer from {host_port}"))?;
+    let mut framed = false;
     loop {
         line.clear();
         if down.read_line(&mut line)? == 0 || line.trim().is_empty() {
             break;
+        }
+        if line.to_ascii_lowercase().starts_with("x-devcmd-frames:") {
+            framed = true;
         }
     }
     if status != 200 {
@@ -362,12 +397,12 @@ pub fn open(ep: &Endpoint, query: &str) -> Result<Tunnel> {
         .as_bytes(),
     )?;
     up.flush()?;
-    Ok(Tunnel { down, up })
+    Ok(Tunnel { down, up, framed })
 }
 
 /// Joins a local connection with a tunnel until both sides are done.
 fn relay(local_read: Box<dyn Read + Send>, local_write: Box<dyn Write + Send>, shut_local: Box<dyn Fn(Shutdown) + Send>, t: Tunnel) {
-    let Tunnel { down, up } = t;
+    let Tunnel { down, up, .. } = t;
     let up_closer = up.tcp().try_clone().ok();
     let upload = std::thread::spawn(move || {
         let mut up = up;
@@ -537,6 +572,50 @@ pub fn forward(on: Option<String>, specs: Vec<String>) -> Result<()> {
 
 const FRAME_INPUT: u8 = 0;
 const FRAME_RESIZE: u8 = 1;
+// Device → client (framed shells): 0 output, 2 exit code (i32).
+const FRAME_OUTPUT: u8 = 0;
+const FRAME_EXIT: u8 = 2;
+
+/// Exit codes of finished shells by process id.
+#[cfg(unix)]
+static SHELL_EXITS: Mutex<Vec<(i32, i32)>> = Mutex::new(Vec::new());
+
+/// Terminal output as frames, then the shell's exit code.
+#[cfg(unix)]
+fn shell_output(from: &mut impl Read, out: &mut impl Write, pid: i32) -> io::Result<()> {
+    let mut buf = vec![0u8; 32 * 1024];
+    loop {
+        let n = match from.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        out.write_all(&[FRAME_OUTPUT])?;
+        out.write_all(&(n as u32).to_be_bytes())?;
+        out.write_all(&buf[..n])?;
+        out.flush()?;
+    }
+    // The terminal closed; the exit status follows right after.
+    let until = Instant::now() + Duration::from_secs(5);
+    let code = loop {
+        let found = {
+            let mut e = SHELL_EXITS.lock().unwrap_or_else(|e| e.into_inner());
+            e.iter().position(|(p, _)| *p == pid).map(|i| e.remove(i).1)
+        };
+        if let Some(c) = found {
+            break c;
+        }
+        if Instant::now() > until {
+            break 0;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    out.write_all(&[FRAME_EXIT])?;
+    out.write_all(&4u32.to_be_bytes())?;
+    out.write_all(&code.to_be_bytes())?;
+    out.flush()
+}
 
 #[cfg(unix)]
 fn login_shell() -> String {
@@ -612,9 +691,17 @@ fn spawn_shell(cols: u16, rows: u16, term: Option<String>, lang: Option<String>,
     }
     let mut child = cmd.spawn()?;
     let pid = child.id() as i32;
-    // Reap the shell when it exits.
+    // Reap the shell when it exits and keep its exit code for the client.
     std::thread::spawn(move || {
-        let _ = child.wait();
+        use std::os::unix::process::ExitStatusExt;
+        if let Ok(st) = child.wait() {
+            let code = st.code().unwrap_or_else(|| 128 + st.signal().unwrap_or(1));
+            let mut e = SHELL_EXITS.lock().unwrap_or_else(|e| e.into_inner());
+            if e.len() > 256 {
+                e.remove(0);
+            }
+            e.push((pid, code));
+        }
     });
     Ok((master, pid))
 }
@@ -666,7 +753,7 @@ impl Drop for RawMode {
 }
 
 /// `devcmd shell [--on device] [-- command]`
-pub fn shell(on: Option<String>, command: Vec<String>) -> Result<()> {
+pub fn shell(on: Option<String>, command: Vec<String>) -> Result<i32> {
     use std::io::IsTerminal;
     let mut cfg = Config::load()?;
     let peer = pick(&mut cfg, on.as_deref(), "shell", offers_shell)?;
@@ -674,7 +761,7 @@ pub fn shell(on: Option<String>, command: Vec<String>) -> Result<()> {
     let tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     let (cols, rows) = if tty { ratatui::crossterm::terminal::size().unwrap_or((80, 24)) } else { (80, 24) };
     let b64 = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s);
-    let mut query = format!("kind=shell&cols={cols}&rows={rows}");
+    let mut query = format!("kind=shell&frames=1&cols={cols}&rows={rows}");
     if let Ok(t) = std::env::var("TERM") {
         query.push_str(&format!("&term={}", b64(&t)));
     }
@@ -693,7 +780,7 @@ pub fn shell(on: Option<String>, command: Vec<String>) -> Result<()> {
     if let Some(c) = &command {
         query.push_str(&format!("&cmd={}", b64(c)));
     }
-    let Tunnel { mut down, up } = open(&ep, &query)?;
+    let Tunnel { mut down, up, framed } = open(&ep, &query)?;
     if tty && command.is_none() {
         eprintln!("\x1b[2mShell on {} – exit with `exit` or Ctrl-D.\x1b[0m", peer.name);
     }
@@ -753,13 +840,41 @@ pub fn shell(on: Option<String>, command: Vec<String>) -> Result<()> {
         });
     }
     // Device → screen.
-    let _ = pump(&mut down, std::io::stdout().lock());
+    let mut code = 0;
+    if framed {
+        let mut stdout = std::io::stdout().lock();
+        let mut head = [0u8; 5];
+        while down.read_exact(&mut head).is_ok() {
+            let len = u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize;
+            if len > 1 << 20 {
+                break;
+            }
+            let mut data = vec![0u8; len];
+            if down.read_exact(&mut data).is_err() {
+                break;
+            }
+            match head[0] {
+                FRAME_OUTPUT => {
+                    if stdout.write_all(&data).and_then(|_| stdout.flush()).is_err() {
+                        break;
+                    }
+                }
+                FRAME_EXIT if len == 4 => {
+                    code = i32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+                    break;
+                }
+                _ => {}
+            }
+        }
+    } else {
+        let _ = pump(&mut down, std::io::stdout().lock());
+    }
     done.store(true, Ordering::SeqCst);
     drop(_raw);
     if let Ok(u) = up.lock() {
         let _ = u.tcp().shutdown(Shutdown::Both);
     }
-    Ok(())
+    Ok(code)
 }
 
 // ---------------------------------------------------------------- remote docker
@@ -1000,8 +1115,7 @@ pub fn docker_disconnect(device: &str) -> Result<()> {
 
 pub fn docker_status() -> Result<()> {
     let cfg = Config::load()?;
-    let access = local_access(&cfg);
-    match (access.docker, docker_socket()) {
+    match (cfg.docker.accept, docker_socket()) {
         (true, Some(s)) => println!("\x1b[32m●\x1b[0m This device shares its Docker engine ({}) with paired devices", s.display()),
         (true, None) => println!("\x1b[33m●\x1b[0m Docker is shared, but no Docker engine runs here"),
         (false, Some(_)) => println!("○ This device does not share Docker – `devcmd allow docker` to share it"),

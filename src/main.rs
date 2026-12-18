@@ -159,9 +159,19 @@ enum Cmd {
     },
     /// Let paired devices use builds, Docker, ports or a shell on this device
     /// (without argument: show what is shared)
-    Allow { what: Option<Share> },
+    Allow {
+        what: Option<Share>,
+        /// Only for this paired device (repeatable); default: all paired devices
+        #[arg(long = "for", value_name = "DEVICE")]
+        devices: Vec<String>,
+    },
     /// Stop sharing builds, Docker, ports or the shell with paired devices
-    Deny { what: Share },
+    Deny {
+        what: Share,
+        /// Only for this paired device (repeatable); default: all
+        #[arg(long = "for", value_name = "DEVICE")]
+        devices: Vec<String>,
+    },
     /// Keep folders such as Obsidian vaults in sync across devices
     #[command(subcommand)]
     Vault(VaultCmd),
@@ -217,6 +227,9 @@ struct BuildArgs {
     /// Language, if it cannot be detected
     #[arg(long, value_enum)]
     lang: Option<build::Lang>,
+    /// Build/test again whenever a file of the project changes
+    #[arg(short, long)]
+    watch: bool,
     /// Extra arguments for the build tool (for `run`: for the program)
     #[arg(last = true)]
     args: Vec<String>,
@@ -232,6 +245,10 @@ enum Share {
     Ports,
     /// interactive shells (devcmd shell)
     Shell,
+    /// receiving files (devcmd send) – on by default
+    Files,
+    /// reading and setting the clipboard (devcmd clip)
+    Clipboard,
 }
 
 #[derive(Subcommand)]
@@ -408,11 +425,17 @@ fn real_main() -> Result<()> {
         Some(Cmd::Test(a)) => remote_build(build::Action::Test, a),
         Some(Cmd::Run(a)) => remote_build(build::Action::Run, a),
         Some(Cmd::Remote { on, command }) => {
-            remote_build(build::Action::Exec, BuildArgs { on, release: false, lang: None, args: command })
+            remote_build(build::Action::Exec, BuildArgs { on, release: false, lang: None, watch: false, args: command })
         }
         Some(Cmd::Builder(cmd)) => builder(cmd),
         Some(Cmd::Forward { on, ports }) => tunnel::forward(on, ports),
-        Some(Cmd::Shell { on, command }) => tunnel::shell(on, command),
+        Some(Cmd::Shell { on, command }) => {
+            let code = tunnel::shell(on, command)?;
+            if code != 0 {
+                std::process::exit(code.clamp(1, 255));
+            }
+            Ok(())
+        }
         Some(Cmd::Handoff { device }) => handoff::send(&device),
         Some(Cmd::Pickup { list: true, .. }) => handoff::list(),
         Some(Cmd::Pickup { name, dir, as_branch, list: false }) => {
@@ -428,8 +451,8 @@ fn real_main() -> Result<()> {
             DockerCmd::Proxy { device } => tunnel::docker_proxy(&device),
         },
         Some(Cmd::Compose { on, args }) => compose(on, args),
-        Some(Cmd::Allow { what }) => share_access(what, true),
-        Some(Cmd::Deny { what }) => share_access(Some(what), false),
+        Some(Cmd::Allow { what, devices }) => share_access(what, true, devices),
+        Some(Cmd::Deny { what, devices }) => share_access(Some(what), false, devices),
         Some(Cmd::Vault(cmd)) => {
             // Vaults of paired devices sync through this device's server.
             let _srv = match cmd {
@@ -574,7 +597,27 @@ fn devices() -> Result<()> {
 }
 
 fn remote_build(action: build::Action, a: BuildArgs) -> Result<()> {
+    if a.watch {
+        if !matches!(action, build::Action::Build | build::Action::Test) {
+            bail!("--watch works with build and test");
+        }
+        return build::watch(build::Opts { on: a.on, action, release: a.release, lang: a.lang, args: a.args });
+    }
+    let started = std::time::Instant::now();
     let code = build::run(build::Opts { on: a.on, action, release: a.release, lang: a.lang, args: a.args })?;
+    // Long builds: tell the user, who has probably switched windows.
+    if action != build::Action::Exec && started.elapsed() > Duration::from_secs(15) {
+        let what = match action {
+            build::Action::Test => "Tests",
+            build::Action::Run => "Program",
+            _ => "Build",
+        };
+        if code == 0 {
+            notify::send(&format!("{what} finished"), &format!("after {}s", started.elapsed().as_secs()));
+        } else {
+            notify::send(&format!("{what} failed"), &format!("exit code {code} after {}s", started.elapsed().as_secs()));
+        }
+    }
     if code != 0 {
         std::process::exit(if (1..=255).contains(&code) { code } else { 1 });
     }
@@ -590,38 +633,64 @@ fn compose(on: Option<String>, args: Vec<String>) -> Result<()> {
         full.extend(["-p".to_string(), name]);
     }
     full.extend(args);
-    remote_build(build::Action::Exec, BuildArgs { on, release: false, lang: None, args: full })
+    remote_build(build::Action::Exec, BuildArgs { on, release: false, lang: None, watch: false, args: full })
 }
 
-fn share_access(what: Option<Share>, on: bool) -> Result<()> {
+impl Share {
+    fn kind(self) -> config::ShareKind {
+        match self {
+            Share::Builds => config::ShareKind::Builds,
+            Share::Docker => config::ShareKind::Docker,
+            Share::Ports => config::ShareKind::Ports,
+            Share::Shell => config::ShareKind::Shell,
+            Share::Files => config::ShareKind::Files,
+            Share::Clipboard => config::ShareKind::Clipboard,
+        }
+    }
+}
+
+fn share_access(what: Option<Share>, on: bool, only: Vec<String>) -> Result<()> {
     let mut cfg = Config::load()?;
     if let Some(w) = what {
-        match w {
-            Share::Builds => cfg.build.accept = on,
-            Share::Docker => cfg.docker.accept = on,
-            Share::Ports => cfg.ports.accept = on,
-            Share::Shell => cfg.shell.accept = on,
-        }
+        let ids = only
+            .iter()
+            .map(|d| cfg.peer(d).map(|p| p.id.clone()).ok_or_else(|| anyhow!("'{d}' is not paired – see `devcmd devices`")))
+            .collect::<Result<Vec<_>>>()?;
+        let (was_on, was_devices) = cfg.share(w.kind());
+        cfg.set_share(w.kind(), on, &ids);
         cfg.save()?;
+        if on && !ids.is_empty() && was_on && was_devices.is_empty() {
+            println!("\x1b[2m{} was already shared with all paired devices. To limit it: devcmd deny {} --for <device>\x1b[0m\n", w.kind().name(), w.kind().name());
+        }
+    } else if !only.is_empty() {
+        bail!("name what to share: devcmd allow <builds|docker|ports|shell|files|clipboard> --for <device>");
     }
-    let a = tunnel::local_access(&cfg);
-    let row = |name: &str, shared: bool, note: &str| {
-        let mark = if shared { "\x1b[32m● shared\x1b[0m    " } else { "\x1b[2m○ not shared\x1b[0m" };
-        println!("  {name:<8} {mark}  \x1b[2m{note}\x1b[0m");
+    let names = |ids: &[String]| ids.iter().map(|id| cfg.peers.iter().find(|p| p.id == *id).map(|p| p.name.clone()).unwrap_or_else(|| format!("unpaired {}", &id[..id.len().min(6)]))).collect::<Vec<_>>().join(", ");
+    let row = |k: config::ShareKind, note: &str| {
+        let (shared, devices) = cfg.share(k);
+        let mark = match (shared, devices.is_empty()) {
+            (false, _) => "\x1b[2m○ not shared\x1b[0m".to_string(),
+            (true, true) => "\x1b[32m● all devices\x1b[0m".to_string(),
+            (true, false) => format!("\x1b[32m● {}\x1b[0m", names(&devices)),
+        };
+        println!("  {:<10} {mark}\n  {:<10} \x1b[2m{note}\x1b[0m", k.name(), "");
     };
+    use config::ShareKind as K;
     println!("\x1b[1m{}\x1b[0m shares with paired devices:", cfg.device_name());
-    row("builds", a.builds, "build, test, run and remote commands (runs their code here)");
-    row("docker", a.docker, if a.docker_engine { "the Docker engine (equals root access here)" } else { "the Docker engine – none running here" });
-    row("ports", a.ports, "services listening on localhost here");
-    row("shell", a.shell, "a shell as your user here (devcmd shell)");
-    if what.is_none() {
-        println!("\nChange with: devcmd allow <builds|docker|ports|shell>, devcmd deny <…>");
-    } else if on && what == Some(Share::Docker) {
-        println!("\nOn a paired device:  devcmd docker connect {}", util::slug(&cfg.device_name()));
-    } else if on && what == Some(Share::Shell) {
-        println!("\nOn a paired device:  devcmd shell --on {}", util::slug(&cfg.device_name()));
-    } else if on && what == Some(Share::Ports) {
-        println!("\nOn a paired device:  devcmd forward --on {} <port>", util::slug(&cfg.device_name()));
+    row(K::Builds, "build, test, run and remote commands (runs their code here)");
+    row(K::Docker, if tunnel::docker_socket().is_some() { "the Docker engine (equals root access here)" } else { "the Docker engine – none running here" });
+    row(K::Ports, "services listening on localhost here");
+    row(K::Shell, "a shell as your user here (devcmd shell)");
+    row(K::Files, "receive files into the download folder (devcmd send)");
+    row(K::Clipboard, "read and set the clipboard (devcmd clip)");
+    let slug = util::slug(&cfg.device_name());
+    match (what, on) {
+        (None, _) => println!("\nChange with: devcmd allow|deny <builds|docker|ports|shell|files|clipboard> [--for <device>]"),
+        (Some(Share::Docker), true) => println!("\nOn a paired device:  devcmd docker connect {slug}"),
+        (Some(Share::Shell), true) => println!("\nOn a paired device:  devcmd shell --on {slug}"),
+        (Some(Share::Ports), true) => println!("\nOn a paired device:  devcmd forward --on {slug} <port>"),
+        (Some(Share::Clipboard), true) => println!("\nOn a paired device:  devcmd clip --from {slug}  /  devcmd clip --to {slug}"),
+        _ => {}
     }
     Ok(())
 }
@@ -630,7 +699,7 @@ fn builder(cmd: BuilderCmd) -> Result<()> {
     let mut cfg = Config::load()?;
     match cmd {
         BuilderCmd::On | BuilderCmd::Off => {
-            cfg.build.accept = matches!(cmd, BuilderCmd::On);
+            cfg.set_share(config::ShareKind::Builds, matches!(cmd, BuilderCmd::On), &[]);
             cfg.save()?;
         }
         BuilderCmd::Clean => {

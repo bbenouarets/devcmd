@@ -28,6 +28,10 @@ pub struct Config {
     pub ports: PortsConfig,
     /// Interactive shells for paired devices (`devcmd shell`).
     pub shell: ShellConfig,
+    /// Files sent by paired devices (`devcmd send`).
+    pub files: FilesConfig,
+    /// Clipboard sharing (`devcmd clip`).
+    pub clipboard: ClipboardConfig,
     /// Devices linked with `devcmd pair`.
     #[serde(rename = "peer")]
     pub peers: Vec<Peer>,
@@ -101,6 +105,9 @@ pub struct BuildConfig {
     /// Paired devices may build, test and run projects here
     /// (`devcmd builder on`). Off by default: it runs their code.
     pub accept: bool,
+    /// Only these paired devices (ids); empty: all paired devices.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -109,6 +116,9 @@ pub struct DockerConfig {
     /// Paired devices may use this device's Docker engine (`devcmd allow docker`).
     /// Off by default: Docker access equals root access.
     pub accept: bool,
+    /// Only these paired devices (ids); empty: all paired devices.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
     /// Paired devices whose Docker engine the service makes available locally
     /// (`devcmd docker connect <device>`).
     pub connect: Vec<String>,
@@ -119,6 +129,9 @@ pub struct DockerConfig {
 pub struct ShellConfig {
     /// Paired devices may open a shell here (`devcmd allow shell`).
     pub accept: bool,
+    /// Only these paired devices (ids); empty: all paired devices.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -127,6 +140,67 @@ pub struct PortsConfig {
     /// Paired devices may reach services listening on localhost here
     /// (`devcmd allow ports`).
     pub accept: bool,
+    /// Only these paired devices (ids); empty: all paired devices.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FilesConfig {
+    /// Paired devices may send files here (`devcmd send`). On by default:
+    /// files only land in the download folder.
+    pub accept: bool,
+    /// Only these paired devices (ids); empty: all paired devices.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
+    /// Where received files go (default: ~/Downloads).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dir: Option<PathBuf>,
+}
+
+impl Default for FilesConfig {
+    fn default() -> Self {
+        Self { accept: true, devices: Vec::new(), dir: None }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClipboardConfig {
+    /// Paired devices may read and set the clipboard here (`devcmd clip`).
+    pub accept: bool,
+    /// Only these paired devices (ids); empty: all paired devices.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
+    /// Keep the clipboard in sync with paired devices that share theirs.
+    pub sync: bool,
+}
+
+/// Something a device can share with paired devices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareKind {
+    Builds,
+    Docker,
+    Ports,
+    Shell,
+    Files,
+    Clipboard,
+}
+
+impl ShareKind {
+    pub const ALL: [ShareKind; 6] = [ShareKind::Builds, ShareKind::Docker, ShareKind::Ports, ShareKind::Shell, ShareKind::Files, ShareKind::Clipboard];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ShareKind::Builds => "builds",
+            ShareKind::Docker => "docker",
+            ShareKind::Ports => "ports",
+            ShareKind::Shell => "shell",
+            ShareKind::Files => "files",
+            ShareKind::Clipboard => "clipboard",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -172,6 +246,73 @@ pub struct KnownServer {
 }
 
 impl Config {
+    fn share_rule(&mut self, k: ShareKind) -> (&mut bool, &mut Vec<String>) {
+        match k {
+            ShareKind::Builds => (&mut self.build.accept, &mut self.build.devices),
+            ShareKind::Docker => (&mut self.docker.accept, &mut self.docker.devices),
+            ShareKind::Ports => (&mut self.ports.accept, &mut self.ports.devices),
+            ShareKind::Shell => (&mut self.shell.accept, &mut self.shell.devices),
+            ShareKind::Files => (&mut self.files.accept, &mut self.files.devices),
+            ShareKind::Clipboard => (&mut self.clipboard.accept, &mut self.clipboard.devices),
+        }
+    }
+
+    /// Is `k` shared, and with which devices (empty: all paired devices)?
+    pub fn share(&self, k: ShareKind) -> (bool, Vec<String>) {
+        let mut c = self.clone();
+        let (a, d) = c.share_rule(k);
+        (*a, d.clone())
+    }
+
+    /// May the paired device `peer_id` use `k`? (`"local"`: this device – always.)
+    pub fn allows(&self, k: ShareKind, peer_id: &str) -> bool {
+        if peer_id == "local" {
+            return true;
+        }
+        let (on, devices) = self.share(k);
+        on && (devices.is_empty() || devices.iter().any(|d| d == peer_id))
+    }
+
+    /// `devcmd allow` / `deny`, optionally only for some devices (peer ids).
+    pub fn set_share(&mut self, k: ShareKind, on: bool, only: &[String]) {
+        let all: Vec<String> = self.peers.iter().map(|p| p.id.clone()).collect();
+        let (accept, devices) = self.share_rule(k);
+        match (on, only.is_empty()) {
+            (true, true) => {
+                *accept = true;
+                devices.clear();
+            }
+            (true, false) => {
+                if !*accept {
+                    devices.clear();
+                }
+                if *accept && devices.is_empty() {
+                    // Already shared with everyone: nothing to add.
+                } else {
+                    for id in only {
+                        if !devices.contains(id) {
+                            devices.push(id.clone());
+                        }
+                    }
+                }
+                *accept = true;
+            }
+            (false, true) => {
+                *accept = false;
+                devices.clear();
+            }
+            (false, false) => {
+                if *accept && devices.is_empty() {
+                    *devices = all;
+                }
+                devices.retain(|d| !only.contains(d));
+                if devices.is_empty() {
+                    *accept = false;
+                }
+            }
+        }
+    }
+
     pub fn path() -> PathBuf {
         dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))
@@ -274,5 +415,42 @@ impl Config {
             return self.server.token.clone();
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg_with(peers: &[&str]) -> Config {
+        let mut c = Config::default();
+        for id in peers {
+            c.peers.push(Peer { id: id.to_string(), ..Default::default() });
+        }
+        c
+    }
+
+    #[test]
+    fn per_device_sharing() {
+        let mut c = cfg_with(&["a", "b", "c"]);
+        assert!(!c.allows(ShareKind::Docker, "a"));
+        assert!(c.allows(ShareKind::Docker, "local"));
+        assert!(c.allows(ShareKind::Files, "a"), "files are on by default");
+
+        c.set_share(ShareKind::Docker, true, &["a".into()]);
+        assert!(c.allows(ShareKind::Docker, "a") && !c.allows(ShareKind::Docker, "b"));
+        c.set_share(ShareKind::Docker, true, &["b".into()]);
+        assert!(c.allows(ShareKind::Docker, "b"));
+
+        c.set_share(ShareKind::Docker, true, &[]);
+        assert!(c.allows(ShareKind::Docker, "c"));
+        c.set_share(ShareKind::Docker, false, &["b".into()]);
+        assert!(c.allows(ShareKind::Docker, "a") && !c.allows(ShareKind::Docker, "b") && c.allows(ShareKind::Docker, "c"));
+        c.set_share(ShareKind::Docker, false, &["a".into(), "c".into()]);
+        assert!(!c.share(ShareKind::Docker).0, "nobody left: off");
+
+        c.set_share(ShareKind::Shell, true, &[]);
+        c.set_share(ShareKind::Shell, false, &[]);
+        assert!(!c.allows(ShareKind::Shell, "a"));
     }
 }
