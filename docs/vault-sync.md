@@ -1,77 +1,77 @@
-# Vault-Sync
+# Vault sync
 
-devcmd hält Ordner – typischerweise Obsidian-Vaults – auf allen gepaarten Geräten synchron. Ohne Cloud, mit vollständiger Historie und automatischer Konfliktlösung.
+devcmd keeps folders – typically Obsidian vaults – in sync on all paired devices. No cloud, with a full history and automatic conflict resolution.
 
-## Einrichten
+## Setting up
 
 ```sh
-# Gerät A: Vault freigeben
-devcmd vault add ~/Obsidian/Notizen
+# Device A: share the vault
+devcmd vault add ~/Obsidian/Notes
 
-# Gerät B (gepaart): gleicher Name → findet den Vault auf A und tritt bei
-devcmd vault add ~/Obsidian/Notizen
+# Device B (paired): same name → finds the vault on A and joins it
+devcmd vault add ~/Obsidian/Notes
 ```
 
-`vault add` sucht auf den gepaarten Geräten einen Vault mit demselben Namen (Ordnername oder `--name`). Gibt es ihn, tritt das Gerät bei; sonst liegt der Vault auf diesem Gerät.
+`vault add` looks for a vault with the same name (directory name or `--name`) on the paired devices. If there is one, this device joins it; otherwise the vault lives on this device.
 
-| Option | Wirkung |
+| Option | Effect |
 | --- | --- |
-| `--name <name>` | Vault-Name (Standard: Ordnername) |
-| `--from <gerät>` | Gerät, das den Vault hält (Standard: automatisch gefunden) |
+| `--name <name>` | Vault name (default: directory name) |
+| `--from <device>` | Device that holds the vault (default: found automatically) |
 
-Ein leerer Ordner wird befüllt, ein bestehender zusammengeführt. Der Hintergrunddienst übernimmt neue Vaults automatisch.
+An empty folder is filled, an existing one is merged. The background service picks up new vaults automatically.
 
-## So arbeitet der Dienst
+## How the service works
 
-- Lokale Änderungen werden übernommen, sobald der Vault ein paar Sekunden ruhig ist (nicht mitten im Tippen), spätestens nach einer Minute.
-- Änderungen der anderen Geräte werden alle 30 Sekunden geholt und eingespielt. Obsidian lädt geänderte Notizen selbst neu.
-- Gerätespezifisches wird nicht synchronisiert: `.obsidian/workspace*.json`, Cache, `.trash/`, `.DS_Store` …
-- Jede Änderung landet mit Gerätename in der Historie (`git log` im Vault) – nichts geht unwiederbringlich verloren.
+- Local changes are committed once the vault has been quiet for a few seconds (not in the middle of typing), at the latest after one minute.
+- Changes from other devices are fetched and applied every 30 seconds. Obsidian reloads changed notes by itself.
+- Device-specific files are not synced: `.obsidian/workspace*.json`, cache, `.trash/`, `.DS_Store` …
+- Every change ends up in the history with the device name (`git log` in the vault) – nothing is lost for good.
 
-## Konflikte
+## Conflicts
 
-Wird dieselbe Notiz auf zwei Geräten bearbeitet, löst devcmd automatisch:
+When the same note is edited on two devices, devcmd resolves automatically:
 
-- Änderungen an verschiedenen Stellen einer Notiz
-- gleiche Änderung auf beiden Geräten, oder Unterschied nur in Leerzeichen
-- beide Geräte haben nur Zeilen ergänzt (Listen, Daily Notes, Logs): beide Ergänzungen bleiben
-- ein Gerät hat einfach weitergeschrieben (eine Version erweitert die andere)
-- auf einem Gerät gelöscht, auf dem anderen bearbeitet: die Bearbeitung bleibt
-- Obsidian-Einstellungen (`.obsidian/`): die neuere Version gewinnt
+- changes in different places of a note
+- the same change on both devices, or a difference in whitespace only
+- both devices only added lines (lists, daily notes, logs): both additions stay
+- one device simply kept writing (one version extends the other)
+- deleted on one device, edited on the other: the edit stays
+- Obsidian settings (`.obsidian/`): the newer version wins
 
-Was sich nicht sicher entscheiden lässt (dieselbe Zeile unterschiedlich geändert, ein Bild auf beiden Geräten ersetzt):
+What cannot be decided safely (the same line changed differently, an image replaced on both devices):
 
-- Die Notiz behält eine saubere Version, **nie Konfliktmarker**.
-- Beide Versionen werden in `.devcmd-sync/conflicts/` abgelegt (für Obsidian unsichtbar, wird mit synchronisiert).
-- Jedes Gerät zeigt eine Desktop-Benachrichtigung; die TUI zeigt `▲ 2 sync conflicts` oben rechts.
+- The note keeps a clean version – **never conflict markers**.
+- Both versions are stored in `.devcmd-sync/conflicts/` (invisible to Obsidian, synced as well).
+- Every device shows a desktop notification; the TUI shows `▲ 2 sync conflicts` in the top right.
 
 ```sh
-devcmd vault conflicts                 # offene Konflikte aller Vaults
-devcmd vault diff <id> [--lines]       # beide Versionen vergleichen (Wort-Diff)
-devcmd vault resolve                   # interaktiv: [c] aktuelle · [o] andere · [b] beide · [e] im Editor zusammenführen
+devcmd vault conflicts                 # open conflicts of all vaults
+devcmd vault diff <id> [--lines]       # compare both versions (word diff)
+devcmd vault resolve                   # interactive: [c] current · [o] other · [b] both · [e] merge in the editor
 devcmd vault resolve <id> --current | --other | --both
 ```
 
-„Beide behalten" legt die andere Version als `Notiz (conflict <gerät> <datum>).md` daneben.
+"Keep both" puts the other version next to it as `Note (conflict <device> <date>).md`.
 
-## Befehle
+## Commands
 
-| Befehl | Zweck |
+| Command | Purpose |
 | --- | --- |
-| `devcmd vault add <pfad> [--from G] [--name N]` | Ordner synchronisieren |
-| `devcmd vault list` | Vaults, letzter Sync, Fehler, offene Konflikte |
-| `devcmd vault sync [name]` | sofort synchronisieren |
-| `devcmd vault remove <name>` | Sync beenden (Dateien und Historie bleiben) |
-| `devcmd vault conflicts` / `diff` / `resolve` | Konflikte ansehen und lösen |
+| `devcmd vault add <path> [--from D] [--name N]` | Sync a folder |
+| `devcmd vault list` | Vaults, last sync, errors, open conflicts |
+| `devcmd vault sync [name]` | Sync now |
+| `devcmd vault remove <name>` | Stop syncing (files and history stay) |
+| `devcmd vault conflicts` / `diff` / `resolve` | View and resolve conflicts |
 
-Zeitintervalle und Benachrichtigungen stehen unter `[sync]` in der [Konfiguration](configuration.md).
+Intervals and notifications are under `[sync]` in the [configuration](configuration.md).
 
-## Gefahrlos ausprobieren
+## Trying it out safely
 
 ```sh
-scripts/demo-sync.sh start     # zwei simulierte Geräte (pc, laptop) unter /tmp/devcmd-demo
-scripts/demo-sync.sh stop      # beenden
-scripts/demo-sync.sh clean     # entfernen
+scripts/demo-sync.sh start     # two simulated devices (pc, laptop) under /tmp/devcmd-demo
+scripts/demo-sync.sh stop      # stop
+scripts/demo-sync.sh clean     # remove
 ```
 
-Die Demo hat eigene Konfiguration und eigene Dienst-Prozesse. Echte Vaults, `~/.config/devcmd` und der echte Dienst bleiben unberührt.
+The demo has its own configuration and its own service processes. Your real vaults, `~/.config/devcmd` and the real service are not touched.

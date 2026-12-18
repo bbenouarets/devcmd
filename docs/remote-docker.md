@@ -1,39 +1,39 @@
-# Remote Docker & Port-Forwarding
+# Remote Docker & port forwarding
 
-Nutze die Docker-Engine eines anderen Geräts, als liefe sie lokal, und erreiche dessen Dienste als `localhost`. Docker selbst wird dabei **nicht** ins Netz geöffnet: Es lauscht weiter nur auf seinem Unix-Socket, alles läuft verschlüsselt durch devcmd.
+Use another device's Docker engine as if it were local, and reach its services as `localhost`. Docker itself is **not** opened to the network: it keeps listening on its Unix socket only, and everything goes encrypted through devcmd.
 
-## Freigeben
+## Sharing
 
-Auf dem Gerät mit Docker, einmalig:
+On the device with Docker, once:
 
 ```sh
-devcmd allow docker      # Docker-Engine teilen – entspricht Root-Zugriff!
-devcmd allow ports       # Dienste auf localhost erreichbar machen
-devcmd allow             # zeigt, was geteilt wird
-devcmd deny docker       # zurücknehmen
+devcmd allow docker      # share the Docker engine – equivalent to root access!
+devcmd allow ports       # make services on localhost reachable
+devcmd allow             # show what is shared
+devcmd deny docker       # take it back
 ```
 
-## Docker nutzen
+## Using Docker
 
-Auf dem anderen Gerät genügt das Docker-CLI (macOS: `brew install docker`):
+On the other device, the Docker CLI is all you need (macOS: `brew install docker`):
 
 ```sh
-devcmd docker connect workstation      # legt den Docker-Kontext "workstation" an
+devcmd docker connect workstation      # creates the Docker context "workstation"
 docker --context workstation ps
-docker context use workstation         # als Standard (zurück: docker context use default)
+docker context use workstation         # as the default (back: docker context use default)
 ```
 
-Der Hintergrunddienst stellt einen lokalen Socket bereit (macOS: `~/.devcmd/run/`, Linux: `$XDG_RUNTIME_DIR/devcmd/`). Jede Docker-Verbindung läuft durch devcmd zur Engine des anderen Geräts. `run`, `exec -it`, `attach`, `logs -f`, `build`, `save`/`load` und parallele Aufrufe funktionieren wie lokal.
+The background service provides a local socket (macOS: `~/.devcmd/run/`, Linux: `$XDG_RUNTIME_DIR/devcmd/`). Every Docker connection goes through devcmd to the other device's engine. `run`, `exec -it`, `attach`, `logs -f`, `build`, `save`/`load` and parallel calls work as they do locally.
 
 ```sh
-devcmd docker status                   # verbundene Engines und ihr Zustand
-devcmd docker disconnect workstation   # Kontext und Socket entfernen
-devcmd docker proxy workstation        # Socket im Vordergrund, ohne Hintergrunddienst
+devcmd docker status                   # connected engines and their state
+devcmd docker disconnect workstation   # remove context and socket
+devcmd docker proxy workstation        # socket in the foreground, without the background service
 ```
 
-Ist der Kontextname schon vergeben, heißt er `devcmd-<gerät>`.
+If the context name is already taken, it is called `devcmd-<device>`.
 
-## Compose mit Projektdateien
+## Compose with project files
 
 ```sh
 devcmd compose --on workstation up -d
@@ -41,13 +41,13 @@ devcmd compose --on workstation logs -f
 devcmd compose --on workstation down
 ```
 
-Bei reinem `docker -v $(pwd):…` zeigen Pfade auf das **andere** Gerät. `devcmd compose` schickt deshalb erst den Projektordner (wie bei [Remote Builds](remote-builds.md), nur geänderte Dateien) und startet `docker compose` dort im Arbeitsordner. Relative Bind-Mounts wie `./site:/usr/share/nginx/html` zeigen so auf die gesendeten Dateien.
+With plain `docker -v $(pwd):…`, paths refer to the **other** device. `devcmd compose` therefore sends the project folder first (like [remote builds](remote-builds.md), only changed files) and runs `docker compose` there in the workspace. Relative bind mounts such as `./site:/usr/share/nginx/html` then point to the files that were sent.
 
-- Der Compose-Projektname entspricht dem Ordnernamen hier – `docker --context workstation compose -p <name> ps` passt also auch.
-- Voraussetzung auf dem anderen Gerät: `devcmd allow builds` (für die Dateien) und `devcmd allow docker`.
-- Ctrl-C bei `compose up` stoppt die Container sauber.
+- The compose project name is the directory name here – so `docker --context workstation compose -p <name> ps` works too.
+- Requirements on the other device: `devcmd allow builds` (for the files) and `devcmd allow docker`.
+- Ctrl-C on `compose up` stops the containers cleanly.
 
-## Port-Forwarding
+## Port forwarding
 
 ```sh
 devcmd forward --on workstation 5432 8080:80
@@ -55,9 +55,9 @@ devcmd forward --on workstation 5432 8080:80
 #   ● localhost:8080  →  workstation port 80
 ```
 
-`LOKAL:ENTFERNT` oder nur `PORT` für beide Seiten. Läuft, bis Ctrl-C gedrückt wird.
+`LOCAL:REMOTE`, or just `PORT` for both sides. Runs until Ctrl-C.
 
-`forward` reicht nur an Dienste auf `localhost` des anderen Geräts weiter, nie weiter ins Netz. Container-Ports kannst du dort also auf `127.0.0.1:…` veröffentlichen und trotzdem von hier aus nutzen:
+`forward` only reaches services on the other device's `localhost`, never further into the network. So you can publish container ports there on `127.0.0.1:…` and still use them from here:
 
 ```sh
 docker --context workstation run -d -p 127.0.0.1:5432:5432 postgres
@@ -65,6 +65,6 @@ devcmd forward --on workstation 5432
 psql -h localhost
 ```
 
-## Fehlermeldungen
+## Error messages
 
-Tunnel-Fehler erscheinen als Docker-Fehler mit dem Präfix `devcmd:`, etwa „does not share Docker", „no Docker engine is running there" oder „not paired". Siehe [Fehlerbehebung](troubleshooting.md).
+Tunnel errors show up as Docker errors starting with `devcmd:`, such as "does not share Docker", "no Docker engine is running there" or "not paired". See [Troubleshooting](troubleshooting.md).

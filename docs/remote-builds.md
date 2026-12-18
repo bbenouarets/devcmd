@@ -1,60 +1,60 @@
-# Remote Builds
+# Remote builds
 
-Baue, teste oder starte das Projekt im aktuellen Ordner auf einem gepaarten Gerät – etwa auf der stärkeren Workstation, oder um native Binaries für deren Betriebssystem zu bekommen. Unterstützt werden **Go**, **Rust** und **C#**.
+Build, test or run the project in the current directory on a paired device – say on the more powerful workstation, or to get native binaries for its operating system. **Go**, **Rust** and **C#** are supported.
 
-## Build-Gerät freigeben
+## Enabling a build device
 
-Auf dem Gerät, das bauen soll, einmalig:
-
-```sh
-devcmd allow builds          # gleichbedeutend: devcmd builder on
-devcmd builder status        # gefundene Toolchains, Arbeitsordner
-```
-
-> Builds führen Code der gepaarten Geräte als dein Benutzer aus. Deshalb ist die Freigabe standardmäßig aus.
-
-## Bauen, testen, starten
+On the device that should build, once:
 
 ```sh
-devcmd build                    # baut auf dem Gerät, das Builds annimmt
-devcmd build --on workstation -r   # Release-Build auf einem bestimmten Gerät
-devcmd test -- -v               # Argumente nach -- gehen an go/cargo/dotnet
-devcmd run -- --port 8080       # bei run gehen sie an das Programm
-devcmd remote --on workstation -- 'make all && ./check.sh'   # beliebiger Befehl
+devcmd allow builds          # same as: devcmd builder on
+devcmd builder status        # toolchains found, workspaces
 ```
 
-| Option | Wirkung |
+> Builds run code from paired devices as your user. That is why this is off by default.
+
+## Build, test, run
+
+```sh
+devcmd build                    # builds on the device that accepts builds
+devcmd build --on workstation -r   # release build on a specific device
+devcmd test -- -v               # arguments after -- go to go/cargo/dotnet
+devcmd run -- --port 8080       # for run they go to the program
+devcmd remote --on workstation -- 'make all && ./check.sh'   # any command
+```
+
+| Option | Effect |
 | --- | --- |
-| `--on <gerät>` | Build-Gerät wählen. Ohne: das einzige erreichbare Gerät, das Builds annimmt und die Toolchain hat |
-| `-r`, `--release` | Release-Build |
-| `--lang go\|rust\|csharp` | Sprache erzwingen |
+| `--on <device>` | Choose the build device. Without it: the only reachable device that accepts builds and has the toolchain |
+| `-r`, `--release` | Release build |
+| `--lang go\|rust\|csharp` | Force the language |
 
-## Sprachen
+## Languages
 
-| Sprache | erkannt an | `build` | `test` | `run` | Binaries |
+| Language | Detected by | `build` | `test` | `run` | Binaries |
 |---|---|---|---|---|---|
-| Go | `go.mod` | `go build ./...` (`-r`: `-trimpath -ldflags=-s -w`) | `go test ./...` | `go run .` | alle `main`-Pakete |
-| Rust | `Cargo.toml` | `cargo build` (`-r`: `--release`) | `cargo test` | `cargo run` | Programme und Bibliotheken aus `target/<profil>` (auch `--target`) |
-| C# | `*.csproj`, `*.sln` | `dotnet build` (`-r`: `-c Release`) | `dotnet test` | `dotnet run` | `bin/<Konfiguration>/` je Projekt |
+| Go | `go.mod` | `go build ./...` (`-r`: `-trimpath -ldflags=-s -w`) | `go test ./...` | `go run .` | all `main` packages |
+| Rust | `Cargo.toml` | `cargo build` (`-r`: `--release`) | `cargo test` | `cargo run` | programs and libraries from `target/<profile>` (also `--target`) |
+| C# | `*.csproj`, `*.sln` | `dotnet build` (`-r`: `-c Release`) | `dotnet test` | `dotnet run` | `bin/<configuration>/` per project |
 
-Die nächstgelegene Projektdatei oberhalb des aktuellen Ordners entscheidet.
+The nearest project file above the current directory decides.
 
-## Ablauf
+## How it works
 
-- **Übertragung:** alle Dateien, die git nicht ignoriert – auch ungespeicherte Änderungen, ohne Commit. Das Build-Gerät hält pro Gerät und Projekt einen Arbeitsordner; es wandern nur geänderte Dateien, inkrementelle Builds bleiben schnell.
-- **Ausgabe:** live, mit Farben. Der Exit-Code wird übernommen – `devcmd test` funktioniert in Skripten wie ein lokaler Aufruf.
-- **Ergebnis:** Nach einem erfolgreichen `build` liegen die Binaries in `.devcmd/out/<gerät>/`, nativ für das Build-Gerät gebaut (z. B. `linux/x86_64`). `.devcmd/` wird über `.git/info/exclude` aus git herausgehalten.
-- **Abbrechen:** Ctrl-C beendet den Job auf dem anderen Gerät mitsamt allen gestarteten Prozessen.
-- **Toolchains:** Der Dienst findet `go`, `cargo` und `dotnet` über den `PATH` der Login-Shell und die üblichen Installationsorte. `devcmd devices` zeigt für jedes Gerät Plattform und Toolchains.
+- **Transfer:** all files git does not ignore – including unsaved changes, no commit needed. The build device keeps one workspace per device and project; only changed files are sent, so incremental builds stay fast.
+- **Output:** live, with colours. The exit code is passed through – `devcmd test` works in scripts like a local call.
+- **Result:** after a successful `build` the binaries are in `.devcmd/out/<device>/`, built natively for the build device (e.g. `linux/x86_64`). `.devcmd/` is kept out of git via `.git/info/exclude`.
+- **Cancelling:** Ctrl-C stops the job on the other device, including every process it started.
+- **Toolchains:** the service finds `go`, `cargo` and `dotnet` through the login shell's `PATH` and the usual install locations. `devcmd devices` shows platform and toolchains for each device.
 
-## Aufräumen und abschalten
+## Cleaning up and turning it off
 
 ```sh
-devcmd builder clean     # Arbeitsordner löschen
-devcmd builder off       # keine Builds mehr annehmen (= devcmd deny builds)
+devcmd builder clean     # delete the workspaces
+devcmd builder off       # stop accepting builds (= devcmd deny builds)
 ```
 
-## Grenzen
+## Limits
 
-- `run` leitet keine Eingaben (stdin) weiter.
-- Es gibt keine automatische Cross-Compilation für das eigene Betriebssystem. Ziel ist die Plattform des Build-Geräts, oder explizit `--target` (Rust) bzw. `GOOS`/`GOARCH` über `devcmd remote`.
+- `run` does not forward input (stdin).
+- There is no automatic cross-compilation for your own operating system. The target is the build device's platform, or explicitly `--target` (Rust) or `GOOS`/`GOARCH` via `devcmd remote`.

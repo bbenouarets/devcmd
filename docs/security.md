@@ -1,77 +1,77 @@
-# Sicherheit
+# Security
 
-devcmd ist für die eigenen Geräte gedacht – auch in Netzen, denen man nicht voll vertraut (Café, Hotel, Büro-WLAN). Alles, was zwischen Geräten läuft, ist verschlüsselt und an das beim Pairing gesehene Gerät gebunden.
+devcmd is made for your own devices – also on networks you do not fully trust (café, hotel, office Wi-Fi). Everything between devices is encrypted and bound to the device seen at pairing.
 
-## Überblick
+## Overview
 
-| Schutz | Wie |
+| Protection | How |
 | --- | --- |
-| Verschlüsselung | TLS 1.2/1.3 (rustls) auf Port 9420 für alle Verbindungen zwischen Geräten |
-| Identität | eigenes Zertifikat pro Gerät, beim Pairing **gepinnt** (SHA-256-Fingerabdruck) |
-| Pairing | SPAKE2 mit dem 6-stelligen Code, gebunden an beide Zertifikate; der Code verlässt das Gerät nie |
-| Zugriff | eigenes Token pro Gerätepaar; `unpair` entzieht es |
-| Freigaben | Builds, Docker und Ports sind standardmäßig **aus** und nur per `devcmd allow` einzuschalten |
-| Unverschlüsselt | nur vom eigenen Rechner (Loopback); alle anderen erhalten `426 Upgrade Required` |
+| Encryption | TLS 1.2/1.3 (rustls) on port 9420 for all connections between devices |
+| Identity | Each device has its own certificate, **pinned** at pairing (SHA-256 fingerprint) |
+| Pairing | SPAKE2 with the 6-digit code, bound to both certificates; the code never leaves the device |
+| Access | A separate token per device pair; `unpair` revokes it |
+| Sharing | Builds, Docker and ports are **off** by default and only enabled with `devcmd allow` |
+| Plain HTTP | Only from the device itself (loopback); everyone else gets `426 Upgrade Required` |
 
-## Zertifikat und Pinning
+## Certificate and pinning
 
-Jedes Gerät erzeugt beim ersten Start ein selbst signiertes Zertifikat (`tls-cert.der`, `tls-key.der` im [Config-Ordner](configuration.md#dateien-und-ordner)). `devcmd devices` zeigt den Anfang seines Fingerabdrucks:
+On first start each device creates a self-signed certificate (`tls-cert.der`, `tls-key.der` in the [config directory](configuration.md#files-and-directories)). `devcmd devices` shows the start of its fingerprint:
 
 ```
 laptop  (this device)  ● online  port 9420
   certificate 4D7A 998B 8831 (encrypted connections)
 ```
 
-Beim Pairing speichert jedes Gerät den vollständigen Fingerabdruck des anderen (`fp` im `[[peer]]`-Eintrag). Danach akzeptiert devcmd für dieses Gerät **nur noch genau dieses Zertifikat** – eine Zertifizierungsstelle ist nicht beteiligt.
+While pairing, each device stores the full fingerprint of the other (`fp` in the `[[peer]]` entry). From then on devcmd accepts **only exactly this certificate** for that device – no certificate authority is involved.
 
-Präsentiert ein Gerät später ein anderes Zertifikat, bricht jede Verbindung ab:
+If a device later presents a different certificate, every connection is refused:
 
 ```
 error: workstation is not reachable: 192.168.1.22:9420 presented a different certificate than at pairing –
 someone may be intercepting the connection, or devcmd was reinstalled there (then pair again: devcmd pair)
 ```
 
-Mögliche Ursachen: Jemand im Netz versucht, sich dazwischenzuschalten – oder auf dem anderen Gerät wurde der Config-Ordner gelöscht bzw. devcmd neu eingerichtet. Im zweiten Fall: Fingerabdruck dort mit `devcmd devices` prüfen und neu pairen.
+Possible causes: someone on the network is trying to get in between – or the config directory on the other device was deleted or devcmd was set up again there. In the second case, check the fingerprint there with `devcmd devices` and pair again.
 
-## Pairing mit SPAKE2
+## Pairing with SPAKE2
 
-Ein 6-stelliger Code ist kurz. Würde er oder ein Hash davon übertragen, könnte ein Mithörer ihn mitlesen bzw. offline durchprobieren. devcmd nutzt deshalb ein **PAKE** (Password-Authenticated Key Exchange):
+A 6-digit code is short. If the code or a hash of it were sent, an eavesdropper could read it or try all codes offline. devcmd therefore uses a **PAKE** (password-authenticated key exchange):
 
-1. Gerät B baut eine TLS-Verbindung zu A auf und merkt sich As Zertifikat (noch ungeprüft).
-2. Beide führen SPAKE2 mit dem Code aus. Nur wer den Code kennt, erhält denselben Schlüssel; aus dem Mitschnitt lässt sich der Code nicht erraten.
-3. Beide bestätigen den Schlüssel per HMAC **über die Fingerabdrücke beider Zertifikate**. Ein Angreifer in der Mitte hätte ein anderes Zertifikat und fiele hier auf.
-4. Erst dann werden Tokens und Fingerabdrücke ausgetauscht und gespeichert.
+1. Device B opens a TLS connection to A and records A's certificate (not yet verified).
+2. Both run SPAKE2 with the code. Only a party that knows the code ends up with the same key; the code cannot be guessed from a recording.
+3. Both confirm the key with an HMAC **over the fingerprints of both certificates**. An attacker in the middle would present a different certificate and fail here.
+4. Only then are tokens and fingerprints exchanged and stored.
 
-Ein aktiver Angreifer hat pro Code höchstens 5 Versuche (Erfolgschance 5 : 1 000 000), danach verfällt der Code.
+An active attacker gets at most 5 attempts per code (a 5 in 1,000,000 chance); then the code expires.
 
-## Git über den lokalen Dienst
+## Git through the local service
 
-`git` selbst kennt keine gepinnten Zertifikate. Remotes wie `devcmd://workstation/projekt.git` werden deshalb auf den **lokalen** devcmd-Dienst umgeleitet (`http://127.0.0.1:9420/~peer/workstation/…`), der die Anfrage über die gepinnte TLS-Verbindung weiterreicht. Diese Route nimmt nur Anfragen vom eigenen Rechner mit dem eigenen Token an.
+`git` itself does not know about pinned certificates. Remotes like `devcmd://workstation/project.git` are therefore redirected to the **local** devcmd service (`http://127.0.0.1:9420/~peer/workstation/…`), which passes the request on over the pinned TLS connection. This route only accepts requests from the device itself with its own token.
 
-## Freigaben
+## Sharing
 
-| Freigabe | Was gepaarte Geräte dann können | Einschalten |
+| Share | What paired devices can then do | Enable |
 | --- | --- | --- |
-| `builds` | Projektdateien schicken und dort Build-/Test-/Run-Befehle oder beliebige Befehle (`remote`) als dein Benutzer ausführen | `devcmd allow builds` |
-| `docker` | die Docker-Engine voll nutzen – **entspricht Root-Rechten** auf dem Gerät | `devcmd allow docker` |
-| `ports` | Dienste erreichen, die auf `localhost` dieses Geräts lauschen | `devcmd allow ports` |
+| `builds` | Send project files and run build/test/run commands or any command (`remote`) as your user | `devcmd allow builds` |
+| `docker` | Use the Docker engine fully – **equivalent to root access** on the device | `devcmd allow docker` |
+| `ports` | Reach services listening on this device's `localhost` | `devcmd allow ports` |
 
-`devcmd allow` ohne Argument zeigt, was geteilt wird; `devcmd deny <freigabe>` nimmt es zurück. Freigaben gelten für alle gepaarten Geräte – gib sie nur frei, wenn alle gepaarten Geräte deine eigenen sind.
+`devcmd allow` without an argument shows what is shared; `devcmd deny <share>` takes it back. Sharing applies to all paired devices – only enable it if all paired devices are your own.
 
-Docker und lokale Dienste werden dabei **nicht** ins Netz geöffnet: Docker lauscht weiter nur auf seinem Unix-Socket, Dienste können auf `127.0.0.1` bleiben. Der Zugriff läuft ausschließlich durch devcmd.
+Docker and local services are **not** opened to the network: Docker keeps listening on its Unix socket only, services can stay on `127.0.0.1`. Access goes exclusively through devcmd.
 
-## Tokens und Dateien
+## Tokens and files
 
-- Tokens stehen nur in `config.toml` (Rechte `0600`), nie in `.git/config`. git bekommt sie über devcmd als Credential-Helper.
-- Der private Schlüssel `tls-key.der` liegt ebenfalls mit Rechten `0600` im Config-Ordner.
-- Wer diese Dateien kopiert, kann sich als dieses Gerät ausgeben – nicht in Backups ins Netz legen.
+- Tokens are stored only in `config.toml` (mode `0600`), never in `.git/config`. git gets them through devcmd as a credential helper.
+- The private key `tls-key.der` is also in the config directory with mode `0600`.
+- Anyone who copies these files can impersonate this device – do not put them in backups that leave your hands.
 
-## Umstieg von älteren Versionen
+## Upgrading from older versions
 
-Versionen vor der Verschlüsselung sprachen unverschlüsseltes HTTP. Geräte, die damals gepaart wurden, haben keinen gespeicherten Fingerabdruck und erscheinen in `devcmd devices` als:
+Versions before encryption spoke plain HTTP. Devices paired back then have no stored fingerprint and show up in `devcmd devices` as:
 
 ```
 ● macbook   192.168.1.11:9420   paired before encryption – pair again (devcmd pair)
 ```
 
-Beide Geräte aktualisieren (`scripts/update.sh`), dann einmal neu pairen. Bestehende `devcmd://`-Remotes und Vaults funktionieren danach ohne Änderung weiter.
+Update both devices (`scripts/update.sh`), then pair once more. Existing `devcmd://` remotes and vaults keep working without changes.

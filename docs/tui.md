@@ -1,49 +1,49 @@
 # TUI
 
-Eine Git-Oberfläche im Terminal – für die Tastatur optimiert, komplett mausbedienbar.
+A git interface in the terminal – built for the keyboard, fully usable with the mouse.
 
 ```sh
-devcmd                     # im Repository starten
-devcmd tui ~/code/projekt
+devcmd                     # start inside a repository
+devcmd tui ~/code/project
 ```
 
 ## Tabs
 
-| Tab | Inhalt | wichtigste Tasten |
+| Tab | Contents | Main keys |
 | --- | --- | --- |
-| `1` Status | geänderte Dateien (staged / changes / untracked / conflicts) + Diff | `␣` stage/unstage · `a` alles · `c` commit · `A` amend · `d` verwerfen · `e` im Editor öffnen · `s` stash |
-| `2` Log | Commit-Graph + Details | `a` alle Branches · `b` Branch hier · `c` checkout · `r` revert · `y` Hash kopieren |
-| `3` Branches | lokale & Remote-Branches | `⏎` wechseln · `n` neu · `w` als Worktree · `m` merge · `r` rebase · `D`/`X` löschen |
-| `4` Worktrees | alle Worktrees inkl. Status | `⏎` Shell im Worktree öffnen · `n` neu · `D`/`X` entfernen · `p` prune |
-| `5` Stash | Stashes + Inhalt | `⏎` apply · `o` pop · `n` neu · `D` drop |
-| `6` Devices | dieses Gerät, gepaarte und nahe Geräte, deren Repos | `p` Pairing-Code anzeigen · `j` Code eingeben · `S` Repo teilen · `c` klonen · `u` entkoppeln · `r` neu suchen |
-| `7` Sync | Vaults (letzter Sync, Fehler) und offene Konflikte mit Wort-Diff | `c` aktuelle behalten · `o` andere übernehmen · `b` beide behalten · `e`/`⏎` im Editor zusammenführen · `s` jetzt synchronisieren |
+| `1` Status | changed files (staged / changes / untracked / conflicts) + diff | `␣` stage/unstage · `a` all · `c` commit · `A` amend · `d` discard · `e` open in editor · `s` stash |
+| `2` Log | commit graph + details | `a` all branches · `b` branch here · `c` checkout · `r` revert · `y` copy hash |
+| `3` Branches | local & remote branches | `⏎` switch · `n` new · `w` as worktree · `m` merge · `r` rebase · `D`/`X` delete |
+| `4` Worktrees | all worktrees incl. status | `⏎` open a shell in the worktree · `n` new · `D`/`X` remove · `p` prune |
+| `5` Stash | stashes + contents | `⏎` apply · `o` pop · `n` new · `D` drop |
+| `6` Devices | this device, paired and nearby devices, their repositories | `p` show pairing code · `j` enter code · `S` share repo · `c` clone · `u` unpair · `r` rescan |
+| `7` Sync | vaults (last sync, errors) and open conflicts with word diff | `c` keep current · `o` take other · `b` keep both · `e`/`⏎` merge in the editor · `s` sync now |
 
-Offene Sync-Konflikte zeigt die TUI in jedem Tab oben rechts an (`▲ 2 sync conflicts`, anklickbar). Neue Konflikte erscheinen zusätzlich als Hinweis.
+Open sync conflicts are shown in the top right of every tab (`▲ 2 sync conflicts`, clickable). New conflicts also appear as a notice.
 
-## Globale Tasten
+## Global keys
 
-| Taste | Aktion |
+| Key | Action |
 | --- | --- |
-| `j`/`k`, Pfeile | bewegen |
-| `g`/`G` | Anfang/Ende |
-| `Tab`, `h`/`l` | Bereich wechseln |
-| `J`/`K` | Diff scrollen |
+| `j`/`k`, arrows | move |
+| `g`/`G` | top/bottom |
+| `Tab`, `h`/`l` | switch pane |
+| `J`/`K` | scroll the diff |
 | `f` / `p` / `P` | fetch / pull / push |
-| `R` | aktualisieren |
-| `?` | Hilfe |
-| `q` | beenden |
+| `R` | refresh |
+| `?` | help |
+| `q` | quit |
 
-## Commit-Dialog
+## Commit dialog
 
-- `ctrl+s` (oder `alt+⏎`) committen, `ctrl+a` Amend umschalten, `esc` schließt und behält den Entwurf.
-- Die Zeichenanzahl der Betreffzeile wird angezeigt (über 72 rot).
-- Ist `commit.gpgsign` aktiv, läuft der Commit im echten Terminal, damit Pinentry funktioniert.
+- `ctrl+s` (or `alt+⏎`) commits, `ctrl+a` toggles amend, `esc` closes and keeps the draft.
+- The length of the subject line is shown (red above 72).
+- With `commit.gpgsign` enabled, the commit runs in the real terminal so that pinentry works.
 
-## Maus
+## Mouse
 
-Klick auf Tabs, Listeneinträge und die Tasten-Hinweise in der Fußzeile; Doppelklick = `⏎`; das Mausrad scrollt Listen und Diffs; Buttons in Dialogen sind klickbar.
+Click tabs, list entries and the key hints in the footer; double-click = `⏎`; the wheel scrolls lists and diffs; buttons in dialogs are clickable.
 
 ## Server
 
-Läuft kein Hintergrunddienst, betreibt die TUI den Server dieses Geräts, solange sie offen ist.
+When no background service is running, the TUI runs this device's server while it is open.

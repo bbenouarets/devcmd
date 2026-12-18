@@ -1,26 +1,26 @@
-# Skill für KI-Agenten
+# Skill for AI agents
 
-devcmd bringt einen [Agent Skill](https://agentskills.io) mit: [`skills/devcmd/SKILL.md`](../skills/devcmd/SKILL.md). Er erklärt Agenten wie Claude Code, Codex, Cursor oder OpenCode, wie sie devcmd nutzen – und was sie nicht tun sollen.
+devcmd ships an [Agent Skill](https://agentskills.io): [`skills/devcmd/SKILL.md`](../skills/devcmd/SKILL.md). It explains to agents such as Claude Code, Codex, Cursor or OpenCode how to use devcmd – and what not to do.
 
-## Installieren
+## Installing
 
 ```sh
 npx skills add bbenouarets/devcmd
 ```
 
-| Variante | Befehl |
+| Variant | Command |
 | --- | --- |
-| global für alle Projekte | `npx skills add bbenouarets/devcmd -g` |
-| für bestimmte Agenten | `npx skills add bbenouarets/devcmd -a claude-code -a codex` |
-| ohne Rückfragen | `npx skills add bbenouarets/devcmd -g -y` |
-| aktualisieren | `npx skills update devcmd` |
-| entfernen | `npx skills remove devcmd` |
+| globally for all projects | `npx skills add bbenouarets/devcmd -g` |
+| for specific agents | `npx skills add bbenouarets/devcmd -a claude-code -a codex` |
+| without prompts | `npx skills add bbenouarets/devcmd -g -y` |
+| update | `npx skills update devcmd` |
+| remove | `npx skills remove devcmd` |
 
-Alternativ installiert `scripts/install.sh` den Skill nach `~/.claude/skills` bzw. `~/.codex/skills`, falls diese Ordner existieren. In diesem Repository gilt er über `.claude/skills/devcmd` automatisch.
+Alternatively, `scripts/install.sh` installs the skill to `~/.claude/skills` or `~/.codex/skills` if those directories exist. Inside this repository it applies automatically via `.claude/skills/devcmd`.
 
-## Inhalt
+## Contents
 
-- **Befehle** für Pairing, Git, Vault-Sync, Remote Builds, Remote Docker und Port-Forwarding – mit den Hinweisen, welche davon interaktiv sind oder dauerhaft laufen.
-- **Regeln:** keine TUI starten, `pair` im Hintergrund ausführen, Konflikte nur mit Flags lösen, **keine Freigaben** (`allow builds|docker|ports`) ohne Zustimmung, Tokens nie ausgeben, bei Zertifikatswarnungen nachfragen.
-- **Fehlerbehebung** und Dateipfade.
-- **Entwicklung an devcmd selbst:** isoliertes Testen mit eigenen Config-Ordnern, ohne echte Vaults oder `~/.docker` anzufassen.
+- **Commands** for pairing, git, vault sync, remote builds, remote Docker and port forwarding – with notes on which are interactive or keep running.
+- **Rules:** never start the TUI, run `pair` in the background, resolve conflicts only with flags, **no sharing** (`allow builds|docker|ports`) without consent, never print tokens, ask on certificate warnings.
+- **Troubleshooting** and file paths.
+- **Working on devcmd itself:** testing in isolation with separate config directories, without touching real vaults or `~/.docker`.

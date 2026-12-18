@@ -1,14 +1,14 @@
 # Installation
 
-devcmd läuft auf **macOS** und **Linux**. Es wird aus dem Quellcode gebaut; das Installationsskript richtet alles Nötige ein.
+devcmd runs on **macOS** and **Linux**. It is built from source; the install script sets up everything it needs.
 
-## Mit dem Installationsskript
+## With the install script
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/bbenouarets/devcmd/main/scripts/install.sh | bash
 ```
 
-Oder aus einem eigenen Klon:
+Or from your own clone:
 
 ```sh
 git clone https://github.com/bbenouarets/devcmd.git
@@ -16,77 +16,77 @@ cd devcmd
 scripts/install.sh
 ```
 
-Das Skript
+The script
 
-1. **klont** das Repository nach `~/.local/src/devcmd`, wenn es nicht aus einem Klon gestartet wurde,
-2. **installiert Voraussetzungen**, falls sie fehlen: auf macOS die Xcode Command Line Tools (mit git), auf beiden Systemen Rust über rustup – nur für deinen Benutzer, ohne `sudo`,
-3. **baut** devcmd im Release-Modus und installiert es nach `~/.cargo/bin`. Fehlt der Ordner im `PATH`, trägt es ihn in `~/.zshrc` bzw. `~/.bash_profile` ein,
-4. **startet den Hintergrunddienst neu**, falls er schon eingerichtet ist,
-5. **installiert den [Agent-Skill](agent-skill.md)** nach `~/.claude/skills` bzw. `~/.codex/skills`, falls diese Ordner existieren.
+1. **clones** the repository to `~/.local/src/devcmd` when it is not started from a clone,
+2. **installs prerequisites** if they are missing: the Xcode Command Line Tools (with git) on macOS, and Rust via rustup on both systems – for your user only, without `sudo`,
+3. **builds** devcmd in release mode and installs it to `~/.cargo/bin`. If that directory is not on your `PATH`, it adds it to `~/.zshrc` or `~/.bash_profile`,
+4. **restarts the background service** if it is already set up,
+5. **installs the [agent skill](agent-skill.md)** to `~/.claude/skills` or `~/.codex/skills` if those directories exist.
 
-| Option | Wirkung |
+| Option | Effect |
 | --- | --- |
-| `--no-service` | Hintergrunddienst nicht anfassen |
-| `--no-skill` | Agent-Skill nicht installieren |
-| `DEVCMD_BIN_DIR=<ordner>` | anderes Zielverzeichnis für das Binary |
-| `DEVCMD_SRC=<ordner>` | wohin geklont wird (Standard `~/.local/src/devcmd`) |
-| `DEVCMD_REPO`, `DEVCMD_BRANCH` | anderes Repository bzw. anderer Branch |
+| `--no-service` | Leave the background service alone |
+| `--no-skill` | Do not install the agent skill |
+| `DEVCMD_BIN_DIR=<dir>` | Different target directory for the binary |
+| `DEVCMD_SRC=<dir>` | Where to clone (default `~/.local/src/devcmd`) |
+| `DEVCMD_REPO`, `DEVCMD_BRANCH` | Different repository or branch |
 
-## Von Hand
+## By hand
 
 ```sh
 cargo install --path .
 ```
 
-Voraussetzung ist `git` im `PATH` – der Server nutzt `git http-backend`.
+`git` must be on the `PATH` – the server uses `git http-backend`.
 
-## Aktualisieren
+## Updating
 
 ```sh
-~/.local/src/devcmd/scripts/update.sh      # bzw. scripts/update.sh im eigenen Klon
+~/.local/src/devcmd/scripts/update.sh      # or scripts/update.sh in your own clone
 ```
 
-`update.sh` macht `git pull`, baut, installiert und startet den Hintergrunddienst mit dem neuen Binary neu. Es akzeptiert dieselben Optionen `--no-service` und `--no-skill`.
+`update.sh` runs `git pull`, builds, installs and restarts the background service with the new binary. It takes the same `--no-service` and `--no-skill` options.
 
-> Gepaarte Geräte sollten dieselbe Version nutzen. Nach dem Umstieg auf die verschlüsselte Version müssen Geräte einmal neu gepairt werden, siehe [Sicherheit](security.md#umstieg-von-älteren-versionen).
+> Paired devices should run the same version. After moving to the encrypted version, devices have to be paired once more, see [Security](security.md#upgrading-from-older-versions).
 
-## Hintergrunddienst
+## Background service
 
-Beim ersten Aufruf richtet devcmd einen kleinen Dienst ein (~5 MB RAM):
+On first use devcmd sets up a small service (~5 MB RAM):
 
-| System | Art | Logs |
+| System | Kind | Logs |
 | --- | --- | --- |
-| Linux | systemd-User-Service `devcmd.service` | `journalctl --user -u devcmd -f` |
+| Linux | systemd user service `devcmd.service` | `journalctl --user -u devcmd -f` |
 | macOS | LaunchAgent `dev.devcmd` | `~/Library/Logs/devcmd.log` |
 
-Der Dienst betreibt den Server dieses Geräts (Git, Pairing, Builds, Tunnel), hält Vaults synchron, stellt Docker-Sockets für verbundene Geräte bereit und findet gepaarte Geräte nach einem IP-Wechsel wieder. Damit ist jede Installation von Anfang an Server **und** Client. Läuft der Dienst nicht, übernimmt die TUI den Server, solange sie offen ist; `clone`, `share --to` und `vault add/sync` starten bei Bedarf einen kurzlebigen Server.
+The service runs this device's server (git, pairing, builds, tunnels), keeps vaults in sync, provides Docker sockets for connected devices and finds paired devices again after an IP change. That makes every installation server **and** client from the start. When the service is not running, the TUI runs the server while it is open; `clone`, `share --to` and `vault add/sync` start a short-lived server when needed.
 
 ```sh
-devcmd service status      # läuft er?
-devcmd service install     # einrichten bzw. mit aktuellem Binary neu starten
-devcmd service uninstall   # entfernen – wird danach nicht automatisch neu eingerichtet
-devcmd service run         # im Vordergrund ausführen (zum Testen)
+devcmd service status      # is it running?
+devcmd service install     # set it up, or restart it with the current binary
+devcmd service uninstall   # remove it – it is not set up automatically again afterwards
+devcmd service run         # run in the foreground (for testing)
 ```
 
-Wer den Dienst nie automatisch einrichten lassen will, setzt `[service] auto = false` in der [Konfiguration](configuration.md) oder `DEVCMD_NO_SERVICE=1`.
+To never set up the service automatically, set `[service] auto = false` in the [configuration](configuration.md) or `DEVCMD_NO_SERVICE=1`.
 
 ## Firewall
 
-Geräte im selben Netz müssen sich erreichen können:
+Devices on the same network must be able to reach each other:
 
-- **TCP 9420** – devcmd (konfigurierbar über `[server] port`)
-- **UDP 5353** – mDNS, um Geräte automatisch zu finden
+- **TCP 9420** – devcmd (configurable with `[server] port`)
+- **UDP 5353** – mDNS, to find devices automatically
 
-Auf macOS fragt das System nach dem ersten Start bzw. nach einem Update, ob devcmd eingehende Verbindungen annehmen darf – mit „Erlauben" bestätigen.
+On macOS the system asks after the first start, or after an update, whether devcmd may accept incoming connections – confirm with "Allow".
 
-## Deinstallation
+## Uninstalling
 
 ```sh
 devcmd service uninstall
 rm "$(command -v devcmd)"
-# optional: Konfiguration und Daten (Repos, Vault-Historie, Build-Arbeitsordner)
+# optional: configuration and data (repositories, vault history, build workspaces)
 rm -rf ~/.config/devcmd ~/.local/share/devcmd                     # Linux
 rm -rf ~/Library/Application\ Support/devcmd ~/.devcmd           # macOS
 ```
 
-Synchronisierte Vault-Ordner selbst bleiben unangetastet.
+Synced vault folders themselves are left untouched.

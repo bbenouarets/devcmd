@@ -1,27 +1,27 @@
-# Geräte & Pairing
+# Devices & pairing
 
-Geräte werden **einmal** per 6-stelligem Code verknüpft und bleiben es – auch wenn sich ihre IP-Adresse ändert. Es gibt keinen zentralen Server und keine Cloud.
+Devices are linked **once** with a 6-digit code and stay linked – even when their IP address changes. There is no central server and no cloud.
 
 ## Pairing
 
 ```sh
-# Gerät A – zeigt einen Code und wartet bis zu 5 Minuten
+# Device A – shows a code and waits for up to 5 minutes
 devcmd pair
 #   Pairing code for laptop:   483 120
 
-# Gerät B
+# Device B
 devcmd pair 483120
 #   ✓ Paired with laptop (192.168.1.20:9420).
 ```
 
-- Gerät B sucht das Gerät mit dem Code per mDNS im lokalen Netz. Klappt das nicht (anderes Subnetz, mDNS blockiert), gib die Adresse an: `devcmd pair 483120 --host 192.168.1.20:9420`.
-- Der Code gilt **5 Minuten** und für **ein** Gerät. Nach **5 falschen Eingaben** verfällt er.
-- Der Code wird nie übertragen: Beide Geräte prüfen ihn per **SPAKE2** und tauschen dabei ihre Zertifikate fest aus. Details: [Sicherheit](security.md).
-- In der TUI geht das Gleiche im Tab `6` Devices mit `p` (Code anzeigen) und `j` (Code eingeben).
+- Device B looks for the device showing the code via mDNS on the local network. If that fails (different subnet, mDNS blocked), give the address: `devcmd pair 483120 --host 192.168.1.20:9420`.
+- The code is valid for **5 minutes** and for **one** device. After **5 wrong attempts** it expires.
+- The code is never sent: both devices check it with **SPAKE2** and pin each other's certificates in the process. Details: [Security](security.md).
+- In the TUI, the Devices tab (`6`) does the same with `p` (show code) and `j` (enter code).
 
-Beim Pairing gibt jedes Gerät dem anderen ein eigenes Zugriffstoken und merkt sich den Fingerabdruck seines Zertifikats.
+While pairing, each device gives the other its own access token and stores the fingerprint of its certificate.
 
-## Geräte anzeigen
+## Listing devices
 
 ```sh
 devcmd devices
@@ -38,18 +38,18 @@ Nearby, not paired:
   ◆ raspberry     192.168.1.40:9420
 ```
 
-Für jedes gepaarte Gerät siehst du, ob es online ist, wie viele Repositories es hat und was es teilt (Builds mit Plattform und Toolchains, Docker, Ports).
+For each paired device you see whether it is online, how many repositories it has and what it shares (builds with platform and toolchains, Docker, ports).
 
-Ein Gerät lässt sich überall über seinen **Slug** (wie in `devcmd://slug/…`), seinen Anzeigenamen oder seine ID ansprechen. Der Name kommt aus `[device] name` (Standard: Hostname).
+A device can be named everywhere by its **slug** (as in `devcmd://slug/…`), its display name or its ID. The name comes from `[device] name` (default: hostname).
 
-## Feste Verknüpfung trotz wechselnder IP
+## A stable link despite changing IPs
 
-Der Hintergrunddienst kündigt jedes Gerät per mDNS (`_devcmd._tcp`, mit Geräte-ID) an. Ändert sich die Adresse eines gepaarten Geräts, aktualisiert devcmd sie automatisch in der Konfiguration. Git-Remotes, Vaults und Docker-Kontexte zeigen nie auf eine IP, sondern auf den Geräte-Slug – und laufen deshalb einfach weiter.
+The background service announces every device via mDNS (`_devcmd._tcp`, with the device ID). When the address of a paired device changes, devcmd updates it in the configuration automatically. Git remotes, vaults and Docker contexts never point to an IP but to the device slug – so they simply keep working.
 
-## Entkoppeln
+## Unpairing
 
 ```sh
 devcmd unpair workstation
 ```
 
-Entfernt die Verknüpfung auf **beiden** Seiten (falls das andere Gerät erreichbar ist) und entzieht das Token. Danach kann das Gerät nicht mehr auf dieses zugreifen.
+Removes the link on **both** sides (if the other device is reachable) and revokes the token. Afterwards that device can no longer access this one.

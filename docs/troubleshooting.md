@@ -1,51 +1,51 @@
-# Fehlerbehebung
+# Troubleshooting
 
-## Geräte
+## Devices
 
-**Ein Gerät ist „offline" oder wird nicht gefunden.**
-Beide Geräte müssen im selben Netz sein, die Firewall muss TCP 9420 und UDP 5353 (mDNS) erlauben, und der Dienst muss laufen (`devcmd service status`). Findet mDNS das Gerät nicht, beim Pairing die Adresse angeben: `devcmd pair <code> --host <ip>:9420`.
+**A device shows as "offline" or cannot be found.**
+Both devices must be on the same network, the firewall must allow TCP 9420 and UDP 5353 (mDNS), and the service must be running (`devcmd service status`). If mDNS does not find the device, give its address when pairing: `devcmd pair <code> --host <ip>:9420`.
 
-**„wrong code"**
-Code auf dem anderen Gerät prüfen. Nach 5 falschen Eingaben muss dort ein neuer angezeigt werden (`devcmd pair`).
+**"wrong code"**
+Check the code on the other device. After 5 wrong attempts it has to show a new one (`devcmd pair`).
 
-**„paired before encryption – pair again"**
-Das Gerät wurde mit einer Version ohne Verschlüsselung gepaart. Beide Geräte aktualisieren und neu pairen, siehe [Sicherheit](security.md#umstieg-von-älteren-versionen).
+**"paired before encryption – pair again"**
+The device was paired with a version without encryption. Update both devices and pair again, see [Security](security.md#upgrading-from-older-versions).
 
-**„presented a different certificate than at pairing"**
-Entweder schaltet sich jemand dazwischen, oder devcmd wurde auf dem anderen Gerät neu eingerichtet. Fingerabdruck dort mit `devcmd devices` vergleichen; nur wenn die Ursache klar ist, neu pairen.
+**"presented a different certificate than at pairing"**
+Either someone is getting in between, or devcmd was set up again on the other device. Compare the fingerprint there with `devcmd devices`; only pair again once the cause is clear.
 
-**„older devcmd? Update it" / 426 Upgrade Required**
-Das andere Gerät spricht noch kein TLS. Dort aktualisieren und `devcmd service install` ausführen.
+**"older devcmd? Update it" / 426 Upgrade Required**
+The other device does not speak TLS yet. Update it there and run `devcmd service install`.
 
-**„not paired" / „refuses access"**
-Die Verknüpfung wurde auf der anderen Seite entfernt. Neu pairen.
+**"not paired" / "refuses access"**
+The link was removed on the other side. Pair again.
 
 ## Git
 
-**`git pull`/`push` schlägt mit „Connection refused" auf `127.0.0.1` fehl.**
-`devcmd://`-Remotes laufen über den lokalen Dienst. `devcmd service status` prüfen bzw. `devcmd service install`.
+**`git pull`/`push` fails with "Connection refused" on `127.0.0.1`.**
+`devcmd://` remotes go through the local service. Check `devcmd service status`, or run `devcmd service install`.
 
-**HTTP 502 beim Pull/Push.**
-Der lokale Dienst erreicht das andere Gerät nicht – die Meldung nach `remote: devcmd:` nennt den Grund.
+**HTTP 502 on pull/push.**
+The local service cannot reach the other device – the message after `remote: devcmd:` says why.
 
-## Builds und Docker
+## Builds and Docker
 
-**„runs an older devcmd" oder 404 bei Builds.**
-Das andere Gerät aktualisieren, dann dort `devcmd service install`.
+**"runs an older devcmd" or 404 on builds.**
+Update the other device, then run `devcmd service install` there.
 
-**„<tool> is not installed on X"**
-`go`, `cargo` bzw. `dotnet` auf dem Build-Gerät installieren. `devcmd builder status` zeigt dort, was gefunden wird.
+**"<tool> is not installed on X"**
+Install `go`, `cargo` or `dotnet` on the build device. `devcmd builder status` there shows what it finds.
 
-**„does not share builds/Docker/ports"**
-Auf dem anderen Gerät `devcmd allow builds|docker|ports`.
+**"does not share builds/Docker/ports"**
+Run `devcmd allow builds|docker|ports` on the other device.
 
-**„no Docker engine is running there"**
-Docker auf dem anderen Gerät starten.
+**"no Docker engine is running there"**
+Start Docker on the other device.
 
-## Vault-Sync
+## Vault sync
 
-**Änderungen kommen nicht an.**
-`devcmd vault list` zeigt letzten Sync und Fehler. Logs: `journalctl --user -u devcmd -f` (Linux) bzw. `~/Library/Logs/devcmd.log` (macOS). Mit `devcmd vault sync` sofort synchronisieren.
+**Changes do not arrive.**
+`devcmd vault list` shows the last sync and errors. Logs: `journalctl --user -u devcmd -f` (Linux) or `~/Library/Logs/devcmd.log` (macOS). Sync right away with `devcmd vault sync`.
 
-**Eine Notiz sieht anders aus als erwartet.**
-Offene Konflikte mit `devcmd vault conflicts` prüfen. Ältere Stände liegen in der Historie (`git log` im Vault-Ordner).
+**A note looks different than expected.**
+Check open conflicts with `devcmd vault conflicts`. Older states are in the history (`git log` in the vault folder).

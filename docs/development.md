@@ -1,53 +1,53 @@
-# Entwicklung
+# Development
 
-## Bauen und prüfen
+## Build and check
 
 ```sh
 cargo build
-cargo test                      # Unit- und Ablauf-Tests (Commit, Branch, Worktree, Stash, Maus, Protokolle)
-cargo clippy --all-targets      # muss sauber bleiben
+cargo test                      # unit and flow tests (commit, branch, worktree, stash, mouse, protocols)
+cargo clippy --all-targets      # must stay clean
 ```
 
-Text-Snapshot der TUI für ein Repository, optional mit Tastenfolge:
+Text snapshot of the TUI for a repository, optionally with a key sequence:
 
 ```sh
-DEVCMD_SNAPSHOT=/pfad/zum/repo DEVCMD_KEYS="2,3,?" cargo test render_tabs -- --ignored --nocapture
+DEVCMD_SNAPSHOT=/path/to/repo DEVCMD_KEYS="2,3,?" cargo test render_tabs -- --ignored --nocapture
 ```
 
-## Aufbau
+## Layout
 
-| Modul | Aufgabe |
+| Module | Responsibility |
 | --- | --- |
-| `src/main.rs` | CLI (clap), Befehle |
-| `src/server.rs` | HTTP-Server (tiny_http), `git http-backend` per CGI, `/api/*`, Proxy `/~peer/` |
-| `src/tls.rs` | Zertifikat, TLS-Front (tokio-rustls) vor dem Server, Clients mit gepinntem Zertifikat |
-| `src/peers.rs` | SPAKE2-Pairing, gepaarte Geräte, `devcmd://`-Remotes, `peers.gitconfig` |
+| `src/main.rs` | CLI (clap), commands |
+| `src/server.rs` | HTTP server (tiny_http), `git http-backend` via CGI, `/api/*`, `/~peer/` proxy |
+| `src/tls.rs` | Certificate, TLS front (tokio-rustls) in front of the server, clients with pinned certificates |
+| `src/peers.rs` | SPAKE2 pairing, paired devices, `devcmd://` remotes, `peers.gitconfig` |
 | `src/discovery.rs` | mDNS (`_devcmd._tcp`) |
-| `src/build.rs` | Remote Builds: Dateiabgleich, Jobs, Ausgabe-Stream, Artefakte |
-| `src/tunnel.rs` | Tunnel für Remote Docker und Port-Forwarding |
-| `src/sync/` | Vault-Sync: `mod.rs` Engine & Dienst, `merge.rs` Konfliktlösung, `conflicts.rs` Konflikt-CLI, `service.rs` Hintergrunddienst |
-| `src/git.rs` | git-CLI-Wrapper |
+| `src/build.rs` | Remote builds: file sync, jobs, output stream, artifacts |
+| `src/tunnel.rs` | Tunnels for remote Docker and port forwarding |
+| `src/sync/` | Vault sync: `mod.rs` engine & service, `merge.rs` conflict resolution, `conflicts.rs` conflict CLI, `service.rs` background service |
+| `src/git.rs` | git CLI wrapper |
 | `src/config.rs` | `config.toml` |
-| `src/notify.rs` | Desktop-Benachrichtigungen |
-| `src/tui/` | TUI: `app.rs` Zustand & Eingaben, `ui.rs` Rendering, `editor.rs`, `highlight.rs`, `theme.rs` |
+| `src/notify.rs` | Desktop notifications |
+| `src/tui/` | TUI: `app.rs` state & input, `ui.rs` rendering, `editor.rs`, `highlight.rs`, `theme.rs` |
 
-## Netzwerk
+## Network
 
-Ein öffentlicher Port (9420) pro Gerät:
+One public port (9420) per device:
 
 ```
-Gerät B ──TLS──▶ :9420  TLS-Front (tokio-rustls) ──▶ 127.0.0.1:<intern>  tiny_http
-                         │ Klartext nur von Loopback/eigener IP, sonst 426
+Device B ──TLS──▶ :9420  TLS front (tokio-rustls) ──▶ 127.0.0.1:<internal>  tiny_http
+                          │ plain HTTP only from loopback/own IP, otherwise 426
 ```
 
-- **Pairing:** `POST /api/pair/start` (SPAKE2-Nachricht) → `POST /api/pair/finish` (HMAC-Bestätigung über beide Fingerabdrücke, Tokens).
-- **Git:** Smart-HTTP unter `/<repo>.git/…`; lokal unter `/~peer/<slug>/…` weitergeleitet an das Gerät.
-- **Builds:** `/api/build/{sync,upload,run,artifacts}`. Abgleich per FNV-Manifest, Ausgabe als Frame-Stream (`u8 art, u32 länge, daten`) mit Heartbeat.
-- **Tunnel:** zwei Verbindungen – `POST /api/tunnel/open?kind=docker|tcp&port=N` (Rückkanal) und `POST /api/tunnel/up?id=…` (Hinkanal, `Connection: Upgrade`), mit Half-Close.
+- **Pairing:** `POST /api/pair/start` (SPAKE2 message) → `POST /api/pair/finish` (HMAC confirmation over both fingerprints, tokens).
+- **Git:** smart HTTP under `/<repo>.git/…`; locally under `/~peer/<slug>/…`, forwarded to the device.
+- **Builds:** `/api/build/{sync,upload,run,artifacts}`. Sync via an FNV manifest, output as a frame stream (`u8 kind, u32 length, data`) with heartbeat.
+- **Tunnels:** two connections – `POST /api/tunnel/open?kind=docker|tcp&port=N` (down) and `POST /api/tunnel/up?id=…` (up, `Connection: Upgrade`), with half-close.
 
-## Isoliert testen
+## Testing in isolation
 
-Nie die echte Konfiguration, echte Vaults oder `~/.docker` verwenden. Jedes simulierte Gerät bekommt eigene Ordner und einen eigenen Port:
+Never use the real configuration, real vaults or `~/.docker`. Each simulated device gets its own directories and its own port:
 
 ```sh
 export DEVCMD_NO_SERVICE=1 DEVCMD_NO_NOTIFY=1 DOCKER_CONFIG=/tmp/t/docker
@@ -58,12 +58,12 @@ mkdir -p /tmp/t/{a,b}/cfg/devcmd
 printf '[server]\nport = 19700\n' > /tmp/t/a/cfg/devcmd/config.toml
 printf '[server]\nport = 19701\n' > /tmp/t/b/cfg/devcmd/config.toml
 dev a service run &  dev b service run &
-dev a pair &                       # Code aus der Ausgabe lesen
+dev a pair &                       # read the code from the output
 dev b pair <code> --host 127.0.0.1:19700
 ```
 
-`DEVCMD_RUNTIME_DIR` kurz halten – Unix-Socket-Pfade sind auf etwa 100 Bytes begrenzt.
+Keep `DEVCMD_RUNTIME_DIR` short – Unix socket paths are limited to about 100 bytes.
 
-## Beiträge
+## Contributing
 
-Pull Requests sind willkommen. Bitte vorher `cargo test` und `cargo clippy --all-targets` ausführen.
+Pull requests are welcome. Please run `cargo test` and `cargo clippy --all-targets` first.

@@ -2,10 +2,10 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
-  <img src="assets/banner-light.svg" alt="devcmd" width="640">
+  <img src="assets/banner-light.svg" alt="devcmd" width="400">
 </picture>
 
-**Git, Sync, Builds und Docker zwischen deinen eigenen Geräten – ein Binary, keine Cloud, verschlüsselt.**
+**Git, sync, builds and Docker across your own devices – one binary, no cloud, encrypted.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/bbenouarets/devcmd/ci.yml?branch=main&style=flat-square&label=CI&logo=githubactions&logoColor=white)](https://github.com/bbenouarets/devcmd/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/bbenouarets/devcmd?style=flat-square&color=4f46e5)](LICENSE)
@@ -15,25 +15,25 @@
 [![Agent Skill](https://img.shields.io/badge/agent%20skill-npx%20skills%20add-22d3ee?style=flat-square&logo=anthropic&logoColor=white)](docs/agent-skill.md)
 [![Last commit](https://img.shields.io/github/last-commit/bbenouarets/devcmd?style=flat-square&color=64748b)](https://github.com/bbenouarets/devcmd/commits/main)
 
-[Installation](docs/installation.md) · [Dokumentation](docs/README.md) · [Sicherheit](docs/security.md) · [Agent Skill](docs/agent-skill.md)
+[Installation](docs/installation.md) · [Documentation](docs/README.md) · [Security](docs/security.md) · [Agent skill](docs/agent-skill.md)
 
 </div>
 
 ---
 
-devcmd verbindet deine Rechner – etwa MacBook und Linux-Workstation – direkt im lokalen Netz. Jede Installation ist Server **und** Client: Geräte werden einmal per 6-stelligem Code gepaart und bleiben verknüpft, auch wenn sich ihre IP ändert. Ein schlankes Rust-Binary (~5 MB) mit einem kleinen Hintergrunddienst (~5 MB RAM).
+devcmd connects your machines – say a MacBook and a Linux workstation – directly over the local network. Every installation is both server **and** client: devices are paired once with a 6-digit code and stay linked, even when their IP address changes. A lean Rust binary (~5 MB) with a small background service (~5 MB RAM).
 
-## Funktionen
+## Features
 
-| Funktion | Beschreibung |
+| Feature | Description |
 | --- | --- |
-| 🔗 **Git zwischen Geräten** | Repositories teilen, klonen, pushen – mit festen `devcmd://gerät/repo`-Remotes statt IP-Adressen. [Mehr](docs/git.md) |
-| 📝 **Vault-Sync** | Obsidian-Vaults und Ordner auf allen Geräten synchron, mit Historie und automatischer Konfliktlösung. [Mehr](docs/vault-sync.md) |
-| 🛠️ **Remote Builds** | Go-, Rust- und C#-Projekte auf einem anderen Gerät bauen, testen, starten – Ausgabe live, Binaries kommen zurück. [Mehr](docs/remote-builds.md) |
-| 🐳 **Remote Docker** | Die Docker-Engine eines anderen Geräts als Docker-Kontext nutzen, inkl. `compose` – ohne Docker ins Netz zu öffnen. [Mehr](docs/remote-docker.md) |
-| 🔌 **Port-Forwarding** | Dienste eines anderen Geräts als `localhost` erreichen. [Mehr](docs/remote-docker.md#port-forwarding) |
-| 🔒 **Verschlüsselt** | TLS mit gepinnten Zertifikaten, Pairing per SPAKE2 – der Code geht nie über das Netz. [Mehr](docs/security.md) |
-| 🖥️ **Git-TUI** | Status, Diff, Commit-Editor, Log-Graph, Branches, Worktrees, Stash, Geräte und Sync – Tastatur und Maus. [Mehr](docs/tui.md) |
+| 🔗 **Git between devices** | Share, clone and push repositories – with stable `devcmd://device/repo` remotes instead of IP addresses. [More](docs/git.md) |
+| 📝 **Vault sync** | Keep Obsidian vaults and folders in sync on all devices, with history and automatic conflict resolution. [More](docs/vault-sync.md) |
+| 🛠️ **Remote builds** | Build, test and run Go, Rust and C# projects on another device – live output, binaries come back. [More](docs/remote-builds.md) |
+| 🐳 **Remote Docker** | Use another device's Docker engine as a Docker context, including `compose` – without exposing Docker to the network. [More](docs/remote-docker.md) |
+| 🔌 **Port forwarding** | Reach services of another device as `localhost`. [More](docs/remote-docker.md#port-forwarding) |
+| 🔒 **Encrypted** | TLS with pinned certificates, pairing via SPAKE2 – the code never crosses the network. [More](docs/security.md) |
+| 🖥️ **Git TUI** | Status, diff, commit editor, log graph, branches, worktrees, stash, devices and sync – keyboard and mouse. [More](docs/tui.md) |
 
 ## Installation
 
@@ -41,55 +41,55 @@ devcmd verbindet deine Rechner – etwa MacBook und Linux-Workstation – direkt
 curl -fsSL https://raw.githubusercontent.com/bbenouarets/devcmd/main/scripts/install.sh | bash
 ```
 
-Das Skript richtet fehlende Voraussetzungen (git, Rust) ohne `sudo` ein, baut devcmd und legt es in den `PATH`. Aktualisieren: `~/.local/src/devcmd/scripts/update.sh`. Details und Optionen: [Installation](docs/installation.md).
+The script sets up missing prerequisites (git, Rust) without `sudo`, builds devcmd and puts it on your `PATH`. To update: `~/.local/src/devcmd/scripts/update.sh`. Details and options: [Installation](docs/installation.md).
 
-## Schnellstart
+## Quick start
 
 ```sh
-# Gerät A                               # Gerät B
+# Device A                              # Device B
 devcmd pair                             devcmd pair 483120
-#   Pairing code: 483 120               #   ✓ Paired with gerät-a
+#   Pairing code: 483 120               #   ✓ Paired with device-a
 ```
 
-Danach:
+Then:
 
 ```sh
-devcmd share                            # aktuelles Repo veröffentlichen
-devcmd clone gerät-a/projekt            # … und auf dem anderen Gerät klonen
+devcmd share                            # publish the current repository
+devcmd clone device-a/project           # … and clone it on the other device
 
-devcmd vault add ~/Obsidian/Notizen     # auf beiden Geräten: Vault synchron halten
+devcmd vault add ~/Obsidian/Notes       # on both devices: keep a vault in sync
 
-devcmd build --on workstation -r        # Release-Build dort, Binaries nach .devcmd/out/
+devcmd build --on workstation -r        # release build there, binaries land in .devcmd/out/
 devcmd docker connect workstation       # docker --context workstation ps
-devcmd forward --on workstation 5432    # Postgres dort als localhost:5432
+devcmd forward --on workstation 5432    # Postgres there as localhost:5432
 
-devcmd                                  # Git-TUI im aktuellen Repository
+devcmd                                  # git TUI in the current repository
 ```
 
-Builds, Docker und Ports teilt ein Gerät erst nach ausdrücklicher Freigabe (`devcmd allow builds|docker|ports`).
+A device shares builds, Docker and ports only after you explicitly allow it (`devcmd allow builds|docker|ports`).
 
-## Skill für KI-Agenten
+## Skill for AI agents
 
-Damit Claude Code, Codex, Cursor & Co. devcmd richtig bedienen:
+So that Claude Code, Codex, Cursor and others use devcmd correctly:
 
 ```sh
 npx skills add bbenouarets/devcmd
 ```
 
-Der Skill erklärt Befehle und Sicherheitsregeln – etwa keine Freigaben ohne Zustimmung und keine Tokens ausgeben. [Mehr](docs/agent-skill.md)
+The skill explains the commands and the safety rules – for example, never grant access without consent and never print tokens. [More](docs/agent-skill.md)
 
-## Dokumentation
+## Documentation
 
-| Thema | Inhalt |
+| Topic | Contents |
 | --- | --- |
-| [Installation](docs/installation.md) | Installieren, aktualisieren, Hintergrunddienst, Firewall |
-| [Geräte & Pairing](docs/pairing.md) | Verknüpfen, anzeigen, entkoppeln |
-| [Sicherheit](docs/security.md) | TLS, Pinning, SPAKE2, Freigaben |
-| [Git](docs/git.md) · [Vault-Sync](docs/vault-sync.md) | Repositories und Ordner zwischen Geräten |
-| [Remote Builds](docs/remote-builds.md) · [Remote Docker](docs/remote-docker.md) | Rechenleistung und Docker anderer Geräte nutzen |
-| [TUI](docs/tui.md) · [Konfiguration](docs/configuration.md) | Oberfläche, `config.toml`, Pfade |
-| [Fehlerbehebung](docs/troubleshooting.md) · [Entwicklung](docs/development.md) | Hilfe und Mitarbeit |
+| [Installation](docs/installation.md) | Install, update, background service, firewall |
+| [Devices & pairing](docs/pairing.md) | Link, list and unlink devices |
+| [Security](docs/security.md) | TLS, pinning, SPAKE2, sharing |
+| [Git](docs/git.md) · [Vault sync](docs/vault-sync.md) | Repositories and folders across devices |
+| [Remote builds](docs/remote-builds.md) · [Remote Docker](docs/remote-docker.md) | Use the compute and Docker engine of other devices |
+| [TUI](docs/tui.md) · [Configuration](docs/configuration.md) | Interface, `config.toml`, paths |
+| [Troubleshooting](docs/troubleshooting.md) · [Development](docs/development.md) | Help and contributing |
 
-## Lizenz
+## License
 
 [MIT](LICENSE) © Björn Benouarets
