@@ -395,6 +395,7 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
                 Ok(saved) => {
                     let names: Vec<String> = saved.iter().map(|s| Path::new(s).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()).collect();
                     log(format!("{peer_name} sent {}", names.join(", ")));
+                    crate::audit::record(&client, "files", &format!("received {}", names.join(", ")));
                     let body = match names.as_slice() {
                         [one] => format!("{one} → {}", dir.display()),
                         many => format!("{} items → {}", many.len(), dir.display()),
@@ -416,6 +417,7 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
                 return match get_clipboard() {
                     Ok(t) => {
                         log(format!("{peer_name} read the clipboard"));
+                        crate::audit::record(&client, "clipboard", if sync { "read (sync)" } else { "read" });
                         req.respond(Response::from_string(serde_json::to_string(&t)?))?;
                         Ok(())
                     }
@@ -432,6 +434,7 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
                     if !sync {
                         log(format!("{peer_name} set the clipboard"));
                     }
+                    crate::audit::record(&client, "clipboard", if sync { "set (sync)" } else { "set" });
                     reply(req, 200, "")
                 }
                 Err(e) => reply(req, 500, format!("{e:#}\n")),

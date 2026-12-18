@@ -64,7 +64,8 @@
 | `devcmd docker connect\|disconnect\|status\|proxy` | Remote Docker | [Remote Docker](remote-docker.md) |
 | `devcmd compose --on D …` | `docker compose` there, with the project files | [Remote Docker](remote-docker.md) |
 | `devcmd forward [--on D] [--auto] 5432 8080:80` | Ports of a device as `localhost` (`--auto`: its dev servers) | [Remote Docker](remote-docker.md) |
-| `devcmd allow\|deny [builds\|docker\|ports\|logs\|shell\|files\|clipboard] [--for D] [--project P]` | Sharing, for all or some devices (builds: or projects) | [Security](security.md#sharing) |
+| `devcmd allow\|deny [builds\|docker\|ports\|logs\|shell\|files\|clipboard] [--for D] [--project P] [--for-time 1h]` | Sharing, for all or some devices (builds: or projects), optionally for a limited time | [Security](security.md#sharing) |
+| `devcmd audit [--since 1d] [--device D] [--what shell] [--json]` | Which device used what here, and when | [Security](security.md#audit-log) |
 | `devcmd test --split [--on D,…]` | Divide the tests between devices | [Development tools](dev-tools.md#distributed-test-runs) |
 | `devcmd bench [--on D,…] [--time] [-- args]` | Compare benchmarks across devices | [Development tools](dev-tools.md#benchmark-comparison) |
 | `devcmd release [--archive] [--out DIR]` | Release binaries for every platform | [Development tools](dev-tools.md#release-builds-for-every-platform) |

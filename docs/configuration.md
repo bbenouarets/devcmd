@@ -68,6 +68,8 @@ accept = false     # paired devices may read/set the clipboard (devcmd allow cli
 sync = false       # shared clipboard (devcmd clip --sync on)
 ```
 
+Time-limited shares (`devcmd allow … --for-time`) are kept as `[[timed]]` entries (`what`, `peer`, `until` as Unix time) until they end.
+
 On top of that come `[[peer]]` entries (paired devices with address, tokens, certificate fingerprint `fp`, learned `mac` and `seen` addresses and `extra` addresses from `devcmd address`), `[[vault]]` entries and `[[mirror]]` entries. devcmd manages them through `pair`/`unpair`, `address`, `vault add`/`remove` and `mirror add`/`remove`.
 
 Scheduled jobs and revoked devices are lists:

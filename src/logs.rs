@@ -146,6 +146,7 @@ pub fn serve(req: Request, path: &str, query: &str, own_token: Option<&str>, pas
         return req.respond(Response::from_string(serde_json::to_string(&list_sources())?)).map_err(Into::into);
     }
     let raw = query_param(query, "source").unwrap_or("devcmd").replace("%3A", ":").replace("%3a", ":");
+    crate::audit::record(&client, "logs", &raw);
     let source = match Source::parse(&raw) {
         Ok(s) => s,
         Err(e) => return req.respond(Response::from_string(format!("{e}\n")).with_status_code(400)).map_err(Into::into),

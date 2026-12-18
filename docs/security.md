@@ -74,6 +74,34 @@ devcmd deny docker                            # nobody
 
 `--for` takes device names as in `devcmd devices`. Without `--for`, a share applies to all paired devices. A device only sees (in `devcmd devices`) and can only use what is shared with it.
 
+### For a limited time
+
+```sh
+devcmd allow shell --for macbook --for-time 1h    # ends by itself after an hour
+devcmd allow docker --for-time 30m                # all paired devices, for 30 minutes
+devcmd allow                                      # shows "⏱ macbook ends in 52 min"
+```
+
+`--for-time` takes `30m`, `1h`, `2h30m`, `1d` or `1w`. When the time is up, the share is withdrawn for that device (a time-limited share for all devices returns to what was shared before). The check happens with every request – the background service also removes the entry from the configuration and notes it in its log. A plain `devcmd allow` or `deny` for the same device replaces the time limit. A device that already has the share without a time limit keeps it: take it back with `deny` first.
+
+### Audit log
+
+```sh
+devcmd audit                          # who used what on this device, and when
+devcmd audit --since 1d               # only the last day (1h, 1w …)
+devcmd audit --device macbook --what shell
+devcmd audit --json
+```
+
+```
+TIME              DEVICE           WHAT       DETAIL
+2026-12-18 09:12  macbook          shell      interactive shell
+2026-12-18 09:40  macbook          builds     test devcmd
+2026-12-18 10:02  laptop           ports      port 5432
+```
+
+Every use of a share by a paired device is recorded: shell sessions (with the command, if any), Docker connections, builds, tests and remote commands, forwarded ports and port listings, logs, received files and clipboard reads and writes. The same use is recorded at most once a minute (a forwarded port opens many connections). The log is `audit.jsonl` in the data folder and keeps the newest 5000 entries once it grows past 2 MB.
+
 ### Only for some projects
 
 ```sh

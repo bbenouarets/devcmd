@@ -223,6 +223,7 @@ pub fn serve(req: Request, own_token: Option<&str>, password: Option<String>) ->
         let msg = format!("{} does not share its ports – run `devcmd allow ports` there\n", cfg.device_name());
         return req.respond(Response::from_string(msg).with_status_code(403)).map_err(Into::into);
     }
+    crate::audit::record(&client, "ports", "list of services");
     req.respond(Response::from_string(serde_json::to_string(&local())?)).map_err(Into::into)
 }
 

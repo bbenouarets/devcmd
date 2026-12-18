@@ -4,7 +4,6 @@ Ideas for devcmd that are not built yet. Suggestions and pull requests are welco
 
 ## Next
 
-- **Time-limited shares and an audit log** – `devcmd allow shell --for mac --for-time 1h` ends by itself; `devcmd audit` shows which device used the shell, Docker, builds, ports or logs, and when.
 - **Project profiles: `devcmd up`** – a `.devcmd.toml` in the project names the ports to forward, the compose stack to start and the logs to open; one command (or one key in the TUI) sets up the whole environment on the device that runs it.
 
 ## Builds and tests

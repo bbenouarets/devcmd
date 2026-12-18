@@ -53,6 +53,72 @@ pub struct Config {
     /// Devices locked out with `devcmd revoke` (also on all other devices).
     #[serde(rename = "revoked", skip_serializing_if = "Vec::is_empty")]
     pub revoked: Vec<Revoked>,
+    /// Shares that end by themselves (`devcmd allow <what> --for-time 1h`).
+    #[serde(rename = "timed", skip_serializing_if = "Vec::is_empty")]
+    pub timed: Vec<TimedShare>,
+}
+
+/// A share granted for a limited time.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TimedShare {
+    /// The share (`ShareKind::name`).
+    pub what: String,
+    /// Peer id; empty: all paired devices.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub peer: String,
+    /// Unix time when it ends.
+    pub until: u64,
+    /// All-device grants: the devices it was limited to before (None: it was not shared).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<Vec<String>>,
+}
+
+/// "30m", "1h", "2h30m", "1d", "1w" → seconds (at least one minute).
+pub fn parse_for_time(s: &str) -> Result<u64> {
+    let s = s.trim();
+    let err = || anyhow::anyhow!("invalid time {s:?} – e.g. 30m, 1h, 2h30m, 1d");
+    let mut total = 0u64;
+    let mut num = String::new();
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            num.push(c);
+            continue;
+        }
+        let n: u64 = num.parse().map_err(|_| err())?;
+        num.clear();
+        total += n * match c {
+            's' => 1,
+            'm' => 60,
+            'h' => 3600,
+            'd' => 86_400,
+            'w' => 7 * 86_400,
+            _ => return Err(err()),
+        };
+    }
+    if !num.is_empty() {
+        // A bare number means minutes.
+        total += num.parse::<u64>().map_err(|_| err())? * 60;
+    }
+    if total < 60 {
+        anyhow::bail!("at least one minute: {s:?}");
+    }
+    Ok(total)
+}
+
+/// "in 45 min", "in 2 h 5 min", "in 3 d".
+pub fn remaining(secs: u64) -> String {
+    match secs {
+        0..60 => "in less than a minute".into(),
+        60..3600 => format!("in {} min", secs / 60),
+        3600..86_400 if (secs % 3600) / 60 == 0 => format!("in {} h", secs / 3600),
+        3600..86_400 => format!("in {} h {} min", secs / 3600, (secs % 3600) / 60),
+        _ => format!("in {} d {} h", secs / 86_400, (secs % 86_400) / 3600),
+    }
+}
+
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -294,6 +360,10 @@ pub enum ShareKind {
 impl ShareKind {
     pub const ALL: [ShareKind; 7] = [ShareKind::Builds, ShareKind::Docker, ShareKind::Ports, ShareKind::Shell, ShareKind::Files, ShareKind::Clipboard, ShareKind::Logs];
 
+    pub fn from_name(s: &str) -> Option<ShareKind> {
+        Self::ALL.into_iter().find(|k| k.name() == s)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             ShareKind::Builds => "builds",
@@ -429,6 +499,48 @@ impl Config {
         }
     }
 
+    /// Ends the timed shares whose time ran out; the ones that ended.
+    pub fn expire_shares(&mut self, now: u64) -> Vec<TimedShare> {
+        let (gone, keep): (Vec<TimedShare>, Vec<TimedShare>) = std::mem::take(&mut self.timed).into_iter().partition(|t| t.until <= now);
+        self.timed = keep;
+        for t in &gone {
+            let Some(k) = ShareKind::from_name(&t.what) else { continue };
+            if t.peer.is_empty() {
+                let (accept, devices) = self.share_rule(k);
+                match &t.before {
+                    Some(d) if !d.is_empty() => {
+                        *accept = true;
+                        *devices = d.clone();
+                    }
+                    _ => {
+                        *accept = false;
+                        devices.clear();
+                    }
+                }
+            } else {
+                self.set_share(k, false, std::slice::from_ref(&t.peer));
+            }
+        }
+        gone
+    }
+
+    /// Timed shares of `k` (soonest first).
+    pub fn timed_shares(&self, k: ShareKind) -> Vec<&TimedShare> {
+        let mut v: Vec<&TimedShare> = self.timed.iter().filter(|t| t.what == k.name()).collect();
+        v.sort_by_key(|t| t.until);
+        v
+    }
+
+    /// The config file as it is, without ending timed shares.
+    pub fn load_raw() -> Result<Self> {
+        let path = Self::path();
+        match fs::read_to_string(&path) {
+            Ok(text) => toml::from_str(&text).with_context(|| format!("invalid config {}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+        }
+    }
+
     pub fn path() -> PathBuf {
         dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))
@@ -436,13 +548,14 @@ impl Config {
             .join("config.toml")
     }
 
+    /// The configuration; shares whose time ran out are already ended (the
+    /// service also removes them from the file).
     pub fn load() -> Result<Self> {
-        let path = Self::path();
-        match fs::read_to_string(&path) {
-            Ok(text) => toml::from_str(&text).with_context(|| format!("invalid config {}", path.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+        let mut cfg = Self::load_raw()?;
+        if !cfg.timed.is_empty() {
+            cfg.expire_shares(unix_now());
         }
+        Ok(cfg)
     }
 
     pub fn save(&self) -> Result<()> {
@@ -537,6 +650,49 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn for_time_parsing() {
+        assert_eq!(parse_for_time("30m").unwrap(), 1800);
+        assert_eq!(parse_for_time("1h").unwrap(), 3600);
+        assert_eq!(parse_for_time("2h30m").unwrap(), 9000);
+        assert_eq!(parse_for_time("1d").unwrap(), 86_400);
+        assert_eq!(parse_for_time("45").unwrap(), 2700);
+        assert!(parse_for_time("10s").is_err());
+        assert!(parse_for_time("1x").is_err());
+        assert!(parse_for_time("").is_err());
+        assert_eq!(remaining(30), "in less than a minute");
+        assert_eq!(remaining(3600), "in 1 h");
+        assert_eq!(remaining(3900), "in 1 h 5 min");
+    }
+
+    #[test]
+    fn timed_shares_expire() {
+        let mut c = cfg_with(&["a", "b"]);
+        // Shell for a only, until t=100; Docker for all until t=200 (was off).
+        c.set_share(ShareKind::Shell, true, &["a".to_string()]);
+        c.timed.push(TimedShare { what: "shell".into(), peer: "a".into(), until: 100, before: None });
+        c.set_share(ShareKind::Docker, true, &[]);
+        c.timed.push(TimedShare { what: "docker".into(), peer: String::new(), until: 200, before: None });
+        // Ports for all until t=100, before only for b.
+        c.set_share(ShareKind::Ports, true, &[]);
+        c.timed.push(TimedShare { what: "ports".into(), peer: String::new(), until: 100, before: Some(vec!["b".into()]) });
+        assert!(c.expire_shares(50).is_empty());
+        assert!(c.allows(ShareKind::Shell, "a"));
+        let gone = c.expire_shares(150);
+        assert_eq!(gone.len(), 2);
+        assert!(!c.allows(ShareKind::Shell, "a"));
+        assert!(c.allows(ShareKind::Docker, "a"));
+        assert!(!c.allows(ShareKind::Ports, "a"));
+        assert!(c.allows(ShareKind::Ports, "b"));
+        assert_eq!(c.expire_shares(250).len(), 1);
+        assert!(!c.allows(ShareKind::Docker, "b"));
+        assert!(c.timed.is_empty());
+        // Survives a TOML round trip.
+        c.timed.push(TimedShare { what: "logs".into(), peer: "b".into(), until: 9, before: None });
+        let back: Config = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
+        assert_eq!(back.timed, c.timed);
+    }
 
     fn cfg_with(peers: &[&str]) -> Config {
         let mut c = Config::default();

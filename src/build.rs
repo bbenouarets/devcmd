@@ -646,6 +646,7 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
                 return reply(req, 409, "a build of this project is already running\n");
             };
             log(format!("{peer_name}: {} {} ({})", job.action.verb(), job.project, job.lang.map(|l| l.label()).unwrap_or("command")));
+            crate::audit::record(&client, "builds", &format!("{} {}", job.action.verb(), job.project.rsplit_once('-').map(|(n, _)| n).unwrap_or(&job.project)));
             run_job(req, &client, job)
         }
         (Method::Get, "/api/build/artifacts") => {

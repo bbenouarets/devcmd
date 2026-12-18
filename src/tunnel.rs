@@ -211,6 +211,7 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
                     if !cfg.allows(crate::config::ShareKind::Docker, &client) {
                         return reply(req, 403, format!("{} does not share Docker – run `devcmd allow docker` there\n", cfg.device_name()));
                     }
+                    crate::audit::record(&client, "docker", "Docker engine");
                     #[cfg(unix)]
                     {
                         let Some(sock) = docker_socket() else {
@@ -231,6 +232,7 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
                     let Some(port) = query_param(query, "port").and_then(|p| p.parse::<u16>().ok()).filter(|p| *p > 0) else {
                         return reply(req, 400, "invalid port\n");
                     };
+                    crate::audit::record(&client, "ports", &format!("port {port}"));
                     // Only services of this device; never a relay into the network.
                     let conn = TcpStream::connect_timeout(&(std::net::Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(3))
                         .or_else(|_| TcpStream::connect_timeout(&(std::net::Ipv6Addr::LOCALHOST, port).into(), Duration::from_secs(3)));
@@ -256,6 +258,7 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
                         };
                         match spawn_shell(num("cols", 80), num("rows", 24), text("term"), text("lang"), text("cmd")) {
                             Ok((f, pid)) => {
+                                crate::audit::record(&client, "shell", &text("cmd").map(|c| format!("command: {c}")).unwrap_or_else(|| "interactive shell".into()));
                                 log(format!("shell for {} started", if local { "this device".to_string() } else { cfg.peers.iter().find(|p| p.id == client).map(|p| p.name.clone()).unwrap_or_default() }));
                                 Target::Pty(f, pid)
                             }

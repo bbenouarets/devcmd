@@ -552,6 +552,7 @@ pub fn daemon(serve: bool) -> Result<()> {
     crate::build::prune_loop(log);
     crate::clean::auto_loop(log);
     crate::health::watch(log);
+    crate::audit::expire_loop(log);
     crate::schedule::watch(log);
     crate::security::watch(log);
     watch_peers();
