@@ -1,8 +1,13 @@
+mod bench;
 mod build;
 mod clean;
 mod config;
+mod dashboard;
 mod debug;
+mod devcontainer;
 mod discovery;
+mod dockerx;
+mod expose;
 mod git;
 mod logs;
 mod handoff;
@@ -10,10 +15,16 @@ mod mcp;
 mod mirror;
 mod notify;
 mod peers;
+mod profile;
+mod release;
 mod ports;
+mod schedule;
+mod security;
 mod server;
+mod session;
 mod sync;
 mod sysinfo;
+mod testsplit;
 mod tls;
 mod transfer;
 mod tui;
@@ -64,6 +75,14 @@ enum Cmd {
     Devices,
     /// Remove the link to a paired device (on both sides)
     Unpair { device: String },
+    /// Lock out a lost or stolen device – here and on every other paired device
+    Revoke { device: String },
+    /// Replace this device's certificate and the tokens with every paired device
+    Rotate {
+        /// Also when devices are offline (they have to pair again)
+        #[arg(long)]
+        force: bool,
+    },
     /// Publish the current repository (on this device, or --to a paired one)
     Share {
         /// Paired device to publish to (default: this device)
@@ -93,13 +112,132 @@ enum Cmd {
     /// Run any command in the project on a paired device:
     /// devcmd remote --on <device> -- <command>
     Remote {
-        /// Device to run on (default: the only device that accepts builds; `all`: every one)
+        /// Device to run on (default: the only device that accepts builds; `all`: every one; `auto`: the least busy one, not on battery)
         #[arg(long)]
         on: Option<String>,
         /// The command (one argument is run by the shell)
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },
+    /// Run the benchmarks of the project on several devices and compare them:
+    /// devcmd bench [--on all|a,b] · devcmd bench --time -- <command>
+    Bench {
+        /// Devices (default and `all`: every build device; `a,b`: these)
+        #[arg(long)]
+        on: Option<String>,
+        /// Language, if it cannot be detected
+        #[arg(long, value_enum)]
+        lang: Option<build::Lang>,
+        /// Measure the wall time of the command after -- instead
+        #[arg(long)]
+        time: bool,
+        /// With --time: runs per device (median and best are shown)
+        #[arg(long, default_value_t = 3)]
+        runs: u32,
+        /// Arguments for the benchmark tool, or the command (--time)
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
+    /// Optimised builds for every platform of the build devices (macOS,
+    /// Linux, ARM, x86) in parallel, collected in dist/<os>-<arch>/
+    Release {
+        /// Devices (default and `all`: every build device; `a,b`: these)
+        #[arg(long)]
+        on: Option<String>,
+        /// Language, if it cannot be detected
+        #[arg(long, value_enum)]
+        lang: Option<build::Lang>,
+        /// Folder for the results (default: dist/ in the project)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Also pack each platform into <project>-<os>-<arch>.tar.gz
+        #[arg(long)]
+        archive: bool,
+        /// Extra arguments for the build tool
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
+    /// Profile the project on another device (perf on Linux, Instruments on
+    /// macOS, py-spy, node --cpu-prof) and open the flamegraph here
+    Profile {
+        /// Device to run on (default: the only device that accepts builds)
+        #[arg(long)]
+        on: Option<String>,
+        /// Language, if it cannot be detected
+        #[arg(long, value_enum)]
+        lang: Option<build::Lang>,
+        /// Stop after this many seconds (servers keep running otherwise)
+        #[arg(long, default_value_t = 30)]
+        seconds: u32,
+        /// Do not open the result
+        #[arg(long)]
+        no_open: bool,
+        /// Arguments for the program (Python/Node: the script)
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
+    /// Docker images between devices without a registry:
+    /// devcmd image push <image> --to <device> · pull <image> --from <device>
+    #[command(subcommand)]
+    Image(ImageCmd),
+    /// Database snapshots of containers (PostgreSQL, MySQL/MariaDB, MongoDB):
+    /// devcmd db copy mac:db db · dump mac:db · restore db file.sql
+    #[command(subcommand)]
+    Db(DbCmd),
+    /// Run the project's dev container (.devcontainer/devcontainer.json) on
+    /// another device: devcmd devcontainer up|shell|sync|down --on <device>
+    Devcontainer {
+        #[command(subcommand)]
+        cmd: DcCmd,
+        /// Device whose Docker engine runs it
+        #[arg(long, global = true)]
+        on: Option<String>,
+    },
+    /// Make a dev server on localhost reachable in the local network for a
+    /// while and show a QR code for phones: devcmd expose 5173
+    Expose {
+        /// Port on localhost
+        port: u16,
+        /// Minutes until it ends
+        #[arg(long, default_value_t = 30)]
+        minutes: u64,
+        /// Path for the URL in the QR code, e.g. /admin
+        #[arg(long)]
+        path: Option<String>,
+    },
+    /// All devices at a glance: load, battery, builds, containers, dev
+    /// servers and vault sync (--watch refreshes, --web opens a local page)
+    Dashboard {
+        /// Refresh every few seconds
+        #[arg(short, long)]
+        watch: bool,
+        /// Open it as a local web page instead
+        #[arg(long)]
+        web: bool,
+    },
+    /// Hand the current tmux (or zellij) session over to another device –
+    /// windows, folders and scrollback – and attach to it there
+    Session {
+        /// Target device
+        #[arg(long)]
+        to: Option<String>,
+        /// tmux session (default: the current one)
+        #[arg(long)]
+        session: Option<String>,
+        /// Lines of scrollback per pane
+        #[arg(long, default_value_t = 2000)]
+        lines: usize,
+        /// Only create it there, don't attach
+        #[arg(long)]
+        no_attach: bool,
+        /// End the session here afterwards
+        #[arg(long)]
+        kill: bool,
+    },
+    /// devcmd commands the background service runs on a schedule:
+    /// devcmd schedule add nightly --every 1d --at 03:00 -- test --on mac
+    #[command(subcommand)]
+    Schedule(ScheduleCmd),
     /// Let paired devices build on this device (off by default)
     #[command(subcommand)]
     Builder(BuilderCmd),
@@ -307,6 +445,9 @@ enum Cmd {
         /// Only for this paired device (repeatable); default: all paired devices
         #[arg(long = "for", value_name = "DEVICE")]
         devices: Vec<String>,
+        /// builds: only this project (repository folder name; repeatable)
+        #[arg(long = "project", value_name = "NAME")]
+        projects: Vec<String>,
     },
     /// Stop sharing builds, Docker, ports or the shell with paired devices
     Deny {
@@ -314,6 +455,9 @@ enum Cmd {
         /// Only for this paired device (repeatable); default: all
         #[arg(long = "for", value_name = "DEVICE")]
         devices: Vec<String>,
+        /// builds: no longer this project (repeatable)
+        #[arg(long = "project", value_name = "NAME")]
+        projects: Vec<String>,
     },
     /// Keep folders such as Obsidian vaults in sync across devices
     #[command(subcommand)]
@@ -359,6 +503,113 @@ enum Cmd {
     Credential { action: String },
 }
 
+#[derive(Subcommand)]
+enum ScheduleCmd {
+    /// Add (or replace) a scheduled job
+    Add {
+        name: String,
+        /// Interval: 30m, 6h, 1d, 1w
+        #[arg(long)]
+        every: String,
+        /// Local time for daily or longer intervals, e.g. 03:00
+        #[arg(long)]
+        at: Option<String>,
+        /// Folder to run in (default: the current one)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// The devcmd command, e.g. -- test --on mac
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
+    /// Scheduled jobs and their last run
+    List,
+    /// Remove a scheduled job
+    Remove { name: String },
+    /// Run a scheduled job now
+    Run { name: String },
+    /// Output of the last run
+    Log { name: String },
+}
+
+#[derive(Subcommand)]
+enum DcCmd {
+    /// Sync the project there, build/pull the image, start the container
+    Up {
+        /// Recreate the container
+        #[arg(long)]
+        rebuild: bool,
+    },
+    /// A shell (or a command) in the container
+    Shell {
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
+    /// Send changed project files again
+    Sync,
+    /// Remove the container
+    Down,
+}
+
+#[derive(Subcommand)]
+enum ImageCmd {
+    /// Copy images from this device to another
+    Push {
+        #[arg(required = true)]
+        images: Vec<String>,
+        /// Device to copy to
+        #[arg(long)]
+        to: String,
+    },
+    /// Copy images from another device to this one
+    Pull {
+        #[arg(required = true)]
+        images: Vec<String>,
+        /// Device to copy from
+        #[arg(long)]
+        from: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum DbCmd {
+    /// Write a dump of a database container to a file
+    Dump {
+        /// Container, on another device as <device>:<container>
+        source: String,
+        /// File (default: <device>-<container>-<time>.sql)
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// Only this database (default: all)
+        #[arg(long)]
+        db: Option<String>,
+    },
+    /// Load a dump into a database container (replaces its data)
+    Restore {
+        /// Container, on another device as <device>:<container>
+        target: String,
+        file: PathBuf,
+        /// Only this database
+        #[arg(long)]
+        db: Option<String>,
+        /// Do not ask
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Copy the data of one database container into another (on any devices)
+    Copy {
+        /// From: <device>:<container> or <container>
+        from: String,
+        /// To: <device>:<container> or <container>
+        to: String,
+        /// Only this database
+        #[arg(long)]
+        db: Option<String>,
+        /// Do not ask
+        #[arg(short, long)]
+        yes: bool,
+    },
+}
+
 #[derive(clap::Args)]
 struct BuildArgs {
     /// Device to build on (default: the only device that accepts builds;
@@ -374,6 +625,10 @@ struct BuildArgs {
     /// Build/test again whenever a file of the project changes
     #[arg(short, long)]
     watch: bool,
+    /// test: divide the test suite between all build devices (`--on a,b`:
+    /// only these)
+    #[arg(long)]
+    split: bool,
     /// Extra arguments for the build tool (for `run`: for the program)
     #[arg(last = true)]
     args: Vec<String>,
@@ -544,6 +799,8 @@ fn real_main() -> Result<()> {
         }
         Some(Cmd::Pair { code: None, .. }) => pair_wait(),
         Some(Cmd::Devices) => devices(),
+        Some(Cmd::Revoke { device }) => security::revoke(&device),
+        Some(Cmd::Rotate { force }) => security::rotate(force),
         Some(Cmd::Unpair { device }) => {
             let p = peers::unpair(&device)?;
             println!("✓ {} is no longer paired.", p.name);
@@ -594,9 +851,54 @@ fn real_main() -> Result<()> {
         Some(Cmd::Test(a)) => remote_build(build::Action::Test, a),
         Some(Cmd::Run(a)) => remote_build(build::Action::Run, a),
         Some(Cmd::Remote { on, command }) => {
-            remote_build(build::Action::Exec, BuildArgs { on, release: false, lang: None, watch: false, args: command })
+            remote_build(build::Action::Exec, BuildArgs { on, release: false, lang: None, watch: false, split: false, args: command })
         }
         Some(Cmd::Builder(cmd)) => builder(cmd),
+        Some(Cmd::Release { on, lang, out, archive, args }) => {
+            let code = release::run(release::ReleaseOpts { on, lang, out, archive, args })?;
+            if code != 0 {
+                std::process::exit(if (1..=255).contains(&code) { code } else { 1 });
+            }
+            Ok(())
+        }
+        Some(Cmd::Profile { on, lang, seconds, no_open, args }) => {
+            let code = profile::run(profile::ProfileOpts { on, lang, seconds, open: !no_open, args })?;
+            if code != 0 {
+                std::process::exit(if (1..=255).contains(&code) { code } else { 1 });
+            }
+            Ok(())
+        }
+        Some(Cmd::Devcontainer { cmd, on }) => devcontainer::run(
+            on,
+            match cmd {
+                DcCmd::Up { rebuild } => devcontainer::DcCmd::Up { rebuild },
+                DcCmd::Shell { command } => devcontainer::DcCmd::Shell { command },
+                DcCmd::Sync => devcontainer::DcCmd::Sync,
+                DcCmd::Down => devcontainer::DcCmd::Down,
+            },
+        ),
+        Some(Cmd::Session { to, session, lines, no_attach, kill }) => session::run(session::SessionOpts { to, session, lines, no_attach, kill }),
+        Some(Cmd::Schedule(c)) => schedule::run(match c {
+            ScheduleCmd::Add { name, every, at, dir, args } => schedule::Action::Add { name, every, at, dir, args },
+            ScheduleCmd::List => schedule::Action::List,
+            ScheduleCmd::Remove { name } => schedule::Action::Remove { name },
+            ScheduleCmd::Run { name } => schedule::Action::Run { name },
+            ScheduleCmd::Log { name } => schedule::Action::Log { name },
+        }),
+        Some(Cmd::Dashboard { watch, web }) => dashboard::run(web, watch),
+        Some(Cmd::Expose { port, minutes, path }) => expose::run(port, minutes, path),
+        Some(Cmd::Image(ImageCmd::Push { images, to })) => dockerx::image(true, images, to),
+        Some(Cmd::Image(ImageCmd::Pull { images, from })) => dockerx::image(false, images, from),
+        Some(Cmd::Db(DbCmd::Dump { source, out, db })) => dockerx::db(dockerx::DbAction::Dump { from: source, out }, db),
+        Some(Cmd::Db(DbCmd::Restore { target, file, db, yes })) => dockerx::db(dockerx::DbAction::Restore { to: target, file, yes }, db),
+        Some(Cmd::Db(DbCmd::Copy { from, to, db, yes })) => dockerx::db(dockerx::DbAction::Copy { from, to, yes }, db),
+        Some(Cmd::Bench { on, lang, time, runs, args }) => {
+            let code = bench::run(bench::BenchOpts { on, lang, time, runs, args })?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+            Ok(())
+        }
         Some(Cmd::Forward { on, ports, auto }) => tunnel::forward(on, ports, auto),
         Some(Cmd::Ports { on, all }) => ports::run(on, all),
         Some(Cmd::Debug { on, lang, port, vscode, args }) => {
@@ -656,8 +958,8 @@ fn real_main() -> Result<()> {
             DockerCmd::Proxy { device } => tunnel::docker_proxy(&device),
         },
         Some(Cmd::Compose { on, args }) => compose(on, args),
-        Some(Cmd::Allow { what, devices }) => share_access(what, true, devices),
-        Some(Cmd::Deny { what, devices }) => share_access(Some(what), false, devices),
+        Some(Cmd::Allow { what, devices, projects }) => share_access(what, true, devices, projects),
+        Some(Cmd::Deny { what, devices, projects }) => share_access(Some(what), false, devices, projects),
         Some(Cmd::Vault(cmd)) => {
             // Vaults of paired devices sync through this device's server.
             let _srv = match cmd {
@@ -822,16 +1124,22 @@ fn status(only: Option<String>) -> Result<()> {
         let _ = cfg.save();
         let _ = peers::write_gitconfig(&cfg);
     }
-    println!("\x1b[1m{:<24} {:>10} {:>22} {:>22} {:>8}\x1b[0m", "DEVICE", "CPU", "MEMORY", "DISK", "UP");
+    println!("\x1b[1m{:<24} {:>10} {:>22} {:>22} {:>8} {:>10} {:>5}\x1b[0m", "DEVICE", "CPU", "MEMORY", "DISK", "UP", "POWER", "JOBS");
     for (name, st, note) in rows {
         match st {
             Some(st) => println!(
-                "{:<24} {:>10} {:>22} {:>22} {:>8}",
+                "{:<24} {:>10} {:>22} {:>22} {:>8} {:>10} {:>5}",
                 name,
                 format!("{:.0}% ×{}", st.cpu_share() * 100.0, st.cpus),
                 format!("{} / {}", sysinfo::human_bytes(st.mem_used()), sysinfo::human_bytes(st.mem_total)),
                 format!("{} free", sysinfo::human_bytes(st.disk_free)),
-                sysinfo::human_uptime(st.uptime)
+                sysinfo::human_uptime(st.uptime),
+                match (st.battery, st.on_battery) {
+                    (Some(b), true) => format!("🔋 {b}%"),
+                    (Some(b), false) => format!("⚡ {b}%"),
+                    (None, _) => "⚡".into(),
+                },
+                st.jobs
             ),
             None => println!("\x1b[2m{name:<24} {note}\x1b[0m"),
         }
@@ -962,6 +1270,16 @@ fn devices() -> Result<()> {
 }
 
 fn remote_build(action: build::Action, a: BuildArgs) -> Result<()> {
+    if a.split {
+        if action != build::Action::Test {
+            bail!("--split works with test");
+        }
+        let code = testsplit::run(build::Opts { on: a.on, action, release: a.release, lang: a.lang, args: a.args })?;
+        if code != 0 {
+            std::process::exit(if (1..=255).contains(&code) { code } else { 1 });
+        }
+        return Ok(());
+    }
     if a.watch {
         if !matches!(action, build::Action::Build | build::Action::Test) {
             bail!("--watch works with build and test");
@@ -998,7 +1316,7 @@ fn compose(on: Option<String>, args: Vec<String>) -> Result<()> {
         full.extend(["-p".to_string(), name]);
     }
     full.extend(args);
-    remote_build(build::Action::Exec, BuildArgs { on, release: false, lang: None, watch: false, args: full })
+    remote_build(build::Action::Exec, BuildArgs { on, release: false, lang: None, watch: false, split: false, args: full })
 }
 
 impl Share {
@@ -1015,9 +1333,37 @@ impl Share {
     }
 }
 
-fn share_access(what: Option<Share>, on: bool, only: Vec<String>) -> Result<()> {
+fn share_access(what: Option<Share>, on: bool, only: Vec<String>, projects: Vec<String>) -> Result<()> {
     let mut cfg = Config::load()?;
-    if let Some(w) = what {
+    if !projects.is_empty() {
+        if !matches!(what, Some(Share::Builds)) {
+            bail!("--project is for builds: devcmd allow builds --project <name>");
+        }
+        if !only.is_empty() {
+            bail!("--project applies to all devices that may build here; limit devices separately with --for");
+        }
+        if on {
+            for p in &projects {
+                if !cfg.build.projects.iter().any(|x| x.eq_ignore_ascii_case(p)) {
+                    cfg.build.projects.push(p.clone());
+                }
+            }
+            if !cfg.build.accept {
+                cfg.set_share(config::ShareKind::Builds, true, &[]);
+            }
+        } else {
+            if cfg.build.projects.is_empty() {
+                bail!("builds are allowed for all projects – limit them with: devcmd allow builds --project <name>");
+            }
+            cfg.build.projects.retain(|x| !projects.iter().any(|p| p.eq_ignore_ascii_case(x)));
+            if cfg.build.projects.is_empty() {
+                // An empty list would mean "all projects".
+                cfg.set_share(config::ShareKind::Builds, false, &[]);
+                println!("\x1b[2mNo project left – builds are off now.\x1b[0m\n");
+            }
+        }
+        cfg.save()?;
+    } else if let Some(w) = what {
         let ids = only
             .iter()
             .map(|d| cfg.peer(d).map(|p| p.id.clone()).ok_or_else(|| anyhow!("'{d}' is not paired – see `devcmd devices`")))
@@ -1039,7 +1385,8 @@ fn share_access(what: Option<Share>, on: bool, only: Vec<String>) -> Result<()> 
             (true, true) => "\x1b[32m● all devices\x1b[0m".to_string(),
             (true, false) => format!("\x1b[32m● {}\x1b[0m", names(&devices)),
         };
-        println!("  {:<10} {mark}\n  {:<10} \x1b[2m{note}\x1b[0m", k.name(), "");
+        let only = if k == config::ShareKind::Builds && shared && !cfg.build.projects.is_empty() { format!(" · only {}", cfg.build.projects.join(", ")) } else { String::new() };
+        println!("  {:<10} {mark}{only}\n  {:<10} \x1b[2m{note}\x1b[0m", k.name(), "");
     };
     use config::ShareKind as K;
     println!("\x1b[1m{}\x1b[0m shares with paired devices:", cfg.device_name());

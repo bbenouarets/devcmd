@@ -135,7 +135,6 @@ pub fn local_datetime(ts: u64) -> (String, String) {
     (format!("{y:04}-{m:02}-{d:02}"), format!("{:02}:{:02}", secs / 3600, (secs / 60) % 60))
 }
 
-/// Removes terminal color codes.
 /// This devcmd binary (`DEVCMD_EXE` overrides it, for tests).
 pub fn self_exe() -> std::path::PathBuf {
     std::env::var_os("DEVCMD_EXE").map(std::path::PathBuf::from).or_else(|| std::env::current_exe().ok()).unwrap_or_else(|| "devcmd".into())
@@ -149,6 +148,7 @@ pub fn expand_tilde(p: &str) -> String {
     }
 }
 
+/// Removes terminal color codes.
 pub fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();

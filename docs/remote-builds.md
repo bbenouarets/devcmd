@@ -28,7 +28,9 @@ devcmd remote --on workstation -- 'make all && ./check.sh'   # any command
 | Option | Effect |
 | --- | --- |
 | `--on <device>` | Choose the build device. Without it: the only reachable device that accepts builds and has the toolchain |
-| `--on all` | Every device that can run it, in parallel – see below |
+| `--on all` | Every device that can run it, in parallel – see below (laptops on battery are left out unless all are) |
+| `--on auto` | The least busy device – load, memory, running jobs; battery only as a last resort ([more](overview.md#battery-awareness-and---on-auto)) |
+| `--split` | `test` only: divide the tests between the devices ([more](dev-tools.md#distributed-test-runs)) |
 | `-r`, `--release` | Release build |
 | `--lang <lang>` | Force the language: `go`, `rust`, `csharp`, `swift`, `xcode`, `node`, `python`, `java` |
 | `-w`, `--watch` | Run again whenever a project file changes (Ctrl-C ends it) |
@@ -82,7 +84,8 @@ The nearest project file above the current directory decides. Dependencies (`nod
 - **Toolchains:** the service finds `go`, `cargo`, `dotnet`, `swift`, `xcodebuild`, `node`/`bun`, `python3`/`uv`, `java`/`gradle`/`mvn` through the login shell's `PATH` and the usual install locations. `devcmd devices` shows platform and toolchains for each device.
 - **Notification:** jobs that take longer than 15 seconds end with a desktop notification (success or failure).
 - **Asleep?** If the build device does not answer and its MAC address is known, devcmd wakes it with Wake-on-LAN and waits up to a minute ([Network](network.md#wake-on-lan)).
-- **Only some devices:** `devcmd allow builds --for macbook` – see [Security](security.md#sharing).
+- **Only some devices or projects:** `devcmd allow builds --for macbook`, `devcmd allow builds --project app` – see [Security](security.md#sharing).
+- **More:** split tests, compare benchmarks, release builds for every platform, profiling and dev containers – see [Development tools](dev-tools.md).
 
 ## Cleaning up and turning it off
 

@@ -19,6 +19,9 @@
 | [Logs](logs.md) | `devcmd logs` – service, container and user service logs of other devices |
 | [Remote debugging](remote-debugging.md) | `devcmd debug` – run under the debugger there, attach from here |
 | [Dev servers & ports](ports.md) | `devcmd ports` – running dev servers here and on other devices |
+| [Development tools](dev-tools.md) | `test --split`, `bench`, `release`, `profile`, `devcontainer` |
+| [Data & services](data-services.md) | `image push/pull`, database snapshots, `expose` with a QR code |
+| [Overview & everyday use](overview.md) | `dashboard`, `schedule`, battery and `--on auto`, `session` handover |
 | [TUI](tui.md) | The git interface in the terminal: tabs, keys, mouse |
 | [Configuration](configuration.md) | `config.toml`, files and directories, environment variables |
 | [Skill for AI agents](agent-skill.md) | `npx skills add bbenouarets/devcmd` |
@@ -41,7 +44,7 @@
 | `devcmd shell [--on D] [-- command]` | Shell on another device | [Remote shell](shell.md) |
 | `devcmd send <paths…> [--to D]` | Files and folders to another device's Downloads | [Files & clipboard](files-clipboard.md) |
 | `devcmd clip --to D \| --from D \| --sync on\|off` | Clipboard between devices | [Files & clipboard](files-clipboard.md) |
-| `devcmd status [device]` | CPU, memory, disk, uptime | [Network](network.md#status) |
+| `devcmd status [device]` | CPU, memory, disk, uptime, power, build jobs | [Network](network.md#status) |
 | `devcmd wake <device>` | Wake-on-LAN | [Network](network.md#wake-on-lan) |
 | `devcmd address <device> [host[:port]]` | Addresses outside the LAN | [Network](network.md) |
 | `devcmd mirror add\|list\|update\|remove` | Backup mirrors | [Mirrors](mirror.md) |
@@ -58,7 +61,20 @@
 | `devcmd docker connect\|disconnect\|status\|proxy` | Remote Docker | [Remote Docker](remote-docker.md) |
 | `devcmd compose --on D …` | `docker compose` there, with the project files | [Remote Docker](remote-docker.md) |
 | `devcmd forward [--on D] [--auto] 5432 8080:80` | Ports of a device as `localhost` (`--auto`: its dev servers) | [Remote Docker](remote-docker.md) |
-| `devcmd allow\|deny [builds\|docker\|ports\|logs\|shell\|files\|clipboard] [--for D]` | Sharing, for all or some devices | [Security](security.md#sharing) |
+| `devcmd allow\|deny [builds\|docker\|ports\|logs\|shell\|files\|clipboard] [--for D] [--project P]` | Sharing, for all or some devices (builds: or projects) | [Security](security.md#sharing) |
+| `devcmd test --split [--on D,…]` | Divide the tests between devices | [Development tools](dev-tools.md#distributed-test-runs) |
+| `devcmd bench [--on D,…] [--time] [-- args]` | Compare benchmarks across devices | [Development tools](dev-tools.md#benchmark-comparison) |
+| `devcmd release [--archive] [--out DIR]` | Release binaries for every platform | [Development tools](dev-tools.md#release-builds-for-every-platform) |
+| `devcmd profile [--on D] [--seconds N]` | Profile there, flamegraph here | [Development tools](dev-tools.md#remote-profiling) |
+| `devcmd devcontainer up\|shell\|sync\|down [--on D]` | Dev container on another device | [Development tools](dev-tools.md#dev-containers-on-another-device) |
+| `devcmd image push --to D \| pull --from D <images…>` | Docker images without a registry | [Data & services](data-services.md#moving-docker-images) |
+| `devcmd db dump\|restore\|copy [device:]container` | Database snapshots | [Data & services](data-services.md#database-snapshots) |
+| `devcmd expose <port> [--minutes N]` | A port in the LAN with a QR code | [Data & services](data-services.md#sharing-a-port-with-a-qr-code) |
+| `devcmd dashboard [--watch] [--web]` | All devices at a glance | [Overview](overview.md#dashboard) |
+| `devcmd schedule add\|list\|run\|log\|remove` | Scheduled devcmd jobs | [Overview](overview.md#scheduled-jobs) |
+| `devcmd session --to D [--session S]` | Hand over a tmux/zellij session | [Overview](overview.md#handing-over-terminal-sessions) |
+| `devcmd revoke <device>` | Lock out a lost device everywhere | [Security](security.md#locking-out-a-lost-device) |
+| `devcmd rotate [--force]` | New certificate and tokens | [Security](security.md#rotating-keys) |
 | `devcmd update [--all] [--check]` | Update to the latest release (also paired devices) | [Installation](installation.md#updating) |
 | `devcmd service status\|install\|uninstall\|run` | Background service | [Installation](installation.md) |
 

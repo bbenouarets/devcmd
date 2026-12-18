@@ -310,14 +310,18 @@ fn handle(ctx: &Ctx, mut req: Request) {
             let password = basic_password(&req);
             crate::tunnel::serve(req, p, &query, ctx.opts.token.as_deref(), password, &|m| ctx.logger.log(m))
         }
-        (Method::Post, "/api/update" | "/api/handoff" | "/api/handoff/done") if ctx.opts.peers => {
+        (Method::Post, "/api/update" | "/api/handoff" | "/api/handoff/done" | "/api/revoke" | "/api/rotate") if ctx.opts.peers => {
             let password = basic_password(&req);
             match crate::build::requester(ctx.opts.token.as_deref(), password.as_deref()).filter(|c| c != "local") {
                 None => req.respond(Response::from_string("only for paired devices\n").with_status_code(403)).map_err(Into::into),
                 Some(peer) => {
                     let mut body = String::new();
                     let _ = req.as_reader().take(64 * 1024).read_to_string(&mut body);
-                    let (code, text) = if path == "/api/update" {
+                    let (code, text) = if path == "/api/revoke" {
+                        crate::security::handle_revoke(&body, &peer, &|m| ctx.logger.log(m))
+                    } else if path == "/api/rotate" {
+                        crate::security::handle_rotate(&body, &peer, &|m| ctx.logger.log(m))
+                    } else if path == "/api/update" {
                         crate::update::handle_remote(&|m| ctx.logger.log(m))
                     } else if path == "/api/handoff/done" {
                         crate::handoff::handle_done(&body, &peer, &|m| ctx.logger.log(m))
@@ -331,6 +335,10 @@ fn handle(ctx: &Ctx, mut req: Request) {
         (Method::Get, "/api/logs" | "/api/logs/sources") if ctx.opts.peers => {
             let password = basic_password(&req);
             crate::logs::serve(req, &path, &query, ctx.opts.token.as_deref(), password, &|m| ctx.logger.log(m))
+        }
+        (Method::Get, "/api/overview") if ctx.opts.peers => {
+            let password = basic_password(&req);
+            crate::dashboard::serve(req, ctx.opts.token.as_deref(), password)
         }
         (Method::Get, "/api/ports") if ctx.opts.peers => {
             let password = basic_password(&req);

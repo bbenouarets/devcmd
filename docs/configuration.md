@@ -36,6 +36,7 @@ notify = true      # desktop notifications
 accept = false     # accept builds from paired devices (devcmd allow builds)
 devices = []       # only these paired devices (ids; devcmd allow builds --for …); empty: all
 keep_days = 14     # delete workspaces of other devices unused for this many days (0: keep)
+projects = []      # only these projects (devcmd allow builds --project …); empty: all
                    # – every share below takes `devices` as well
 
 [docker]
@@ -67,6 +68,26 @@ sync = false       # shared clipboard (devcmd clip --sync on)
 ```
 
 On top of that come `[[peer]]` entries (paired devices with address, tokens, certificate fingerprint `fp`, learned `mac` and `seen` addresses and `extra` addresses from `devcmd address`), `[[vault]]` entries and `[[mirror]]` entries. devcmd manages them through `pair`/`unpair`, `address`, `vault add`/`remove` and `mirror add`/`remove`.
+
+Scheduled jobs and revoked devices are lists:
+
+```toml
+[[schedule]]               # devcmd schedule add
+name = "nightly-tests"
+args = ["test", "--on", "all"]
+dir = "/home/me/src/app"
+every = 86400              # seconds
+at = "03:00"               # local time (optional)
+
+[[revoked]]                # devcmd revoke
+id = "7a97ef8317c6"
+name = "old-laptop"
+fp = "4d7a…"               # its certificate fingerprint
+at = 1797567098
+pending = []               # devices that still have to be told
+```
+
+The schedule's state (last run, exit code) and logs are in `<data>/devcmd/schedule/`.
 
 ## Environment variables
 

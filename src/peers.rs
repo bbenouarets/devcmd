@@ -383,6 +383,7 @@ fn upsert(cfg: &mut Config, mut peer: Peer) -> Peer {
         }
         peer.slug = slug;
     }
+    crate::security::forget_revoked(cfg, &peer.id);
     cfg.peers.retain(|p| p.id != peer.id);
     cfg.peers.push(peer.clone());
     peer

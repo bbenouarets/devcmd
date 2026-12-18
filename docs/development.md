@@ -33,6 +33,17 @@ DEVCMD_SNAPSHOT=/path/to/repo DEVCMD_KEYS="2,3,?" cargo test render_tabs -- --ig
 | `src/ports.rs` | `devcmd ports` and `/api/ports`: listening sockets, processes, containers |
 | `src/logs.rs` | `devcmd logs` and `/api/logs`: service, container and user service logs, streamed with a keepalive |
 | `src/debug.rs` | `devcmd debug`: debugger start scripts per language, port forwarding, VS Code attach configurations |
+| `src/testsplit.rs` | `test --split`: test units per language, distribution over devices |
+| `src/bench.rs` | `devcmd bench`: benchmark commands, output parsers, comparison table, `--time` |
+| `src/release.rs` | `devcmd release`: one device per platform, collect into `dist/` |
+| `src/profile.rs` | `devcmd profile`: profiler scripts per language, perf → flamegraph SVG |
+| `src/devcontainer.rs` | `devcmd devcontainer`: `devcontainer.json` on another device's Docker engine |
+| `src/dockerx.rs` | Docker engines of other devices for one command; `image push/pull`, `db dump/restore/copy` |
+| `src/expose.rs` | `devcmd expose`: time-limited LAN forward with a QR code |
+| `src/dashboard.rs` | `devcmd dashboard` and `/api/overview`, terminal and web view |
+| `src/schedule.rs` | `devcmd schedule` and the scheduler in the service |
+| `src/session.rs` | `devcmd session`: tmux/zellij session handover via the remote shell |
+| `src/security.rs` | `devcmd revoke` / `rotate`, `/api/revoke`, `/api/rotate`, retrying revocations |
 | `src/mcp.rs` | MCP server on stdio (JSON-RPC; tools run the devcmd binary) |
 | `src/update.rs` | Self-update from GitHub releases, remote update of paired devices |
 | `src/sync/` | Vault sync: `mod.rs` engine & service, `merge.rs` conflict resolution, `conflicts.rs` conflict CLI, `service.rs` background service |

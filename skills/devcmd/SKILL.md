@@ -44,6 +44,10 @@ Full documentation: https://github.com/bbenouarets/devcmd/tree/main/docs
 - **`devcmd update --all` updates other devices too.** Only run it when the user asked to update their devices.
 - **`devcmd forward` and `devcmd docker proxy` run until they are stopped.** Start them in the background and stop them when you are done.
 - **Do not print or copy tokens.** The tokens in the config file are secrets.
+- **`devcmd revoke` and `devcmd rotate` change pairings on every device.** Only run them when the user asks. `rotate --force` makes offline devices pair again.
+- **`devcmd db restore|copy` overwrite databases.** Never pass `-y` unless the user asked for exactly that target.
+- **`devcmd expose` opens a port to the whole LAN; `dashboard --watch|--web`, `profile` (until `--seconds`), `session` (attaches) and `devcontainer shell` without a command run or block.** Use `session --no-attach`, `devcontainer shell -- <cmd>`, and start the others in the background.
+- **`devcmd schedule add` creates a recurring job** in the user's background service – only on request.
 
 ## Commands
 
@@ -131,11 +135,38 @@ devcmd remote [--on <device>] -- '<shell command>'
 - **Binaries:** after a successful `build` they are in `.devcmd/out/<device>/`. They are built natively for the build device's OS and architecture. `.devcmd/` is git-excluded automatically.
 - **Choosing a device:** without `--on`, devcmd picks the only online device that accepts builds and has the toolchain. If several qualify, pass `--on`.
 - **`--on all`** (build, test, remote): runs on this device and every build device with the toolchain in parallel, output prefixed with the device name, a summary at the end; exit code 0 only if all succeeded. Use it to test on Linux and macOS at once.
+- **`--on auto`**: the least busy build device (load, memory, running jobs; laptops on battery only as a last resort). `--on all` skips laptops on battery unless all are.
 - **Limits:** `run` does not forward stdin. Ctrl-C stops the remote job.
+- **Only some projects:** `devcmd allow builds --project <repo folder name>` on the build device (repeatable); other projects get a 403 with that hint.
+
+### Development tools
+```sh
+devcmd test --split [--on a,b]            # divide tests (Go packages, Rust targets, test files, Java classes) between devices
+devcmd bench [--on a,b] [-- args]         # benchmarks (go/cargo/pytest-benchmark/npm run bench/jmh) side by side
+devcmd bench --time [--runs 3] -- <cmd>   # wall time of any command per device
+devcmd release [--archive] [--out dir]    # one release build per platform in parallel -> dist/<os>-<arch>/
+devcmd profile [--on d] [--seconds 30] [--no-open] [-- args]   # perf/xctrace/py-spy/--cpu-prof -> .devcmd/profile/
+devcmd devcontainer up|shell|sync|down [--on d]   # devcontainer.json on another device's Docker (needs builds + docker shares)
+```
+
+### Data, overview, sessions
+```sh
+devcmd image push <img…> --to d | image pull <img…> --from d   # docker save | load between engines
+devcmd db dump [d:]container [-o file] [--db name]              # Postgres/MySQL/MongoDB in containers
+devcmd db restore [d:]container file [--db name] [-y]
+devcmd db copy [d:]from [d:]to [--db name] [-y]
+devcmd expose <port> [--minutes 30] [--path /x]                 # LAN forward + QR code, ends by itself
+devcmd dashboard [--watch|--web]                                # all devices: load, battery, jobs, containers, dev servers, vaults
+devcmd schedule add <name> --every 30m|6h|1d|1w [--at 03:00] [--dir d] -- <devcmd args>
+devcmd schedule list | run <name> | log <name> | remove <name>
+devcmd session --to d [--session s] [--no-attach] [--kill]      # tmux session (windows, folders, scrollback) to another device
+devcmd revoke <device>                                          # lock a lost device out here and on all other devices
+devcmd rotate [--force]                                         # new certificate + tokens with all paired devices
+```
 
 ### Remote Docker, compose and port forwarding
 ```sh
-devcmd allow [builds|docker|ports|logs|shell|files|clipboard] [--for <device>]   # on the device that shares; no argument: show
+devcmd allow [builds|docker|ports|logs|shell|files|clipboard] [--for <device>] [--project <name>]   # on the device that shares; no argument: show
 devcmd deny builds|docker|ports|logs|shell|files|clipboard [--for <device>]
 devcmd docker connect [<device>]     # creates docker context "<device>" -> local socket -> devcmd -> its engine
 docker --context <device> ps         # then use docker as usual (or: docker context use <device>)

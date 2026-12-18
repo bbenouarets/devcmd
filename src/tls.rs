@@ -63,32 +63,54 @@ fn identity_paths() -> (PathBuf, PathBuf) {
     (base.with_file_name("tls-cert.der"), base.with_file_name("tls-key.der"))
 }
 
-/// This device's certificate, created on first use.
-pub fn identity() -> Result<Arc<Identity>> {
-    static CACHE: Mutex<Option<(PathBuf, Arc<Identity>)>> = Mutex::new(None);
+/// A new certificate and key (DER) with its fingerprint.
+pub fn generate() -> Result<(Vec<u8>, Vec<u8>, String)> {
+    let generated = rcgen::generate_simple_self_signed(vec![CERT_NAME.to_string()]).context("creating the TLS certificate")?;
+    let cert = generated.cert.der().to_vec();
+    let key = generated.signing_key.serialize_der();
+    let fp = fingerprint(&cert);
+    Ok((cert, key, fp))
+}
+
+/// Replaces this device's certificate (`devcmd rotate`). The running service
+/// picks it up with the next connection.
+pub fn install_identity(cert: &[u8], key: &[u8]) -> Result<()> {
     let (cert_path, key_path) = identity_paths();
+    if let Some(d) = cert_path.parent() {
+        fs::create_dir_all(d)?;
+    }
+    write_private(&key_path, key)?;
+    let tmp = cert_path.with_extension("der.new");
+    fs::write(&tmp, cert)?;
+    fs::rename(&tmp, &cert_path)?;
+    Ok(())
+}
+
+/// This device's certificate, created on first use (re-read when it changes).
+pub fn identity() -> Result<Arc<Identity>> {
+    type Cached = (PathBuf, Option<std::time::SystemTime>, Arc<Identity>);
+    static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
+    let (cert_path, key_path) = identity_paths();
+    let mtime = fs::metadata(&cert_path).and_then(|m| m.modified()).ok();
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((p, id)) = cache.as_ref()
+    if let Some((p, t, id)) = cache.as_ref()
         && *p == cert_path
+        && *t == mtime
+        && mtime.is_some()
     {
         return Ok(id.clone());
     }
     let (cert, key) = match (fs::read(&cert_path), fs::read(&key_path)) {
         (Ok(c), Ok(k)) => (c, k),
         _ => {
-            let generated = rcgen::generate_simple_self_signed(vec![CERT_NAME.to_string()]).context("creating the TLS certificate")?;
-            let cert = generated.cert.der().to_vec();
-            let key = generated.signing_key.serialize_der();
-            if let Some(d) = cert_path.parent() {
-                fs::create_dir_all(d)?;
-            }
-            write_private(&key_path, &key)?;
-            fs::write(&cert_path, &cert)?;
+            let (cert, key, _) = generate()?;
+            install_identity(&cert, &key)?;
             (cert, key)
         }
     };
+    let mtime = fs::metadata(&cert_path).and_then(|m| m.modified()).ok();
     let id = Arc::new(Identity { fp: fingerprint(&cert), cert, key });
-    *cache = Some((cert_path, id.clone()));
+    *cache = Some((cert_path, mtime, id.clone()));
     Ok(id)
 }
 
@@ -104,12 +126,36 @@ fn write_private(path: &PathBuf, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Serves the current certificate; follows `devcmd rotate` without a restart.
+#[derive(Debug)]
+struct CurrentCert {
+    provider: Arc<CryptoProvider>,
+    cache: Mutex<Option<(String, Arc<rustls::sign::CertifiedKey>)>>,
+}
+
+impl rustls::server::ResolvesServerCert for CurrentCert {
+    fn resolve(&self, _hello: rustls::server::ClientHello<'_>) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        let id = identity().ok()?;
+        let mut c = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((fp, k)) = c.as_ref()
+            && *fp == id.fp
+        {
+            return Some(k.clone());
+        }
+        let key = self.provider.key_provider.load_private_key(PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(id.key.clone()))).ok()?;
+        let ck = Arc::new(rustls::sign::CertifiedKey::new(vec![CertificateDer::from(id.cert.clone())], key));
+        *c = Some((id.fp.clone(), ck.clone()));
+        Some(ck)
+    }
+}
+
 pub fn server_config() -> Result<Arc<ServerConfig>> {
-    let id = identity()?;
-    let cfg = ServerConfig::builder_with_provider(provider())
+    identity()?;
+    let p = provider();
+    let cfg = ServerConfig::builder_with_provider(p.clone())
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()
-        .with_single_cert(vec![CertificateDer::from(id.cert.clone())], PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(id.key.clone())))?;
+        .with_cert_resolver(Arc::new(CurrentCert { provider: p, cache: Mutex::new(None) }));
     Ok(Arc::new(cfg))
 }
 

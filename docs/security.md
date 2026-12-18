@@ -74,6 +74,16 @@ devcmd deny docker                            # nobody
 
 `--for` takes device names as in `devcmd devices`. Without `--for`, a share applies to all paired devices. A device only sees (in `devcmd devices`) and can only use what is shared with it.
 
+### Only for some projects
+
+```sh
+devcmd allow builds --project devcmd --project website   # only these repositories
+devcmd deny builds --project website
+devcmd allow builds                                      # all projects again
+```
+
+The name is the folder name of the repository on the device that sends the build. Other projects are refused with a message that names the command to allow them. Removing the last project turns builds off – an empty list would mean "all".
+
 Docker and local services are **not** opened to the network: Docker keeps listening on its Unix socket only, services can stay on `127.0.0.1`. Access goes exclusively through devcmd.
 
 ## Tokens and files
@@ -81,6 +91,25 @@ Docker and local services are **not** opened to the network: Docker keeps listen
 - Tokens are stored only in `config.toml` (mode `0600`), never in `.git/config`. git gets them through devcmd as a credential helper.
 - The private key `tls-key.der` is also in the config directory with mode `0600`.
 - Anyone who copies these files can impersonate this device – do not put them in backups that leave your hands.
+
+## Locking out a lost device
+
+```sh
+devcmd revoke old-laptop
+```
+
+The device is removed here and its tokens stop working at once. devcmd then tells every other paired device to lock it out as well; devices that are offline get the message from the background service as soon as they are reachable. The revoked devices are kept in `config.toml` (`[[revoked]]`); pairing such a device again on purpose (with a new code) lifts it.
+
+Revoking does not take back what the device had already copied (repositories, vaults).
+
+## Rotating keys
+
+```sh
+devcmd rotate            # new certificate and new tokens with every paired device
+devcmd rotate --force    # also if devices are offline (they have to pair again)
+```
+
+Each paired device learns the new certificate fingerprint over the connection that is still pinned to the old one, and both sides switch to new tokens. The running service uses the new certificate with the next connection – no restart. Use it after `revoke` if the lost device may have had a copy of this device's config folder, or simply from time to time.
 
 ## Upgrading from older versions
 

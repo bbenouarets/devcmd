@@ -21,6 +21,12 @@ pub struct Stats {
     pub disk_free: u64,
     /// Seconds since boot.
     pub uptime: u64,
+    /// Battery charge in percent (devices with a battery).
+    pub battery: Option<u8>,
+    /// Runs on battery power right now.
+    pub on_battery: bool,
+    /// Remote builds, tests and commands running for other devices.
+    pub jobs: u32,
 }
 
 impl Stats {
@@ -87,7 +93,47 @@ pub fn stats() -> Stats {
             s.uptime = now.saturating_sub(b);
         }
     }
+    (s.battery, s.on_battery) = battery();
+    s.jobs = crate::build::running_jobs() as u32;
     s
+}
+
+/// (charge in percent, running on battery).
+pub fn battery() -> (Option<u8>, bool) {
+    if cfg!(target_os = "linux") {
+        let mut charge = None;
+        let mut discharging = false;
+        let mut on_ac = None;
+        for e in std::fs::read_dir("/sys/class/power_supply").into_iter().flatten().flatten() {
+            let p = e.path();
+            let read = |f: &str| std::fs::read_to_string(p.join(f)).map(|s| s.trim().to_string()).unwrap_or_default();
+            match read("type").as_str() {
+                "Battery" if read("scope") != "Device" => {
+                    if let Ok(c) = read("capacity").parse::<u8>() {
+                        charge = Some(c);
+                    }
+                    discharging |= read("status") == "Discharging";
+                }
+                "Mains" | "USB" => {
+                    if read("online") == "1" {
+                        on_ac = Some(true);
+                    } else if on_ac.is_none() {
+                        on_ac = Some(false);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let on_battery = charge.is_some() && (discharging || on_ac == Some(false));
+        (charge, on_battery)
+    } else if cfg!(target_os = "macos") {
+        // "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=…)\t87%; discharging; …"
+        let Some(out) = output("pmset", &["-g", "batt"]) else { return (None, false) };
+        let charge = out.lines().find(|l| l.contains("InternalBattery")).and_then(|l| l.split('\t').nth(1)?.split('%').next()?.trim().parse().ok());
+        (charge, charge.is_some() && out.contains("'Battery Power'"))
+    } else {
+        (None, false)
+    }
 }
 
 fn output(cmd: &str, args: &[&str]) -> Option<String> {

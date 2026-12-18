@@ -47,6 +47,42 @@ pub struct Config {
     /// Repositories of paired devices kept as backup copies here.
     #[serde(rename = "mirror", skip_serializing_if = "Vec::is_empty")]
     pub mirrors: Vec<MirrorConfig>,
+    /// Jobs the service runs on a schedule (`devcmd schedule add`).
+    #[serde(rename = "schedule", skip_serializing_if = "Vec::is_empty")]
+    pub schedules: Vec<ScheduleConfig>,
+    /// Devices locked out with `devcmd revoke` (also on all other devices).
+    #[serde(rename = "revoked", skip_serializing_if = "Vec::is_empty")]
+    pub revoked: Vec<Revoked>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Revoked {
+    pub id: String,
+    pub name: String,
+    /// Its certificate fingerprint.
+    pub fp: String,
+    /// Unix time.
+    pub at: u64,
+    /// Paired devices that have not been told yet (retried by the service).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<String>,
+}
+
+/// `devcmd schedule add <name> --every 1d [--at 03:00] -- <devcmd args>`
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ScheduleConfig {
+    pub name: String,
+    /// devcmd arguments, e.g. ["test", "--on", "mac"].
+    pub args: Vec<String>,
+    /// Folder to run in (the project).
+    pub dir: PathBuf,
+    /// Interval in seconds.
+    pub every: u64,
+    /// Local time of day ("03:00") for daily and longer intervals.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
 }
 
 /// `devcmd mirror add <device> [repo]`
@@ -130,6 +166,21 @@ pub struct BuildConfig {
     /// many days (default 14; 0: keep them).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keep_days: Option<u32>,
+    /// Only projects with these names (the folder name of the repository on
+    /// the requesting device); empty: all projects.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<String>,
+}
+
+impl BuildConfig {
+    /// Is the build workspace key (`<name>-<hash>`) of an allowed project?
+    pub fn allows_project(&self, key: &str) -> bool {
+        if self.projects.is_empty() {
+            return true;
+        }
+        let name = key.rsplit_once('-').map(|(n, _)| n).unwrap_or(key);
+        self.projects.iter().any(|p| crate::util::slug(p).eq_ignore_ascii_case(name))
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

@@ -41,9 +41,9 @@ devcmd status workstation
 ```
 
 ```
-DEVICE                          CPU                 MEMORY                   DISK       UP
-workstation (this)           4% ×16       9.1 GB / 31.2 GB            412 GB free    3d 2h
-macbook                     12% ×10       11 GB / 16.0 GB             88 GB free   5h 12m
+DEVICE                          CPU                 MEMORY                   DISK       UP      POWER  JOBS
+workstation (this)           4% ×16       9.1 GB / 31.2 GB            412 GB free    3d 2h          –     1
+macbook                     12% ×10       11 GB / 16.0 GB             88 GB free   5h 12m      🔋 64%     0
 ```
 
-CPU is the 1-minute load average relative to the number of cores; disk is the file system of the home directory. The **Devices** tab of the TUI shows the same for the selected device. Only paired devices get these numbers.
+CPU is the 1-minute load average relative to the number of cores; disk is the file system of the home directory. POWER shows the battery (`⚡` plugged in, `🔋` on battery), JOBS the build jobs running for other devices – both count for [`--on auto`](overview.md#battery-awareness-and---on-auto). [`devcmd dashboard`](overview.md#dashboard) adds containers, dev servers and vaults. The **Devices** tab of the TUI shows the same for the selected device. Only paired devices get these numbers.

@@ -543,6 +543,11 @@ impl Drop for Busy {
     }
 }
 
+/// Jobs (sync, upload, run) running for other devices right now.
+pub fn running_jobs() -> usize {
+    BUSY.lock().map(|s| s.len()).unwrap_or(0)
+}
+
 fn reply(req: Request, code: u16, text: impl Into<String>) -> Result<()> {
     req.respond(Response::from_string(text.into()).with_status_code(code))?;
     Ok(())
@@ -580,11 +585,17 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
         return reply(req, 403, format!("{} does not accept builds – run `devcmd builder on` there\n", cfg.device_name()));
     }
     let peer_name = cfg.peers.iter().find(|p| p.id == client).map(|p| p.name.clone()).unwrap_or_else(|| client.clone());
+    let denied = |project: &str| !cfg.build.allows_project(project);
+    let not_allowed = |project: &str| {
+        let name = project.rsplit_once('-').map(|(n, _)| n).unwrap_or(project).to_string();
+        format!("{} accepts builds only for {} – not for {name} (there: devcmd allow builds --project {name})\n", cfg.device_name(), cfg.build.projects.join(", "))
+    };
     match (req.method().clone(), path) {
         (Method::Post, "/api/build/sync") => {
             let mut body = Vec::new();
             req.as_reader().take(256 * 1024 * 1024).read_to_end(&mut body)?;
             match serde_json::from_slice::<SyncRequest>(&body) {
+                Ok(sr) if denied(&sr.project) => reply(req, 403, not_allowed(&sr.project)),
                 Ok(sr) => {
                     let Some(_busy) = Busy::take(format!("{client}/{}", sr.project)) else {
                         return reply(req, 409, "a build of this project is running\n");
@@ -599,6 +610,9 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
         }
         (Method::Post, "/api/build/upload") => {
             let project = query_param(query, "project").unwrap_or_default().to_string();
+            if denied(&project) {
+                return reply(req, 403, not_allowed(&project));
+            }
             let Some(_busy) = Busy::take(format!("{client}/{project}")) else {
                 return reply(req, 409, "a build of this project is running\n");
             };
@@ -614,6 +628,9 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
                 Ok(j) => j,
                 Err(e) => return reply(req, 400, format!("invalid request: {e}\n")),
             };
+            if denied(&job.project) {
+                return reply(req, 403, not_allowed(&job.project));
+            }
             let Some(_busy) = Busy::take(format!("{client}/{}", job.project)) else {
                 return reply(req, 409, "a build of this project is already running\n");
             };
@@ -757,7 +774,10 @@ fn command_for(job: &Job, lang: Option<Lang>, out: &Path, workdir: &Path) -> Res
             Action::Test => {
                 args = s(&["test"]);
                 args.extend(a.iter().cloned());
-                args.push("./...".into());
+                // Packages given (e.g. by `test --split`): only those.
+                if !a.iter().any(|x| x.starts_with("./") || x == ".") {
+                    args.push("./...".into());
+                }
             }
             _ => {
                 args = s(&["run", "."]);
@@ -1016,6 +1036,12 @@ fn run_job(req: Request, client: &str, job: Job) -> Result<()> {
     if job.color {
         cmd.env("CLICOLOR_FORCE", "1");
     }
+    // Commands put files to bring back into $DEVCMD_OUT (profiles, reports).
+    if job.action == Action::Exec {
+        let _ = fs::remove_dir_all(ws.out());
+        let _ = fs::create_dir_all(ws.out());
+        cmd.env("DEVCMD_OUT", ws.out());
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -1079,7 +1105,8 @@ fn run_job(req: Request, client: &str, job: Job) -> Result<()> {
     guard.done = true;
 
     let mut exit = Exit { code: status.code().unwrap_or(-1), secs: began.elapsed().as_secs_f64(), ..Default::default() };
-    if exit.code == 0 && job.action == Action::Build {
+    let has_out = job.action == Action::Exec && fs::read_dir(ws.out()).is_ok_and(|mut d| d.next().is_some());
+    if (exit.code == 0 && job.action == Action::Build) || has_out {
         match pack_artifacts(&job, lang, &workdir, &ws) {
             Ok((n, bytes)) => {
                 exit.artifacts = n;
@@ -1095,6 +1122,11 @@ fn run_job(req: Request, client: &str, job: Job) -> Result<()> {
 /// Binaries of a successful build: `(name, path)`.
 fn find_artifacts(job: &Job, lang: Option<Lang>, workdir: &Path, ws: &Workspace) -> Vec<(String, PathBuf)> {
     let mut found = Vec::new();
+    if job.action == Action::Exec {
+        let mut files = Vec::new();
+        walk_files(&ws.out(), &|_| false, &mut files);
+        return files.into_iter().filter_map(|f| rel_name(&ws.out(), &f).map(|n| (n, f))).collect();
+    }
     match lang {
         Some(Lang::Go) => {
             let mut files = Vec::new();
@@ -1585,7 +1617,46 @@ fn fetch_build_info(http: &Http) -> Result<BuildInfo> {
     info.build.ok_or_else(|| anyhow!("{} runs an older devcmd without remote builds – update it", info.name))
 }
 
+/// How busy a device is for `--on auto`: lower is better. Devices on
+/// battery come last.
+fn busyness(st: Option<&crate::sysinfo::Stats>) -> f64 {
+    match st {
+        None => 0.75,
+        Some(st) => {
+            let mem = if st.mem_total > 0 { st.mem_used() as f64 / st.mem_total as f64 } else { 0.5 };
+            // Many cores make the same load lighter; running jobs weigh in.
+            st.cpu_share() + 0.5 * mem + 0.5 * st.jobs as f64 - 0.01 * (st.cpus as f64).min(32.0) + if st.on_battery { 10.0 } else { 0.0 }
+        }
+    }
+}
+
+/// `--on auto`: the least busy device that can build, preferring devices
+/// on mains power. This device counts too.
+fn auto_target(cfg: &mut Config, lang: Option<Lang>) -> Result<Target> {
+    let targets = all_targets(cfg, lang, true)?;
+    let scored: Vec<(f64, Target)> = std::thread::scope(|s| {
+        let hs: Vec<_> = targets
+            .into_iter()
+            .map(|t| {
+                s.spawn(move || {
+                    let st = crate::server::fetch_info(&t.http.ep).ok().and_then(|i| i.stats);
+                    (busyness(st.as_ref()), t)
+                })
+            })
+            .collect();
+        hs.into_iter().filter_map(|h| h.join().ok()).collect()
+    });
+    let best = scored.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).ok_or_else(|| anyhow!("no device can build this"))?;
+    if best.0 >= 10.0 {
+        eprintln!("\x1b[33m!\x1b[0m every build device runs on battery – using {}", best.1.name);
+    }
+    Ok(best.1)
+}
+
 pub(crate) fn choose_target(cfg: &mut Config, on: Option<&str>, lang: Option<Lang>) -> Result<Target> {
+    if on.is_some_and(|o| o.eq_ignore_ascii_case("auto")) {
+        return auto_target(cfg, lang);
+    }
     let is_self = |s: &str| ["self", "this", "local"].contains(&s) || s.eq_ignore_ascii_case(&cfg.device_name()) || s.eq_ignore_ascii_case(&util::slug(&cfg.device_name()));
     if let Some(s) = on
         && is_self(s)
@@ -1732,6 +1803,8 @@ pub fn run(opts: Opts) -> Result<i32> {
 pub(crate) enum Console {
     Direct,
     Tagged(String),
+    /// Status lines tagged, the program output collected (benchmarks).
+    Capture(String, std::sync::Arc<Mutex<Vec<u8>>>),
 }
 
 static CONSOLE: Mutex<()> = Mutex::new(());
@@ -1740,7 +1813,7 @@ impl Console {
     fn status(&self, line: &str) {
         match self {
             Console::Direct => eprintln!("{line}"),
-            Console::Tagged(tag) => {
+            Console::Tagged(tag) | Console::Capture(tag, _) => {
                 let _g = CONSOLE.lock().unwrap();
                 eprintln!("{tag} \x1b[0m{line}");
             }
@@ -1750,6 +1823,10 @@ impl Console {
     /// Program output; `pending` keeps an unfinished line (tagged mode).
     fn output(&self, pending: &mut Vec<u8>, data: &[u8]) -> io::Result<()> {
         match self {
+            Console::Capture(_, buf) => {
+                buf.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(data);
+                Ok(())
+            }
             Console::Direct => {
                 let mut out = io::stdout();
                 out.write_all(data)?;
@@ -1782,6 +1859,11 @@ impl Console {
 
 /// Sends the project to `target`, runs the job there and fetches the binaries.
 pub(crate) fn run_on(target: &Target, p: &Prepared, opts: &Opts, con: &Console, on_start: &dyn Fn(&str)) -> Result<i32> {
+    run_on_timed(target, p, opts, con, on_start).map(|(code, _)| code)
+}
+
+/// Like `run_on`; also the seconds the command ran on the device.
+pub(crate) fn run_on_timed(target: &Target, p: &Prepared, opts: &Opts, con: &Console, on_start: &dyn Fn(&str)) -> Result<(i32, f64)> {
     // 1. Which files does the build device need?
     let sync: SyncReply = target.http.json("POST", "/api/build/sync", &serde_json::to_vec(&SyncRequest { project: p.project.clone(), files: p.manifest.clone() })?)?;
 
@@ -1852,7 +1934,7 @@ pub(crate) fn run_on(target: &Target, p: &Prepared, opts: &Opts, con: &Console, 
     if let Some(e) = &exit.error {
         con.status(&format!("\x1b[33m!\x1b[0m {e}"));
     }
-    if exit.code == 0 && exit.artifacts > 0 {
+    if exit.artifacts > 0 && (exit.code == 0 || opts.action == Action::Exec) {
         let dest = p.root.join(".devcmd").join("out").join(&target.slug);
         fetch_artifacts(&target.http, &p.project, &p.root, &dest, exit.bytes, con)?;
     }
@@ -1862,12 +1944,12 @@ pub(crate) fn run_on(target: &Target, p: &Prepared, opts: &Opts, con: &Console, 
     } else {
         con.status(&format!("\x1b[31m✗\x1b[0m failed on {} (exit code {}) after {secs:.1}s", target.name, exit.code));
     }
-    Ok(exit.code)
+    Ok((exit.code, secs))
 }
 
 /// Every device that can run the job: paired devices that accept builds and
 /// have the toolchain, and this device if it has the toolchain.
-fn all_targets(cfg: &mut Config, lang: Option<Lang>) -> Result<Vec<Target>> {
+pub(crate) fn all_targets(cfg: &mut Config, lang: Option<Lang>, quiet: bool) -> Result<Vec<Target>> {
     cfg.ensure_token()?;
     let probe = |cfg: &Config, p: &crate::config::Peer| -> Result<(Http, BuildInfo)> {
         if p.addr.is_empty() {
@@ -1908,7 +1990,27 @@ fn all_targets(cfg: &mut Config, lang: Option<Lang>) -> Result<Vec<Target>> {
             Err(_) => skipped.push(format!("{} (offline)", p.name)),
         }
     }
-    if !skipped.is_empty() {
+    // Laptops on battery sit out (unless nothing else is left).
+    if !quiet {
+        let mut on_battery = Vec::new();
+        let infos: Vec<bool> = std::thread::scope(|s| {
+            let hs: Vec<_> = targets.iter().map(|t| s.spawn(move || crate::server::fetch_info(&t.http.ep).ok().and_then(|i| i.stats).is_some_and(|st| st.on_battery))).collect();
+            hs.into_iter().map(|h| h.join().unwrap_or(false)).collect()
+        });
+        if infos.iter().any(|b| !b) {
+            let mut i = 0;
+            targets.retain(|t| {
+                let keep = !infos[i];
+                i += 1;
+                if !keep {
+                    on_battery.push(format!("{} (on battery)", t.name));
+                }
+                keep
+            });
+            skipped.extend(on_battery);
+        }
+    }
+    if !skipped.is_empty() && !quiet {
         eprintln!("\x1b[2m  skipping {}\x1b[0m", skipped.join(", "));
     }
     if targets.is_empty() {
@@ -1917,7 +2019,21 @@ fn all_targets(cfg: &mut Config, lang: Option<Lang>) -> Result<Vec<Target>> {
     Ok(targets)
 }
 
-const TAG_COLORS: [&str; 6] = ["36", "35", "33", "32", "34", "31"];
+/// `--on` for commands that use several devices: none/`all` → every build
+/// device, `a,b` → these.
+pub(crate) fn select_targets(cfg: &mut Config, on: Option<&str>, lang: Option<Lang>) -> Result<Vec<Target>> {
+    let mut targets = all_targets(cfg, lang, false)?;
+    if let Some(on) = on.filter(|o| !o.eq_ignore_ascii_case("all")) {
+        let want: Vec<String> = on.split(',').map(|s| s.trim().to_lowercase()).collect();
+        targets.retain(|t| want.contains(&t.name.to_lowercase()) || want.contains(&t.slug.to_lowercase()));
+        if targets.is_empty() {
+            bail!("none of {on} can run this (paired, online, accepting builds, toolchain installed?)");
+        }
+    }
+    Ok(targets)
+}
+
+pub(crate) const TAG_COLORS: [&str; 6] = ["36", "35", "33", "32", "34", "31"];
 
 /// `--on all`: the same job on every build device at once.
 fn run_all(cfg: &mut Config, opts: Opts) -> Result<i32> {
@@ -1925,7 +2041,7 @@ fn run_all(cfg: &mut Config, opts: Opts) -> Result<i32> {
         bail!("`run --on all` is not supported – use build, test or remote");
     }
     let p = prepare(&opts)?;
-    let targets = all_targets(cfg, p.lang)?;
+    let targets = all_targets(cfg, p.lang, false)?;
     let width = targets.iter().map(|t| t.name.chars().count()).max().unwrap_or(0);
     eprintln!(
         "\x1b[1;34m▶\x1b[0m \x1b[1m{}\x1b[0m on \x1b[1m{} device{}\x1b[0m \x1b[2m({})\x1b[0m",
