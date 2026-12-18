@@ -84,7 +84,7 @@ devcmd allow shell                  # on the device to reach (opt-in)
 devcmd shell [--on <device>] [-- '<command>']
 ```
 - **Pickup needs a clean working tree** (tracked files) and stops if the local branch has commits the handoff lacks – then use `--as <new-branch>`.
-- **`t3 move`** only when the user asks to move the session; it needs `devcmd allow t3` on the target. By default T3 Code imports the agent's own session there (full context, history shown as text); `--full` copies the thread 1:1.
+- **`t3 move`** only when the user asks to move the session; it needs `devcmd allow t3` on the target. By default T3 Code imports the agent's own session there (full context, history shown as text); `--full` copies the thread 1:1. The thread is archived here once moved (after the agent's current answer); `--keep` leaves it. After a move, tell the user to continue on the target and stop working here.
 - **Handoff does not carry** ignored files (unless `--env` / `--include <path>`), stashes or other branches. The sender's copy is deleted after the pickup.
 
 ### Files, clipboard, network

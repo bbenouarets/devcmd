@@ -20,7 +20,7 @@ use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
 use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OpenFlags};
@@ -364,6 +364,7 @@ pub struct MoveOpts {
     pub env: bool,
     pub no_restart: bool,
     pub full: bool,
+    pub keep: bool,
     pub dry_run: bool,
 }
 
@@ -562,7 +563,14 @@ pub fn move_thread(o: MoveOpts) -> Result<()> {
     } else if r.restarted {
         println!("  Copied 1:1 into T3 Code there, which was restarted – the thread is in its sidebar.");
     }
-    println!("  \x1b[2mThe thread stays here as well; archive it in T3 Code once you continue there.\x1b[0m");
+    if o.keep {
+        println!("  \x1b[2mThe thread stays here as well (--keep).\x1b[0m");
+    } else {
+        match archive_moved(&t.id) {
+            Ok(what) => println!("  The thread is {what} – continue on {} (T3 Code's archive restores it here).", peer.name),
+            Err(e) => println!("  \x1b[33m!\x1b[0m Not archived here ({e:#}) – archive it in T3 Code and continue on {}.", peer.name),
+        }
+    }
     Ok(())
 }
 
@@ -1085,6 +1093,20 @@ impl Rpc {
     }
 }
 
+impl Rpc {
+    /// Sends one orchestration command (as T3 Code's own client does).
+    fn dispatch(&mut self, mut command: Value) -> Result<Value> {
+        command["commandId"] = json!(format!("devcmd-{}", random_hex()));
+        self.call("orchestration.dispatchCommand", command)
+    }
+}
+
+fn random_hex() -> String {
+    let mut b = [0u8; 12];
+    let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b);
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
 /// Imports the transcripts that came along through T3 Code's own session
 /// import: the thread resumes the agent's session with its full context, and
 /// T3 Code shows it right away. `Err` holds why not (empty: nothing to say).
@@ -1113,16 +1135,88 @@ fn official_import(c: &Connection, root: &Path, project_id: Option<&str>, b: &Bu
     let res = rpc.call("agentSessions.import", json!({ "projectId": project, "expectedWorkspaceRoot": root_s })).map_err(|e| format!("{e:#}"))?;
     log(format!("t3: session import: {res}"));
     // The thread T3 Code made for the main session.
-    for sid in &b.claude_sessions {
-        let found: Option<String> = c
-            .query_row("SELECT thread_id FROM orchestration_v2_projection_threads WHERE thread_id LIKE 'import:%:' || ?1 AND deleted_at IS NULL", [sid], |r| r.get(0))
-            .ok();
-        if let Some(id) = found {
-            return Ok(id);
+    let found = b
+        .claude_sessions
+        .iter()
+        .find_map(|sid| c.query_row("SELECT thread_id FROM orchestration_v2_projection_threads WHERE thread_id LIKE 'import:%:' || ?1 AND deleted_at IS NULL", [sid], |r| r.get::<_, String>(0)).ok());
+    let id = match found {
+        Some(id) => id,
+        None => c
+            .query_row("SELECT thread_id FROM orchestration_v2_projection_threads WHERE thread_id LIKE 'import:%' ORDER BY created_at DESC LIMIT 1", [], |r| r.get(0))
+            .map_err(|_| "T3 Code did not import the session".to_string())?,
+    };
+    // T3 Code names an imported thread after its first message and files it
+    // under Settled; a moved thread keeps its title and is active.
+    if !b.title.trim().is_empty()
+        && let Err(e) = rpc.dispatch(json!({ "type": "thread.metadata.update", "threadId": id, "title": b.title.trim() }))
+    {
+        log(format!("t3: keeping the title: {e:#}"));
+    }
+    if let Err(e) = rpc.dispatch(json!({ "type": "thread.unsettle", "threadId": id, "reason": "user" })) {
+        log(format!("t3: moving the thread to Active: {e:#}"));
+    }
+    Ok(id)
+}
+
+/// Whether an agent is working in `thread` here.
+fn thread_busy(c: &Connection, thread: &str) -> bool {
+    c.query_row("SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ?1 AND status = 'running')", [thread], |r| r.get(0)).unwrap_or(false)
+}
+
+/// Archives the moved thread here – in T3 Code it can be restored from the
+/// archive. While its agent still works (the move ran inside it), a detached
+/// `devcmd t3 archive-when-idle` does it once that run ends.
+fn archive_moved(thread: &str) -> Result<&'static str> {
+    if running_server().is_none() {
+        bail!("T3 Code is not running here");
+    }
+    let busy = open_ro().map(|c| thread_busy(&c, thread)).unwrap_or(false);
+    if !busy {
+        archive_now(thread)?;
+        return Ok("archived here");
+    }
+    let exe = std::env::current_exe()?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["t3", "archive-when-idle", thread]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Its own session: it outlives the agent's tool call that ran the move.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
         }
     }
-    c.query_row("SELECT thread_id FROM orchestration_v2_projection_threads WHERE thread_id LIKE 'import:%' ORDER BY created_at DESC LIMIT 1", [], |r| r.get(0))
-        .map_err(|_| "T3 Code did not import the session".to_string())
+    cmd.spawn().context("starting the archiver")?;
+    Ok("archived here once the agent's current answer is done")
+}
+
+fn archive_now(thread: &str) -> Result<()> {
+    let origin = running_server().ok_or_else(|| anyhow!("T3 Code is not running here"))?;
+    Rpc::connect(&origin)?.dispatch(json!({ "type": "thread.archive", "threadId": thread }))?;
+    Ok(())
+}
+
+/// `devcmd t3 archive-when-idle`: waits until `thread`'s run ended (at most
+/// two hours), then archives it.
+pub fn archive_when_idle(thread: &str) -> Result<()> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2 * 3600);
+    // A moment for the agent to finish its answer after the move returned.
+    std::thread::sleep(Duration::from_secs(3));
+    while std::time::Instant::now() < deadline {
+        match open_ro() {
+            Ok(c) if !thread_busy(&c, thread) => {
+                drop(c);
+                // The run just ended: let T3 Code settle it first.
+                std::thread::sleep(Duration::from_secs(2));
+                return archive_now(thread);
+            }
+            _ => std::thread::sleep(Duration::from_secs(3)),
+        }
+    }
+    Ok(())
 }
 
 fn insert(tx: &Connection, t: &Table, verb: &str) -> Result<usize> {

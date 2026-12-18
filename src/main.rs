@@ -827,10 +827,16 @@ enum T3Cmd {
         /// T3 Code's session import (restarts T3 Code there when it is idle)
         #[arg(long)]
         full: bool,
+        /// Keep the thread here as well (by default it is archived here once moved)
+        #[arg(long)]
+        keep: bool,
         /// Only show what would be sent
         #[arg(short = 'n', long)]
         dry_run: bool,
     },
+    /// Archives a moved thread once its agent is done (started by `move`)
+    #[command(hide = true)]
+    ArchiveWhenIdle { thread: String },
 }
 
 #[derive(Subcommand)]
@@ -1248,7 +1254,8 @@ fn real_main() -> Result<()> {
             Some(T3ProxyCmd::Trust { device, print }) => t3proxy::trust(&device, print),
             Some(T3ProxyCmd::Ca) => t3proxy::print_ca(),
         },
-        Some(Cmd::T3(T3Cmd::Move { thread, to, env, no_restart, full, dry_run })) => t3::move_thread(t3::MoveOpts { thread, to, env, no_restart, full, dry_run }),
+        Some(Cmd::T3(T3Cmd::Move { thread, to, env, no_restart, full, keep, dry_run })) => t3::move_thread(t3::MoveOpts { thread, to, env, no_restart, full, keep, dry_run }),
+        Some(Cmd::T3(T3Cmd::ArchiveWhenIdle { thread })) => t3::archive_when_idle(&thread),
         Some(Cmd::Space { on, deep, clean, dry_run, yes }) => space::run(space::Opts { on, deep, clean, yes, dry_run }),
         Some(Cmd::Expose { port, minutes, path }) => expose::run(port, minutes, path),
         Some(Cmd::Image(ImageCmd::Push { images, to })) => dockerx::image(true, images, to),
