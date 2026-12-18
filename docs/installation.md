@@ -1,11 +1,28 @@
 # Installation
 
-devcmd runs on **macOS** and **Linux**. It is built from source; the install script sets up everything it needs.
+devcmd runs on **macOS** and **Linux** (x86_64 and arm64). Prebuilt binaries are published with every [release](https://github.com/bbenouarets/devcmd/releases); building from source works too.
 
 ## With the install script
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/bbenouarets/devcmd/main/scripts/install.sh | bash
+```
+
+The script downloads the release binary for your platform, checks its SHA-256 checksum and installs it to `~/.local/bin` (or replaces an existing installation in place). No Rust, no Xcode needed. If there is no binary for your platform, it builds from source instead.
+
+## With Homebrew
+
+```sh
+brew tap bbenouarets/devcmd https://github.com/bbenouarets/devcmd
+brew install bbenouarets/devcmd/devcmd
+```
+
+Update with `brew upgrade devcmd`. The background service always uses the stable Homebrew link, so upgrades do not break it.
+
+## From source
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/bbenouarets/devcmd/main/scripts/install.sh | bash -s -- --source
 ```
 
 Or from your own clone:
@@ -16,7 +33,7 @@ cd devcmd
 scripts/install.sh
 ```
 
-The script
+For source builds the script
 
 1. **clones** the repository to `~/.local/src/devcmd` when it is not started from a clone,
 2. **installs prerequisites** if they are missing: the Xcode Command Line Tools (with git) on macOS, and Rust via rustup on both systems – for your user only, without `sudo`,
@@ -26,9 +43,11 @@ The script
 
 | Option | Effect |
 | --- | --- |
+| `--source` | Build from source instead of downloading the release binary |
 | `--no-service` | Leave the background service alone |
 | `--no-skill` | Do not install the agent skill |
 | `DEVCMD_BIN_DIR=<dir>` | Different target directory for the binary |
+| `DEVCMD_VERSION=v0.2.0` | Install a specific release |
 | `DEVCMD_SRC=<dir>` | Where to clone (default `~/.local/src/devcmd`) |
 | `DEVCMD_REPO`, `DEVCMD_BRANCH` | Different repository or branch |
 
@@ -43,10 +62,17 @@ cargo install --path .
 ## Updating
 
 ```sh
-~/.local/src/devcmd/scripts/update.sh      # or scripts/update.sh in your own clone
+devcmd update            # this device: latest release, then restart the service
+devcmd update --all      # … and every paired device that is online
+devcmd update --check    # only show what is available (here and on paired devices)
 ```
 
-`update.sh` runs `git pull`, builds, installs and restarts the background service with the new binary. It takes the same `--no-service` and `--no-skill` options.
+`devcmd update` downloads the release binary for this platform, verifies its SHA-256 checksum and replaces itself atomically. With `--all`, each paired device downloads the latest official release itself and restarts its service – a paired device can trigger an update, but cannot make another device install anything else.
+
+`devcmd devices` marks paired devices that run an older version.
+
+- **Homebrew:** `brew upgrade devcmd` (`devcmd update` points there).
+- **Source checkout:** `~/.local/src/devcmd/scripts/update.sh` (or `scripts/update.sh` in your clone) runs `git pull`, builds, installs and restarts the service. It takes the same `--no-service` and `--no-skill` options.
 
 > Paired devices should run the same version. After moving to the encrypted version, devices have to be paired once more, see [Security](security.md#upgrading-from-older-versions).
 

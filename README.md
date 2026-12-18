@@ -31,6 +31,8 @@ devcmd connects your machines – say a MacBook and a Linux workstation – dire
 | 📝 **Vault sync** | Keep Obsidian vaults and folders in sync on all devices, with history and automatic conflict resolution. [More](docs/vault-sync.md) |
 | 🛠️ **Remote builds** | Build, test and run Go, Rust and C# projects on another device – live output, binaries come back. [More](docs/remote-builds.md) |
 | 🐳 **Remote Docker** | Use another device's Docker engine as a Docker context, including `compose` – without exposing Docker to the network. [More](docs/remote-docker.md) |
+| 🔀 **Handoff** | Continue on another device mid-change: branch, staged and unstaged changes and new files – no WIP commit. [More](docs/handoff.md) |
+| 💻 **Remote shell** | A terminal on another device without SSH – colours, `vim`, window size. [More](docs/shell.md) |
 | 🔌 **Port forwarding** | Reach services of another device as `localhost`. [More](docs/remote-docker.md#port-forwarding) |
 | 🔒 **Encrypted** | TLS with pinned certificates, pairing via SPAKE2 – the code never crosses the network. [More](docs/security.md) |
 | 🖥️ **Git TUI** | Status, diff, commit editor, log graph, branches, worktrees, stash, devices and sync – keyboard and mouse. [More](docs/tui.md) |
@@ -41,7 +43,13 @@ devcmd connects your machines – say a MacBook and a Linux workstation – dire
 curl -fsSL https://raw.githubusercontent.com/bbenouarets/devcmd/main/scripts/install.sh | bash
 ```
 
-The script sets up missing prerequisites (git, Rust) without `sudo`, builds devcmd and puts it on your `PATH`. To update: `~/.local/src/devcmd/scripts/update.sh`. Details and options: [Installation](docs/installation.md).
+The script installs the prebuilt binary for macOS or Linux (checksum-verified, no `sudo`) and puts it on your `PATH`. Or with Homebrew:
+
+```sh
+brew tap bbenouarets/devcmd https://github.com/bbenouarets/devcmd && brew install bbenouarets/devcmd/devcmd
+```
+
+Update with `devcmd update` – `devcmd update --all` updates your paired devices too. Building from source and other options: [Installation](docs/installation.md).
 
 ## Quick start
 
@@ -62,11 +70,15 @@ devcmd vault add ~/Obsidian/Notes       # on both devices: keep a vault in sync
 devcmd build --on workstation -r        # release build there, binaries land in .devcmd/out/
 devcmd docker connect workstation       # docker --context workstation ps
 devcmd forward --on workstation 5432    # Postgres there as localhost:5432
+devcmd shell --on workstation           # a terminal there, no SSH
+
+devcmd handoff macbook                  # continue this work on the MacBook …
+devcmd pickup                           # … there, inside the repository
 
 devcmd                                  # git TUI in the current repository
 ```
 
-A device shares builds, Docker and ports only after you explicitly allow it (`devcmd allow builds|docker|ports`).
+A device shares builds, Docker, ports and its shell only after you explicitly allow it (`devcmd allow builds|docker|ports|shell`).
 
 ## Skill for AI agents
 
@@ -87,8 +99,13 @@ The skill explains the commands and the safety rules – for example, never gran
 | [Security](docs/security.md) | TLS, pinning, SPAKE2, sharing |
 | [Git](docs/git.md) · [Vault sync](docs/vault-sync.md) | Repositories and folders across devices |
 | [Remote builds](docs/remote-builds.md) · [Remote Docker](docs/remote-docker.md) | Use the compute and Docker engine of other devices |
+| [Handoff](docs/handoff.md) · [Remote shell](docs/shell.md) | Move work between devices, work on another device |
 | [TUI](docs/tui.md) · [Configuration](docs/configuration.md) | Interface, `config.toml`, paths |
 | [Troubleshooting](docs/troubleshooting.md) · [Development](docs/development.md) | Help and contributing |
+
+## Roadmap
+
+What could come next – file and clipboard sharing, per-device sharing, Swift builds, reaching devices outside the LAN, an MCP server: [ROADMAP.md](ROADMAP.md).
 
 ## License
 

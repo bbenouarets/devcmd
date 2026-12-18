@@ -42,10 +42,13 @@ pub struct Access {
     /// A Docker engine socket was found.
     pub docker_engine: bool,
     pub ports: bool,
+    /// Interactive shells (`devcmd shell`).
+    #[serde(default)]
+    pub shell: bool,
 }
 
 pub fn local_access(cfg: &Config) -> Access {
-    Access { builds: cfg.build.accept, docker: cfg.docker.accept, docker_engine: docker_socket().is_some(), ports: cfg.ports.accept }
+    Access { builds: cfg.build.accept, docker: cfg.docker.accept, docker_engine: docker_socket().is_some(), ports: cfg.ports.accept, shell: cfg.shell.accept }
 }
 
 /// The local Docker engine socket.
@@ -73,6 +76,9 @@ enum Target {
     Tcp(TcpStream),
     #[cfg(unix)]
     Unix(std::os::unix::net::UnixStream),
+    /// Master side of a pseudo terminal running a shell (process id).
+    #[cfg(unix)]
+    Pty(fs::File, i32),
 }
 
 impl Target {
@@ -81,6 +87,8 @@ impl Target {
             Target::Tcp(s) => Target::Tcp(s.try_clone()?),
             #[cfg(unix)]
             Target::Unix(s) => Target::Unix(s.try_clone()?),
+            #[cfg(unix)]
+            Target::Pty(f, pid) => Target::Pty(f.try_clone()?, *pid),
         })
     }
     fn shutdown(&self, how: Shutdown) {
@@ -88,6 +96,13 @@ impl Target {
             Target::Tcp(s) => s.shutdown(how),
             #[cfg(unix)]
             Target::Unix(s) => s.shutdown(how),
+            // The client is gone or the output ended: hang up the shell.
+            #[cfg(unix)]
+            Target::Pty(_, pid) => {
+                // SAFETY: plain kill(2) on the process group the shell leads.
+                unsafe { libc::kill(-*pid, libc::SIGHUP) };
+                Ok(())
+            }
         };
     }
 }
@@ -98,6 +113,12 @@ impl Read for Target {
             Target::Tcp(s) => s.read(buf),
             #[cfg(unix)]
             Target::Unix(s) => s.read(buf),
+            #[cfg(unix)]
+            Target::Pty(f, _) => match f.read(buf) {
+                // Linux reports EIO once the shell has exited.
+                Err(e) if e.raw_os_error() == Some(libc::EIO) => Ok(0),
+                r => r,
+            },
         }
     }
 }
@@ -108,6 +129,8 @@ impl Write for Target {
             Target::Tcp(s) => s.write(buf),
             #[cfg(unix)]
             Target::Unix(s) => s.write(buf),
+            #[cfg(unix)]
+            Target::Pty(f, _) => f.write(buf),
         }
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -199,6 +222,29 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
                         Err(e) => return reply(req, 502, format!("nothing listens on port {port} on {} ({e})\n", cfg.device_name())),
                     }
                 }
+                "shell" => {
+                    if !local && !cfg.shell.accept {
+                        return reply(req, 403, format!("{} does not share a shell – run `devcmd allow shell` there\n", cfg.device_name()));
+                    }
+                    #[cfg(unix)]
+                    {
+                        let num = |k: &str, d: u16| query_param(query, k).and_then(|v| v.parse::<u16>().ok()).filter(|v| *v > 0).unwrap_or(d);
+                        let text = |k: &str| {
+                            query_param(query, k)
+                                .and_then(|v| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(v).ok())
+                                .and_then(|b| String::from_utf8(b).ok())
+                        };
+                        match spawn_shell(num("cols", 80), num("rows", 24), text("term"), text("lang"), text("cmd")) {
+                            Ok((f, pid)) => {
+                                log(format!("shell for {} started", if local { "this device".to_string() } else { cfg.peers.iter().find(|p| p.id == client).map(|p| p.name.clone()).unwrap_or_default() }));
+                                Target::Pty(f, pid)
+                            }
+                            Err(e) => return reply(req, 500, format!("cannot start a shell on {}: {e}\n", cfg.device_name())),
+                        }
+                    }
+                    #[cfg(not(unix))]
+                    return reply(req, 501, "shells are not supported on this platform yet\n");
+                }
                 _ => return reply(req, 400, "unknown tunnel kind\n"),
             };
             let mut reader = target.try_clone()?;
@@ -233,6 +279,14 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
             let Some(mut target) = take_pending(&id, &client) else {
                 return reply(req, 404, "unknown tunnel\n");
             };
+            #[cfg(unix)]
+            if let Target::Pty(f, _) = &target {
+                let master = f.try_clone()?;
+                let _ = shell_input(req.as_reader(), master);
+                target.shutdown(Shutdown::Both);
+                let _ = reply(req, 200, "");
+                return Ok(());
+            }
             let _ = pump(req.as_reader(), &mut target);
             target.shutdown(Shutdown::Write);
             let _ = reply(req, 200, "");
@@ -404,6 +458,10 @@ fn pick(cfg: &mut Config, on: Option<&str>, what: &str, offers: fn(&Access) -> R
     }
 }
 
+fn offers_shell(a: &Access) -> Result<(), String> {
+    if a.shell { Ok(()) } else { Err("does not share a shell – run `devcmd allow shell` there".into()) }
+}
+
 fn offers_ports(a: &Access) -> Result<(), String> {
     if a.ports { Ok(()) } else { Err("does not share its ports – run `devcmd allow ports` there".into()) }
 }
@@ -466,6 +524,240 @@ pub fn forward(on: Option<String>, specs: Vec<String>) -> Result<()> {
     }
     for h in handles {
         let _ = h.join();
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- remote shell
+//
+// Client → device frames on the upload connection:
+//   0, u32 length, bytes      keyboard input
+//   1, u16 cols, u16 rows     terminal size changed
+// Device → client: the raw terminal output.
+
+const FRAME_INPUT: u8 = 0;
+const FRAME_RESIZE: u8 = 1;
+
+#[cfg(unix)]
+fn login_shell() -> String {
+    if let Ok(s) = std::env::var("SHELL")
+        && !s.is_empty()
+    {
+        return s;
+    }
+    // SAFETY: getpwuid returns a pointer into static storage (or null).
+    unsafe {
+        let pw = libc::getpwuid(libc::getuid());
+        if !pw.is_null() && !(*pw).pw_shell.is_null() {
+            let s = std::ffi::CStr::from_ptr((*pw).pw_shell).to_string_lossy().to_string();
+            if !s.is_empty() {
+                return s;
+            }
+        }
+    }
+    "/bin/sh".into()
+}
+
+#[cfg(unix)]
+fn set_winsize(fd: i32, cols: u16, rows: u16) {
+    let ws = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+    // SAFETY: TIOCSWINSZ reads a winsize struct.
+    unsafe { libc::ioctl(fd, libc::TIOCSWINSZ as _, &ws) };
+}
+
+/// Starts the user's login shell (or `sh -lc cmd`) on a new pseudo terminal.
+#[cfg(unix)]
+fn spawn_shell(cols: u16, rows: u16, term: Option<String>, lang: Option<String>, command: Option<String>) -> io::Result<(fs::File, i32)> {
+    use std::os::fd::FromRawFd;
+    use std::os::unix::process::CommandExt;
+    let (mut master, mut slave) = (0, 0);
+    let mut ws = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+    // SAFETY: openpty fills in two new descriptors. (macOS declares the
+    // size argument as mutable, Linux as const.)
+    #[allow(clippy::unnecessary_mut_passed)]
+    if unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), &mut ws) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: both descriptors are fresh and owned from here on.
+    let (master, slave) = unsafe {
+        libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
+        (fs::File::from_raw_fd(master), fs::File::from_raw_fd(slave))
+    };
+    let shell = login_shell();
+    let mut cmd = Command::new(&shell);
+    match &command {
+        Some(c) => cmd.arg("-l").arg("-c").arg(c),
+        None => cmd.arg("-l"),
+    };
+    cmd.stdin(slave.try_clone()?).stdout(slave.try_clone()?).stderr(slave);
+    cmd.env("TERM", term.filter(|t| !t.is_empty() && t.len() < 64).unwrap_or_else(|| "xterm-256color".into()));
+    cmd.env("SHELL", &shell).env_remove("DEVCMD_NO_SERVICE");
+    if let Some(l) = lang.filter(|l| !l.is_empty() && l.len() < 64) {
+        cmd.env("LANG", l);
+    }
+    if let Some(h) = dirs::home_dir() {
+        cmd.current_dir(h);
+    }
+    // SAFETY: only async-signal-safe calls between fork and exec.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn()?;
+    let pid = child.id() as i32;
+    // Reap the shell when it exits.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok((master, pid))
+}
+
+/// Feeds client frames into the terminal until the client closes.
+#[cfg(unix)]
+fn shell_input(mut from: impl Read, mut master: fs::File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let mut kind = [0u8; 1];
+    loop {
+        if from.read(&mut kind)? == 0 {
+            return Ok(());
+        }
+        match kind[0] {
+            FRAME_INPUT => {
+                let mut len = [0u8; 4];
+                from.read_exact(&mut len)?;
+                let len = u32::from_be_bytes(len) as usize;
+                if len > 1 << 20 {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
+                }
+                let mut data = vec![0u8; len];
+                from.read_exact(&mut data)?;
+                master.write_all(&data)?;
+            }
+            FRAME_RESIZE => {
+                let mut size = [0u8; 4];
+                from.read_exact(&mut size)?;
+                let cols = u16::from_be_bytes([size[0], size[1]]);
+                let rows = u16::from_be_bytes([size[2], size[3]]);
+                if cols > 0 && rows > 0 {
+                    set_winsize(master.as_raw_fd(), cols, rows);
+                }
+            }
+            _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "unknown frame")),
+        }
+    }
+}
+
+/// Restores the terminal when the shell ends (also on errors).
+struct RawMode(bool);
+
+impl Drop for RawMode {
+    fn drop(&mut self) {
+        if self.0 {
+            let _ = ratatui::crossterm::terminal::disable_raw_mode();
+        }
+    }
+}
+
+/// `devcmd shell [--on device] [-- command]`
+pub fn shell(on: Option<String>, command: Vec<String>) -> Result<()> {
+    use std::io::IsTerminal;
+    let mut cfg = Config::load()?;
+    let peer = pick(&mut cfg, on.as_deref(), "shell", offers_shell)?;
+    let ep = endpoint(&peer.slug)?;
+    let tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    let (cols, rows) = if tty { ratatui::crossterm::terminal::size().unwrap_or((80, 24)) } else { (80, 24) };
+    let b64 = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s);
+    let mut query = format!("kind=shell&cols={cols}&rows={rows}");
+    if let Ok(t) = std::env::var("TERM") {
+        query.push_str(&format!("&term={}", b64(&t)));
+    }
+    if let Ok(l) = std::env::var("LANG") {
+        query.push_str(&format!("&lang={}", b64(&l)));
+    }
+    // Input from a pipe: no echo, and without a command a plain `sh -s` that
+    // ends at the end of the input (a line editor would ignore it).
+    let piped = !std::io::stdin().is_terminal();
+    let command = match (command.is_empty(), piped) {
+        (true, false) => None,
+        (true, true) => Some("stty -echo 2>/dev/null; PS1= PS2= exec /bin/sh -s".to_string()),
+        (false, false) => Some(command.join(" ")),
+        (false, true) => Some(format!("stty -echo 2>/dev/null; {}", command.join(" "))),
+    };
+    if let Some(c) = &command {
+        query.push_str(&format!("&cmd={}", b64(c)));
+    }
+    let Tunnel { mut down, up } = open(&ep, &query)?;
+    if tty && command.is_none() {
+        eprintln!("\x1b[2mShell on {} – exit with `exit` or Ctrl-D.\x1b[0m", peer.name);
+    }
+    let _raw = RawMode(tty && ratatui::crossterm::terminal::enable_raw_mode().is_ok());
+    let up = Arc::new(Mutex::new(up));
+    let done = Arc::new(AtomicBool::new(false));
+
+    // Keyboard → device.
+    let input_up = up.clone();
+    std::thread::spawn(move || {
+        let mut stdin = std::io::stdin().lock();
+        let mut buf = [0u8; 4096];
+        let send = |data: &[u8]| {
+            let mut frame = Vec::with_capacity(data.len() + 5);
+            frame.push(FRAME_INPUT);
+            frame.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            frame.extend_from_slice(data);
+            let mut u = input_up.lock().unwrap_or_else(|e| e.into_inner());
+            u.write_all(&frame).and_then(|_| u.flush()).is_ok()
+        };
+        loop {
+            match stdin.read(&mut buf) {
+                Ok(0) | Err(_) => {
+                    // End of input (e.g. piped): like Ctrl-D in a terminal. The
+                    // connection stays open – closing it hangs up the shell.
+                    send(&[0x04]);
+                    break;
+                }
+                Ok(n) => {
+                    if !send(&buf[..n]) {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    // Window size → device.
+    if tty {
+        let size_up = up.clone();
+        let size_done = done.clone();
+        std::thread::spawn(move || {
+            let mut last = (cols, rows);
+            while !size_done.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(250));
+                let Ok(now) = ratatui::crossterm::terminal::size() else { continue };
+                if now != last {
+                    last = now;
+                    let mut frame = vec![FRAME_RESIZE];
+                    frame.extend_from_slice(&now.0.to_be_bytes());
+                    frame.extend_from_slice(&now.1.to_be_bytes());
+                    let mut u = size_up.lock().unwrap_or_else(|e| e.into_inner());
+                    if u.write_all(&frame).and_then(|_| u.flush()).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+    }
+    // Device → screen.
+    let _ = pump(&mut down, std::io::stdout().lock());
+    done.store(true, Ordering::SeqCst);
+    drop(_raw);
+    if let Ok(u) = up.lock() {
+        let _ = u.tcp().shutdown(Shutdown::Both);
     }
     Ok(())
 }

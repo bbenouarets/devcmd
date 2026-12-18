@@ -18,7 +18,18 @@ const OLD_LABEL: &str = "dev.devcmd.sync";
 const OLD_TASK: &str = "devcmd-sync";
 
 fn exe() -> Result<PathBuf> {
-    std::env::current_exe().context("cannot determine the devcmd binary")
+    let exe = std::env::current_exe().context("cannot determine the devcmd binary")?;
+    // Homebrew: use the stable link, not the versioned Cellar path that
+    // `brew upgrade` removes.
+    let real = fs::canonicalize(&exe).unwrap_or_else(|_| exe.clone());
+    let s = real.to_string_lossy();
+    if let Some(i) = s.find("/Cellar/") {
+        let link = PathBuf::from(&s[..i]).join("bin").join("devcmd");
+        if link.exists() {
+            return Ok(link);
+        }
+    }
+    Ok(exe)
 }
 
 fn run(cmd: &str, args: &[&str]) -> Result<()> {

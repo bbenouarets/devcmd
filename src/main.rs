@@ -2,6 +2,7 @@ mod build;
 mod config;
 mod discovery;
 mod git;
+mod handoff;
 mod notify;
 mod peers;
 mod server;
@@ -9,6 +10,7 @@ mod sync;
 mod tls;
 mod tui;
 mod tunnel;
+mod update;
 mod util;
 
 use std::io::{BufRead, Write};
@@ -25,9 +27,9 @@ use config::{Config, KnownServer};
 #[command(
     name = "devcmd",
     version,
-    about = "Developer toolbox: git between your devices, Obsidian vault sync and a git TUI",
+    about = "Git, sync, builds, Docker and shells across your own devices – plus a git TUI",
     long_about = None,
-    after_help = "Getting started:\n  devcmd pair            on the first device: shows a 6-digit code\n  devcmd pair <code>     on the second device: links both for good\n  devcmd share           publish the current repository on this device\n  devcmd clone <device>/<repo>\n  devcmd vault add <folder>\n  devcmd build --on <device>   build Go/Rust/C# there (after `devcmd allow builds` on it)\n  devcmd docker connect <device>   use its Docker engine (after `devcmd allow docker` on it)\n\nEvery installation is server and client; a small background service keeps\neverything reachable and in sync."
+    after_help = "Getting started:\n  devcmd pair            on the first device: shows a 6-digit code\n  devcmd pair <code>     on the second device: links both for good\n  devcmd share           publish the current repository on this device\n  devcmd clone <device>/<repo>\n  devcmd vault add <folder>\n  devcmd build --on <device>   build Go/Rust/C# there (after `devcmd allow builds` on it)\n  devcmd docker connect <device>   use its Docker engine (after `devcmd allow docker` on it)\n  devcmd handoff <device>      continue this work there (`devcmd pickup` on it)\n  devcmd shell --on <device>   a shell there (after `devcmd allow shell` on it)\n  devcmd update --all          update this and the paired devices\n\nEvery installation is server and client; a small background service keeps\neverything reachable and in sync."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -93,6 +95,45 @@ enum Cmd {
     /// Let paired devices build on this device (off by default)
     #[command(subcommand)]
     Builder(BuilderCmd),
+    /// Open a shell on a paired device (no SSH needed): devcmd shell --on <device> [-- command]
+    Shell {
+        /// Device to open the shell on (default: the only one sharing a shell)
+        #[arg(long)]
+        on: Option<String>,
+        /// Run this command instead of an interactive shell
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
+    /// Continue working on another device: sends branch, staged and unstaged
+    /// changes and new files of this repository (this working tree stays as it is)
+    Handoff {
+        /// Device to continue on
+        device: String,
+    },
+    /// Take over a handoff from another device (inside the repository, or
+    /// anywhere to clone it)
+    Pickup {
+        /// Repository or device name (if several handoffs are waiting)
+        name: Option<String>,
+        /// Where to clone the repository if it is not here yet
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Use this branch name instead of the sender's
+        #[arg(long = "as", value_name = "BRANCH")]
+        as_branch: Option<String>,
+        /// Only list waiting handoffs
+        #[arg(long)]
+        list: bool,
+    },
+    /// Update devcmd to the latest release (and with --all the paired devices too)
+    Update {
+        /// Only check for a new version
+        #[arg(long)]
+        check: bool,
+        /// Also update all paired devices that are online
+        #[arg(long)]
+        all: bool,
+    },
     /// Reach ports of a paired device as localhost: devcmd forward 5432 8080:80
     Forward {
         /// Device whose ports to reach (default: the only one sharing ports)
@@ -116,10 +157,10 @@ enum Cmd {
         #[arg(required = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Let paired devices use builds, Docker or ports of this device
+    /// Let paired devices use builds, Docker, ports or a shell on this device
     /// (without argument: show what is shared)
     Allow { what: Option<Share> },
-    /// Stop sharing builds, Docker or ports with paired devices
+    /// Stop sharing builds, Docker, ports or the shell with paired devices
     Deny { what: Share },
     /// Keep folders such as Obsidian vaults in sync across devices
     #[command(subcommand)]
@@ -189,6 +230,8 @@ enum Share {
     Docker,
     /// services listening on localhost here
     Ports,
+    /// interactive shells (devcmd shell)
+    Shell,
 }
 
 #[derive(Subcommand)]
@@ -369,6 +412,15 @@ fn real_main() -> Result<()> {
         }
         Some(Cmd::Builder(cmd)) => builder(cmd),
         Some(Cmd::Forward { on, ports }) => tunnel::forward(on, ports),
+        Some(Cmd::Shell { on, command }) => tunnel::shell(on, command),
+        Some(Cmd::Handoff { device }) => handoff::send(&device),
+        Some(Cmd::Pickup { list: true, .. }) => handoff::list(),
+        Some(Cmd::Pickup { name, dir, as_branch, list: false }) => {
+            // The handoff is fetched through this device's server.
+            let _srv = local_server(&mut Config::load()?, None, false)?;
+            handoff::pickup(handoff::PickupOpts { name, dir, as_branch })
+        }
+        Some(Cmd::Update { check, all }) => update::run(update::Opts { check, all }),
         Some(Cmd::Docker(cmd)) => match cmd {
             DockerCmd::Connect { device } => tunnel::docker_connect(device),
             DockerCmd::Disconnect { device } => tunnel::docker_disconnect(&device),
@@ -485,6 +537,7 @@ fn devices() -> Result<()> {
             Ok((200, body)) => {
                 let info = serde_json::from_str::<server::ServerInfo>(&body).ok();
                 let n = info.as_ref().map(|i| i.repos.len()).unwrap_or(0);
+                let version = info.as_ref().map(|i| i.version.clone());
                 let mut builds = match info.as_ref().and_then(|i| i.build.clone()) {
                     Some(b) if b.accept => format!(" · builds {} ({})", b.platform(), if b.tools.is_empty() { "no toolchains".into() } else { b.tools.join(", ") }),
                     _ => String::new(),
@@ -496,6 +549,12 @@ fn devices() -> Result<()> {
                     if a.ports {
                         builds.push_str(" · ports");
                     }
+                    if a.shell {
+                        builds.push_str(" · shell");
+                    }
+                }
+                if let Some(v) = version.filter(|v| update::newer(update::VERSION, v)) {
+                    builds.push_str(&format!(" · \x1b[33mdevcmd {v} (update: devcmd update --all)\x1b[0m"));
                 }
                 println!("  \x1b[32m●\x1b[0m {:<20} {:<22} online · {n} repositories{builds}", p.name, p.addr);
             }
@@ -541,6 +600,7 @@ fn share_access(what: Option<Share>, on: bool) -> Result<()> {
             Share::Builds => cfg.build.accept = on,
             Share::Docker => cfg.docker.accept = on,
             Share::Ports => cfg.ports.accept = on,
+            Share::Shell => cfg.shell.accept = on,
         }
         cfg.save()?;
     }
@@ -553,10 +613,13 @@ fn share_access(what: Option<Share>, on: bool) -> Result<()> {
     row("builds", a.builds, "build, test, run and remote commands (runs their code here)");
     row("docker", a.docker, if a.docker_engine { "the Docker engine (equals root access here)" } else { "the Docker engine – none running here" });
     row("ports", a.ports, "services listening on localhost here");
+    row("shell", a.shell, "a shell as your user here (devcmd shell)");
     if what.is_none() {
-        println!("\nChange with: devcmd allow <builds|docker|ports>, devcmd deny <…>");
+        println!("\nChange with: devcmd allow <builds|docker|ports|shell>, devcmd deny <…>");
     } else if on && what == Some(Share::Docker) {
         println!("\nOn a paired device:  devcmd docker connect {}", util::slug(&cfg.device_name()));
+    } else if on && what == Some(Share::Shell) {
+        println!("\nOn a paired device:  devcmd shell --on {}", util::slug(&cfg.device_name()));
     } else if on && what == Some(Share::Ports) {
         println!("\nOn a paired device:  devcmd forward --on {} <port>", util::slug(&cfg.device_name()));
     }

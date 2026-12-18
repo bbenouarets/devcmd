@@ -26,6 +26,8 @@ pub struct Config {
     pub docker: DockerConfig,
     /// Port forwarding to services of this device.
     pub ports: PortsConfig,
+    /// Interactive shells for paired devices (`devcmd shell`).
+    pub shell: ShellConfig,
     /// Devices linked with `devcmd pair`.
     #[serde(rename = "peer")]
     pub peers: Vec<Peer>,
@@ -110,6 +112,13 @@ pub struct DockerConfig {
     /// Paired devices whose Docker engine the service makes available locally
     /// (`devcmd docker connect <device>`).
     pub connect: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShellConfig {
+    /// Paired devices may open a shell here (`devcmd allow shell`).
+    pub accept: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

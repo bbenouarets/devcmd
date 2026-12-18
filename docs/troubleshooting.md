@@ -42,6 +42,26 @@ Run `devcmd allow builds|docker|ports` on the other device.
 **"no Docker engine is running there"**
 Start Docker on the other device.
 
+## Handoff, shell and updates
+
+**"no handoff for this repository"**
+`devcmd pickup --list` shows what is waiting; name it: `devcmd pickup <name>`. Outside a repository, `pickup` clones instead.
+
+**"could not fetch the handoff"**
+The sending device must be online with devcmd running (the background service).
+
+**"branch … here has commits the handoff does not have"**
+Pick up into a new branch: `devcmd pickup --as <branch>-handoff`.
+
+**"does not share a shell"**
+Run `devcmd allow shell` on the other device.
+
+**"its devcmd is too old to update remotely"**
+Versions before 0.2.0 cannot be updated from another device. Update it once there (`scripts/update.sh` or the install script); after that `devcmd update --all` works.
+
+**"devcmd was installed with Homebrew"**
+Use `brew upgrade devcmd`.
+
 ## Vault sync
 
 **Changes do not arrive.**

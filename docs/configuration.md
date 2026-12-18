@@ -5,7 +5,7 @@
 | | Linux | macOS |
 | --- | --- | --- |
 | Configuration (`config.toml`, `peers.gitconfig`, certificate) | `~/.config/devcmd/` | `~/Library/Application Support/devcmd/` |
-| Data (repositories, vault repositories, build workspaces) | `~/.local/share/devcmd/` | `~/Library/Application Support/devcmd/` |
+| Data (repositories, vault repositories, build workspaces, waiting handoffs) | `~/.local/share/devcmd/` | `~/Library/Application Support/devcmd/` |
 | Docker sockets | `$XDG_RUNTIME_DIR/devcmd/` | `~/.devcmd/run/` |
 | Service logs | `journalctl --user -u devcmd` | `~/Library/Logs/devcmd.log` |
 
@@ -41,6 +41,9 @@ connect = []       # connected engines of paired devices (devcmd docker connect)
 
 [ports]
 accept = false     # localhost services for paired devices (devcmd allow ports)
+
+[shell]
+accept = false     # shells for paired devices (devcmd allow shell)
 ```
 
 On top of that come `[[peer]]` entries (paired devices with address, tokens and certificate fingerprint `fp`) and `[[vault]]` entries. devcmd manages them through `pair`/`unpair` and `vault add`/`remove`.

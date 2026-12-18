@@ -12,6 +12,9 @@ description: Use devcmd (github.com/bbenouarets/devcmd), a single-binary CLI, to
 - It keeps Obsidian vaults in sync.
 - It runs remote builds.
 - It lets one device use another device's Docker engine and ports, while Docker itself stays private.
+- It hands off work in progress (branch + uncommitted changes) to another device.
+- It opens shells on another device without SSH.
+- It updates itself from GitHub releases.
 - It includes a git TUI.
 
 A background service is set up automatically the first time a command runs. That service runs the server, keeps the vaults in sync, and finds paired devices again after an IP change.
@@ -30,7 +33,9 @@ Full documentation: https://github.com/bbenouarets/devcmd/tree/main/docs
 - **`devcmd pair` without a code blocks for up to 5 minutes.** It waits for the other device. Start it in the background and read the code from its output. To join, run `devcmd pair <code>` on the other device.
 - **Running `devcmd vault resolve` without a flag is interactive.** Pass a flag: `devcmd vault resolve <id> --current|--other|--both`.
 - **The first `devcmd` command on a machine installs a user service** (systemd user unit `devcmd.service` on Linux, LaunchAgent `dev.devcmd` on macOS). That is intended on the user's own machines. In tests and sandboxes, set `DEVCMD_NO_SERVICE=1` to prevent it.
-- **Do not grant access without the user's say-so.** That covers `devcmd allow builds|docker|ports` and `devcmd builder on`. Builds let paired devices run code here. Docker access equals root. Ports expose services that are bound to localhost.
+- **Do not grant access without the user's say-so.** That covers `devcmd allow builds|docker|ports|shell` and `devcmd builder on`. Builds let paired devices run code here. Docker access equals root. Ports expose services that are bound to localhost. A shell can do anything the user can.
+- **`devcmd shell` without a command is interactive.** Agents should pass a command: `devcmd shell --on <device> -- '<command>'` (or pipe commands in). The remote exit code is not passed on – print it yourself if needed (`cmd; echo rc=$?`).
+- **`devcmd update --all` updates other devices too.** Only run it when the user asked to update their devices.
 - **`devcmd forward` and `devcmd docker proxy` run until they are stopped.** Start them in the background and stop them when you are done.
 - **Do not print or copy tokens.** The tokens in the config file are secrets.
 
@@ -52,6 +57,17 @@ devcmd repos [<device>]                                      # list repos of a d
 devcmd clone <device>/<repo> [dir]
 ```
 Remotes use `devcmd://<device>/<repo>.git`, not an IP. Linked repos include `peers.gitconfig` in the devcmd config dir, which maps those URLs to `http://127.0.0.1:<port>/~peer/<device>/` and adds a credential helper. The local devcmd server forwards those requests over TLS to the device; commands like `clone`/`share --to` start a temporary server when the service is not running. Because of that, plain `git pull` and `git push` work. Do not replace these remote URLs with IP addresses.
+
+### Handoff and remote shell
+```sh
+devcmd handoff <device>             # send branch + staged/unstaged/untracked changes; this tree stays unchanged
+devcmd pickup --list                # on the other device: waiting handoffs
+devcmd pickup [name] [--dir DIR] [--as BRANCH]   # inside the repo: restore; elsewhere: clone + restore
+devcmd allow shell                  # on the device to reach (opt-in)
+devcmd shell [--on <device>] [-- '<command>']
+```
+- **Pickup needs a clean working tree** (tracked files) and stops if the local branch has commits the handoff lacks – then use `--as <new-branch>`.
+- **Handoff does not carry** ignored files, stashes or other branches.
 
 ### Vault and folder sync
 ```sh
@@ -98,6 +114,12 @@ devcmd forward [--on <device>] 5432 8080:80   # localhost:LOCAL -> that device's
 - **Tunnel errors:** they show up as Docker errors that start with `devcmd:`, for example "does not share Docker", "no Docker engine is running there" or "not paired".
 - **Encryption:** all traffic between devices uses TLS on port 9420. Each device pins the certificate fingerprint of its peers at pairing; the pairing code is checked with SPAKE2 and never sent. A "presented a different certificate" error means interception or a reinstall on the other side: ask the user before pairing again. Devices shown as "paired before encryption – pair again" need the new version on both sides and a new `devcmd pair`.
 
+### Updates
+```sh
+devcmd update [--check] [--all]     # latest GitHub release; --all also paired devices (they fetch it themselves)
+```
+Homebrew installs: `brew upgrade devcmd`. Source checkouts: `scripts/update.sh`.
+
 ### Service
 ```sh
 devcmd service status | install | uninstall | run
@@ -124,7 +146,8 @@ Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] aut
 - **"not paired" or "refuses access".** Pair again with `devcmd pair`.
 - **"runs an older devcmd" or 404 on builds.** Update the other device, then run `devcmd service install` there.
 - **"<tool> is not installed on X".** Install go, cargo or dotnet on the build device. `devcmd builder status` there shows which toolchains it found.
-- **Updating devcmd from source:** run `scripts/update.sh` in the checkout. It does a git pull, builds, installs and restarts the service.
+- **Updating devcmd:** `devcmd update` (release binary), `brew upgrade devcmd`, or `scripts/update.sh` in a source checkout.
+- **"too old to update remotely"** on `update --all`: that device runs a version before 0.2.0; it has to be updated there once.
 
 ## Working on devcmd itself (Rust)
 
@@ -137,7 +160,9 @@ Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] aut
   - `tls.rs`: certificate, TLS front, pinned client connections
   - `peers.rs`: SPAKE2 pairing, `devcmd://`
   - `build.rs`: remote builds
-  - `tunnel.rs`: remote Docker and port forwarding (two-connection tunnel: `/api/tunnel/open` + `/api/tunnel/up`)
+  - `tunnel.rs`: remote Docker, port forwarding and the remote shell (two-connection tunnel: `/api/tunnel/open` + `/api/tunnel/up`)
+  - `handoff.rs`: handoff/pickup
+  - `update.rs`: self-update and `/api/update`
   - `discovery.rs`: mDNS
   - `sync/`: vault sync and the service
   - `tui/`: the TUI

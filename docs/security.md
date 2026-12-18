@@ -10,7 +10,8 @@ devcmd is made for your own devices – also on networks you do not fully trust 
 | Identity | Each device has its own certificate, **pinned** at pairing (SHA-256 fingerprint) |
 | Pairing | SPAKE2 with the 6-digit code, bound to both certificates; the code never leaves the device |
 | Access | A separate token per device pair; `unpair` revokes it |
-| Sharing | Builds, Docker and ports are **off** by default and only enabled with `devcmd allow` |
+| Sharing | Builds, Docker, ports and the shell are **off** by default and only enabled with `devcmd allow` |
+| Updates | Release binaries are verified against their SHA-256 checksums; paired devices can only trigger an update to the latest official release |
 | Plain HTTP | Only from the device itself (loopback); everyone else gets `426 Upgrade Required` |
 
 ## Certificate and pinning
@@ -55,6 +56,7 @@ An active attacker gets at most 5 attempts per code (a 5 in 1,000,000 chance); t
 | `builds` | Send project files and run build/test/run commands or any command (`remote`) as your user | `devcmd allow builds` |
 | `docker` | Use the Docker engine fully – **equivalent to root access** on the device | `devcmd allow docker` |
 | `ports` | Reach services listening on this device's `localhost` | `devcmd allow ports` |
+| `shell` | Open a shell as your user ([`devcmd shell`](shell.md)) | `devcmd allow shell` |
 
 `devcmd allow` without an argument shows what is shared; `devcmd deny <share>` takes it back. Sharing applies to all paired devices – only enable it if all paired devices are your own.
 

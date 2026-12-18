@@ -496,6 +496,10 @@ pub fn daemon(serve: bool) -> Result<()> {
     // same time a client: its vaults sync with this or any paired device.
     let device_id = cfg.ensure_device_id()?;
     let _ = crate::peers::write_gitconfig(&cfg);
+    // Run by the service manager: after a remote update, exit to restart.
+    if !serve && crate::sync::service::installed() {
+        crate::update::RESTART_ON_UPDATE.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
     let mut server: Option<crate::server::ServerHandle> = None;
     let mut server_retry: Option<Instant> = None;
     let update_server = |cfg: &mut Config, server: &mut Option<crate::server::ServerHandle>, retry: &mut Option<Instant>| {

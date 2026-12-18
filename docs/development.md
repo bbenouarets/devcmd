@@ -24,7 +24,9 @@ DEVCMD_SNAPSHOT=/path/to/repo DEVCMD_KEYS="2,3,?" cargo test render_tabs -- --ig
 | `src/peers.rs` | SPAKE2 pairing, paired devices, `devcmd://` remotes, `peers.gitconfig` |
 | `src/discovery.rs` | mDNS (`_devcmd._tcp`) |
 | `src/build.rs` | Remote builds: file sync, jobs, output stream, artifacts |
-| `src/tunnel.rs` | Tunnels for remote Docker and port forwarding |
+| `src/tunnel.rs` | Tunnels for remote Docker, port forwarding and the remote shell (PTY) |
+| `src/handoff.rs` | `handoff` / `pickup`: snapshot commits, `handoff/<repo>.git`, restore |
+| `src/update.rs` | Self-update from GitHub releases, remote update of paired devices |
 | `src/sync/` | Vault sync: `mod.rs` engine & service, `merge.rs` conflict resolution, `conflicts.rs` conflict CLI, `service.rs` background service |
 | `src/git.rs` | git CLI wrapper |
 | `src/config.rs` | `config.toml` |
@@ -43,6 +45,9 @@ Device B ──TLS──▶ :9420  TLS front (tokio-rustls) ──▶ 127.0.0.1:
 - **Pairing:** `POST /api/pair/start` (SPAKE2 message) → `POST /api/pair/finish` (HMAC confirmation over both fingerprints, tokens).
 - **Git:** smart HTTP under `/<repo>.git/…`; locally under `/~peer/<slug>/…`, forwarded to the device.
 - **Builds:** `/api/build/{sync,upload,run,artifacts}`. Sync via an FNV manifest, output as a frame stream (`u8 kind, u32 length, data`) with heartbeat.
+- **Handoff:** `POST /api/handoff` (snapshot metadata); the snapshot itself is fetched with git from `handoff/<repo>.git` on the sender.
+- **Updates:** `POST /api/update` – the device updates itself to the latest release and exits; the service manager restarts it.
+- **Shell:** tunnel kind `shell`; the upload stream carries frames (`0, u32 length, input` and `1, u16 cols, u16 rows`).
 - **Tunnels:** two connections – `POST /api/tunnel/open?kind=docker|tcp&port=N` (down) and `POST /api/tunnel/up?id=…` (up, `Connection: Upgrade`), with half-close.
 
 ## Testing in isolation
@@ -63,6 +68,12 @@ dev b pair <code> --host 127.0.0.1:19700
 ```
 
 Keep `DEVCMD_RUNTIME_DIR` short – Unix socket paths are limited to about 100 bytes.
+
+## Releases
+
+1. Bump `version` in `Cargo.toml` (and `Cargo.lock` with `cargo build`), commit.
+2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
+3. The `Release` workflow builds macOS (arm64, x86_64) and Linux (x86_64, arm64), publishes the archives with `SHA256SUMS`, and commits the updated Homebrew formula (`Formula/devcmd.rb`) to `main`.
 
 ## Contributing
 

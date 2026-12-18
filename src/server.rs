@@ -304,6 +304,22 @@ fn handle(ctx: &Ctx, mut req: Request) {
             let password = basic_password(&req);
             crate::tunnel::serve(req, p, &query, ctx.opts.token.as_deref(), password, &|m| ctx.logger.log(m))
         }
+        (Method::Post, "/api/update" | "/api/handoff") if ctx.opts.peers => {
+            let password = basic_password(&req);
+            match crate::build::requester(ctx.opts.token.as_deref(), password.as_deref()).filter(|c| c != "local") {
+                None => req.respond(Response::from_string("only for paired devices\n").with_status_code(403)).map_err(Into::into),
+                Some(peer) => {
+                    let mut body = String::new();
+                    let _ = req.as_reader().take(64 * 1024).read_to_string(&mut body);
+                    let (code, text) = if path == "/api/update" {
+                        crate::update::handle_remote(&|m| ctx.logger.log(m))
+                    } else {
+                        crate::handoff::handle(&body, &peer, &|m| ctx.logger.log(m))
+                    };
+                    req.respond(Response::from_string(text).with_status_code(code)).map_err(Into::into)
+                }
+            }
+        }
         (_, p) if ctx.opts.peers && p.starts_with("/api/build/") => {
             let password = basic_password(&req);
             crate::build::serve(req, p, &query, ctx.opts.token.as_deref(), password, &|m| ctx.logger.log(m))
@@ -529,7 +545,7 @@ pub fn list_repos(root: &Path) -> Vec<RepoInfo> {
             let fname = e.file_name().to_string_lossy().to_string();
             if fname.ends_with(".git") {
                 repos.push(repo_info(&p, format!("{prefix}{fname}")));
-            } else if prefix.is_empty() {
+            } else if prefix.is_empty() && fname != "handoff" {
                 groups.push(p);
             }
         }
