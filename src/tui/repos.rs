@@ -485,7 +485,9 @@ mod tests {
         press(&mut app, '#');
         app.repo_list.pane.select(other);
         app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert_eq!(app.repo.as_deref(), Some(tmp.join("other").as_path()));
+        // Compared resolved: on macOS the temporary folder is also /private/var/….
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        assert_eq!(app.repo.as_deref().map(canon), Some(canon(&tmp.join("other"))));
         assert_eq!(app.tab, Tab::Status);
         assert_eq!(app.status.files.len(), 1);
         let _ = std::fs::remove_dir_all(&tmp);
