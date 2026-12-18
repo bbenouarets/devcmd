@@ -4,6 +4,9 @@ mod app;
 pub(crate) mod devtabs;
 mod editor;
 mod highlight;
+mod keys;
+mod notes;
+mod palette;
 mod theme;
 mod ui;
 
@@ -60,7 +63,7 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
         if event::poll(timeout)? {
             match event::read()? {
                 Event::Key(k) => {
-                    app.on_key(k);
+                    app.on_user_key(k);
                     dirty = true;
                 }
                 Event::Mouse(m) => {
@@ -413,6 +416,52 @@ mod flows {
         term.draw(|f| super::ui::draw(f, &mut app)).unwrap();
         app.on_mouse(MouseEvent { kind: MouseEventKind::ScrollDown, column: 5, row: 8, modifiers: KeyModifiers::NONE });
         assert_eq!(app.status_pane.selected(), 3);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn palette_and_notifications() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::crossterm::event::KeyModifiers;
+        let base = std::env::temp_dir().join(format!("devcmd-palette-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        git(&base, &["init", "-q", "-b", "main"]);
+        let mut app = App::new(base.clone());
+        let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        let key = |app: &mut App, c: char| app.on_user_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        let screen = |term: &Terminal<TestBackend>| term.backend().buffer().content.iter().map(|c| c.symbol()).collect::<String>();
+
+        // ctrl+p opens the palette; typing filters, ⏎ runs the best match.
+        app.on_user_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        assert!(app.palette.is_some());
+        for c in "go dock".chars() {
+            key(&mut app, c);
+        }
+        term.draw(|f| super::ui::draw(f, &mut app)).unwrap();
+        assert!(screen(&term).contains("Command palette"));
+        assert!(screen(&term).contains("Go to Docker"));
+        app.on_user_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.palette.is_none());
+        assert_eq!(app.tab, Tab::Docker);
+
+        // Tab actions switch to their tab and press the key there.
+        key(&mut app, ':');
+        assert!(app.palette.as_ref().unwrap().items.iter().any(|a| a.label == "Status: commit"));
+        app.on_user_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.palette.is_none());
+
+        // Errors are unread until the notification center was opened.
+        app.toast(Level::Error, "push failed");
+        assert_eq!(app.notes.unread, 1);
+        term.draw(|f| super::ui::draw(f, &mut app)).unwrap();
+        assert!(screen(&term).contains("● 1"));
+        key(&mut app, 'N');
+        assert_eq!(app.notes.unread, 0);
+        term.draw(|f| super::ui::draw(f, &mut app)).unwrap();
+        assert!(screen(&term).contains("Notifications"));
+        assert!(screen(&term).contains("push failed"));
         let _ = std::fs::remove_dir_all(&base);
     }
 }

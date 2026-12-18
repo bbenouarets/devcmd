@@ -388,6 +388,12 @@ pub struct App {
     dev_forced: bool,
 
     pub modal: Option<Modal>,
+    /// Command palette (`:` / ctrl+p), see palette.rs.
+    pub palette: Option<super::palette::Palette>,
+    /// Notification center (`N`), see notes.rs.
+    pub notes: super::notes::Notes,
+    /// `[tui.keys]`, see keys.rs.
+    pub keymap: super::keys::KeyMap,
     pub help: bool,
     pub toast: Option<Toast>,
     pub jobs: Vec<String>,
@@ -475,6 +481,9 @@ impl App {
             clean_scanned: false,
             dev_forced: false,
             modal: None,
+            palette: None,
+            notes: Default::default(),
+            keymap: Default::default(),
             help: false,
             toast: None,
             jobs: Vec::new(),
@@ -490,6 +499,7 @@ impl App {
             pending: None,
             quit: false,
         };
+        app.apply_tui_config();
         app.refresh_all();
         app.probe_local_server();
         app.rebuild_servers();
@@ -1055,7 +1065,9 @@ impl App {
 
     pub fn toast(&mut self, level: Level, text: impl Into<String>) {
         let secs = if level == Level::Error { 8 } else { 4 };
-        self.toast = Some(Toast { text: text.into(), level, until: Instant::now() + Duration::from_secs(secs) });
+        let text = text.into();
+        self.notes.push(level, &text);
+        self.toast = Some(Toast { text, level, until: Instant::now() + Duration::from_secs(secs) });
     }
 
     fn report(&mut self, res: Result<String>, ok: &str) {
@@ -1073,6 +1085,7 @@ impl App {
 
     fn show_error(&mut self, text: &str) {
         if text.lines().count() > 2 {
+            self.notes.push(Level::Error, text.lines().find(|l| !l.trim().is_empty()).unwrap_or(text));
             self.modal = Some(Modal::Output {
                 title: "git output".into(),
                 lines: text.lines().map(|l| Line::raw(l.to_string())).collect(),
@@ -1085,7 +1098,7 @@ impl App {
 
     /// Called regularly from the event loop. Returns true if a redraw is needed.
     pub fn tick(&mut self) -> bool {
-        let mut dirty = false;
+        let mut dirty = self.notes.poll();
         while let Ok((label, result)) = self.rx.try_recv() {
             if let Some(i) = self.jobs.iter().position(|j| *j == label) {
                 self.jobs.remove(i);
@@ -1272,8 +1285,18 @@ impl App {
 
     // ------------------------------------------------------------ input
 
+    /// A key from the terminal: custom bindings (`[tui.keys]`) apply.
+    pub fn on_user_key(&mut self, key: KeyEvent) {
+        let key = if self.modal.is_none() && self.palette.is_none() && !self.help { self.keymap.translate(key) } else { key };
+        self.on_key(key);
+    }
+
     pub fn on_key(&mut self, key: KeyEvent) {
         if key.kind == KeyEventKind::Release {
+            return;
+        }
+        if self.palette.is_some() {
+            self.palette_key(key);
             return;
         }
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && self.modal.is_none() {
@@ -1287,6 +1310,12 @@ impl App {
         if self.help {
             self.help = false;
             return;
+        }
+        match key.code {
+            KeyCode::Char(':') => return self.open_palette(),
+            KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => return self.open_palette(),
+            KeyCode::Char('N') => return self.open_notifications(),
+            _ => {}
         }
         if self.global_key(key) {
             return;

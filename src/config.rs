@@ -41,6 +41,9 @@ pub struct Config {
     pub cache: CacheConfig,
     /// `.env` files of projects kept in sync with paired devices (`devcmd env`).
     pub env: EnvConfig,
+    /// Look and keys of the terminal interface (`[tui]`).
+    #[serde(skip_serializing_if = "TuiConfig::is_default")]
+    pub tui: TuiConfig,
     /// Devices linked with `devcmd pair`.
     #[serde(rename = "peer")]
     pub peers: Vec<Peer>,
@@ -311,6 +314,27 @@ pub struct CleanConfig {
     /// Also clear tool caches when the disk runs low (`devcmd clean --auto on --caches`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub caches: bool,
+}
+
+/// `[tui]`: theme, colour overrides and key bindings of the TUI.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TuiConfig {
+    /// `default`, `light`, `high-contrast` or `terminal` (the terminal's own ANSI colours).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub theme: String,
+    /// Single colours on top of the theme, e.g. `accent = "#ff8800"` or `text = "white"`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub colors: BTreeMap<String, String>,
+    /// Extra keys for global actions and tabs, e.g. `quit = "ctrl+q"`, `palette = "ctrl+k"`, `docker = "D"`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub keys: BTreeMap<String, String>,
+}
+
+impl TuiConfig {
+    pub fn is_default(&self) -> bool {
+        *self == TuiConfig::default()
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

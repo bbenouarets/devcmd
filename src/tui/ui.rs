@@ -65,6 +65,13 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             draw_help(f, app);
         }
     }
+    if app.palette.is_some() {
+        let all = f.area();
+        f.buffer_mut().set_style(all, Style::new().fg(OVERLAY).add_modifier(Modifier::DIM));
+        app.hits.clear();
+        super::palette::draw(f, app);
+    }
+    theme::apply(f.buffer_mut());
 }
 
 // ---------------------------------------------------------------- chrome
@@ -159,7 +166,10 @@ fn draw_footer(f: &mut Frame, app: &mut App, area: Rect) {
     let key_style = Style::new().bg(SELECTION).fg(ACCENT).add_modifier(Modifier::BOLD);
     let mut spans = vec![Span::raw(" ")];
     let mut x = area.x + 1;
-    let right_w = 20u16;
+    let unread = app.notes.unread;
+    let badge = if unread > 0 { format!(" ● {unread} ") } else { String::new() };
+    let badge_w = badge.chars().count() as u16 + if unread > 0 { 1 } else { 0 };
+    let right_w = 20u16 + badge_w;
     for h in app.hints() {
         let w = (h.key.chars().count() + h.label.chars().count() + 3) as u16;
         if x + w > area.right().saturating_sub(right_w) {
@@ -172,16 +182,24 @@ fn draw_footer(f: &mut Frame, app: &mut App, area: Rect) {
         x += w + 3;
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
-    let right = Line::from(vec![
+    let mut right = vec![];
+    if unread > 0 {
+        right.push(Span::styled(badge, pill(PEACH)));
+        right.push(Span::raw(" "));
+    }
+    right.extend([
         Span::styled(" ? ", key_style),
         Span::styled(" help  ", subtle()),
         Span::styled(" q ", key_style),
         Span::styled(" quit ", subtle()),
     ]);
     let r = Rect::new(area.right().saturating_sub(right_w), area.y, right_w, 1);
-    f.render_widget(Paragraph::new(right).alignment(Alignment::Right), r);
-    app.hits.push((Rect::new(r.x + 2, r.y, 9, 1), Hit::Key(KeyCode::Char('?'), KeyModifiers::NONE)));
-    app.hits.push((Rect::new(r.x + 11, r.y, 9, 1), Hit::Key(KeyCode::Char('q'), KeyModifiers::NONE)));
+    f.render_widget(Paragraph::new(Line::from(right)).alignment(Alignment::Right), r);
+    if unread > 0 {
+        app.hits.push((Rect::new(r.x, r.y, badge_w, 1), Hit::Key(KeyCode::Char('N'), KeyModifiers::NONE)));
+    }
+    app.hits.push((Rect::new(r.x + badge_w + 2, r.y, 9, 1), Hit::Key(KeyCode::Char('?'), KeyModifiers::NONE)));
+    app.hits.push((Rect::new(r.x + badge_w + 11, r.y, 9, 1), Hit::Key(KeyCode::Char('q'), KeyModifiers::NONE)));
 }
 
 fn draw_toast(f: &mut Frame, app: &App, body: Rect) {
@@ -1072,6 +1090,10 @@ fn draw_help(f: &mut Frame, app: &mut App) {
         row("p", "pull --ff-only"),
         row("P", "push (sets upstream)"),
         row("R", "refresh"),
+        Line::raw(""),
+        head("Anywhere"),
+        row(": / ^p", "command palette"),
+        row("N", "notifications"),
         Line::raw(""),
         head("Mouse"),
         row("click", "select · tabs · hints"),
