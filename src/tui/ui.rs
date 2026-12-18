@@ -14,7 +14,7 @@ use super::highlight;
 use super::theme::{self, *};
 use crate::git::Section;
 
-const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+pub(super) const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     app.hits.clear();
@@ -632,11 +632,11 @@ fn draw_server(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 /// Error lines of devices that could not be asked, above a list.
-fn error_lines(errors: &[String]) -> Vec<Line<'static>> {
+pub(super) fn error_lines(errors: &[String]) -> Vec<Line<'static>> {
     errors.iter().map(|e| Line::from(vec![Span::styled("! ", bold(PEACH)), Span::styled(e.clone(), subtle())])).collect()
 }
 
-fn with_errors(area: Rect, errors: &[String]) -> (Option<Rect>, Rect) {
+pub(super) fn with_errors(area: Rect, errors: &[String]) -> (Option<Rect>, Rect) {
     if errors.is_empty() {
         return (None, area);
     }
@@ -787,6 +787,9 @@ fn draw_run(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_clean(f: &mut Frame, app: &mut App, area: Rect) {
+    if app.storage.on {
+        return super::app::storage::draw(f, app, area);
+    }
     let (list_area, detail_area) = split(area, 60);
     let focused = app.focus == Focus::List;
     let rows: Vec<(bool, String, String, u64, Option<u64>)> = app.visible_clean().iter().map(|e| (app.clean_marked.contains(&e.label), e.label.clone(), e.kind.clone(), e.size, e.age)).collect();
@@ -853,6 +856,9 @@ fn draw_sync(f: &mut Frame, app: &mut App, area: Rect) {
     let title = title_line("Vaults", Some("s sync now · service: devcmd vault install".into()), false);
     f.render_widget(Paragraph::new(lines).block(pane_block(title, false)), top);
 
+    if app.scheduled.on {
+        return super::app::schedules::draw(f, app, rest);
+    }
     let (list_area, detail_area) = split(rest, 38);
     let focused = app.focus == Focus::List;
     let items: Vec<ListItem> = app
@@ -1122,13 +1128,13 @@ fn draw_help(f: &mut Frame, app: &mut App) {
         Tab::Worktrees => &[("X", "force remove"), ("", ""), ("exit", "leave shell → back here")],
         Tab::Server => &[("C", "shared clipboard on/off"), ("m / M", "mirror the device's repos / update mirrors"), ("⏎", "show repos / clone"), ("H", "hand off this repo to the device"), ("O", "pick up a handoff here"), ("", ""), ("Pairing", ""), ("p", "show a code here"), ("j", "enter a code from there"), ("u", "unpair")],
         Tab::Docker => &[("", ""), ("Engines", ""), ("local", "docker on this device"), ("remote", "devcmd docker connect <device>"), ("", ""), ("J/K", "scroll logs")],
-        Tab::Run => &[("⏎", "focus the output"), ("r", "run the same again"), ("u", "devcmd up (.devcmd.toml)"), ("", ""), ("Debug", ""), ("d", "starts it there, writes .vscode/launch.json"), ("", "attach from VS Code: Run and Debug")],
-        Tab::Clean => &[("R", "scan again"), ("", ""), ("Automatic", ""), ("A", "every 6 h, projects untouched for 30 days"), ("", "(or the age chosen with o)")],
+        Tab::Run => &[("⏎", "focus the output"), ("r", "run the same again"), ("u", "devcmd up (.devcmd.toml)"), ("v", "dev server on a device (live sync)"), ("o", "open its forwarded URL"), ("a", "project actions: hooks, env, stash, cache"), ("", ""), ("Debug", ""), ("d", "starts it there, writes .vscode/launch.json"), ("", "attach from VS Code: Run and Debug")],
+        Tab::Clean => &[("R", "scan again"), ("s", "storage: what fills the disk"), ("d", "storage of another device (read-only)"), ("", ""), ("Automatic", ""), ("A", "every 6 h, projects untouched for 30 days"), ("", "(or the age chosen with o)")],
         Tab::Ports => &[("", ""), ("Remote ports", ""), ("⏎", "forward + open in browser"), ("f", "forward / stop forwarding"), ("", ""), ("share", "devcmd allow ports (there)")],
         Tab::Monitor => &[("", ""), ("All devices", ""), ("first row", "warnings + top processes of every device"), ("", "refreshes every 10 s while open")],
         Tab::Security => &[("", ""), ("Audit log", ""), ("/", "filter by text (⏎ keeps, esc clears)"), ("w", "only shell, docker, builds …"), ("a", "selected device / all devices")],
         Tab::Repos => &[("", ""), ("Bulk", ""), ("f / p", "fetch / pull the marked repos (else all)"), ("", "pull skips repos with local changes")],
-        Tab::Sync => &[("⏎", "merge in editor"), ("J/K", "scroll diff"), ("", ""), ("Versions", ""), ("current", "version in the vault now"), ("other", "version set aside"), ("both", "other saved next to the note")],
+        Tab::Sync => &[("v", "scheduled jobs and mirrors"), ("p", "pause/resume a job"), ("⏎", "merge in editor / run job now"), ("J/K", "scroll diff"), ("", ""), ("Versions", ""), ("current", "version in the vault now"), ("other", "version set aside"), ("both", "other saved next to the note")],
         _ => &[],
     };
     for (k, d) in extra {

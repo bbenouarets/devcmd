@@ -712,6 +712,10 @@ enum ScheduleCmd {
     List,
     /// Remove a scheduled job
     Remove { name: String },
+    /// Keep a job, but let the service skip it
+    Pause { name: String },
+    /// Run a paused job on its schedule again
+    Resume { name: String },
     /// Run a scheduled job now
     Run { name: String },
     /// Output of the last run
@@ -1155,6 +1159,8 @@ fn real_main() -> Result<()> {
             ScheduleCmd::Add { name, every, at, dir, args } => schedule::Action::Add { name, every, at, dir, args },
             ScheduleCmd::List => schedule::Action::List,
             ScheduleCmd::Remove { name } => schedule::Action::Remove { name },
+            ScheduleCmd::Pause { name } => schedule::Action::Pause { name, paused: true },
+            ScheduleCmd::Resume { name } => schedule::Action::Pause { name, paused: false },
             ScheduleCmd::Run { name } => schedule::Action::Run { name },
             ScheduleCmd::Log { name } => schedule::Action::Log { name },
         }),

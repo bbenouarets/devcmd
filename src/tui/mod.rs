@@ -467,4 +467,65 @@ mod flows {
         assert!(screen(&term).contains("push failed"));
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn storage_jobs_actions_render() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::crossterm::event::KeyModifiers;
+        let base = std::env::temp_dir().join(format!("devcmd-views-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mut app = App::new(base.clone());
+        let mut term = Terminal::new(TestBackend::new(140, 30)).unwrap();
+        let screen = |term: &Terminal<TestBackend>| term.backend().buffer().content().iter().map(|c| c.symbol()).collect::<String>();
+
+        // Storage view with a report (no real scan).
+        app.tab = Tab::Clean;
+        app.clean_scanned = true;
+        app.storage.on = true;
+        app.storage.report = Some(crate::space::Report {
+            disk_total: 100_000_000_000,
+            disk_free: 20_000_000_000,
+            items: vec![
+                crate::space::Item { key: "npm".into(), name: "npm cache".into(), group: "Developer tools".into(), size: 3_000_000_000, safe: true, ..Default::default() },
+                crate::space::Item { key: "vm".into(), name: "Virtual machines".into(), group: "VMs".into(), size: 9_000_000_000, safe: false, ..Default::default() },
+            ],
+            ..Default::default()
+        });
+        app.storage.pane.set_len(app.storage.rows().len());
+        app.reload_detail(true);
+        term.draw(|f| super::ui::draw(f, &mut app)).unwrap();
+        let text = screen(&term);
+        assert!(text.contains("npm cache") && text.contains("Virtual machines") && text.contains("safe to delete"));
+        // Marking works only for safe items; the first row is the safe one.
+        app.on_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert!(app.storage.marked.contains("npm"));
+        app.on_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert!(!app.storage.marked.contains("vm"));
+        // D asks first (and is cancelled here).
+        app.on_key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Confirm { .. })));
+        app.on_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+
+        // Jobs view of the Sync tab.
+        app.tab = Tab::Sync;
+        app.scheduled.on = true;
+        app.cfg.schedules = vec![crate::config::ScheduleConfig { name: "nightly".into(), args: vec!["test".into()], every: 86_400, paused: true, ..Default::default() }];
+        app.scheduled.pane.set_len(1);
+        app.reload_detail(true);
+        term.draw(|f| super::ui::draw(f, &mut app)).unwrap();
+        let text = screen(&term);
+        assert!(text.contains("nightly") && text.contains("devcmd test") && text.contains("paused"));
+
+        // Run tab: project actions menu and dev server picker.
+        app.tab = Tab::Run;
+        app.on_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        term.draw(|f| super::ui::draw(f, &mut app)).unwrap();
+        assert!(screen(&term).contains("Hooks: install"));
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

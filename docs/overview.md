@@ -58,8 +58,11 @@ devcmd schedule add cleanup --every 1w --dir ~/src -- clean --older-than 14
 devcmd schedule list
 devcmd schedule run nightly-tests   # now
 devcmd schedule log nightly-tests   # output of the last run
+devcmd schedule pause nightly-tests # keep it, but skip it (resume: devcmd schedule resume)
 devcmd schedule remove cleanup
 ```
+
+In the TUI, the Sync tab's jobs view (`v`) lists the jobs and mirrors and runs, pauses or removes them.
 
 The background service runs the devcmd command after `--` in the folder (`--dir`, default: the current one). Intervals: `30m`, `6h`, `1d`, `1w` (at least 5 minutes); `--at` fixes the local time for daily and longer intervals. A run that was missed while the device was off is caught up within six hours. Failures arrive as a desktop notification; the output is in `schedule log`. Interactive commands (`shell`, `tui`, `forward` …) cannot be scheduled.
 

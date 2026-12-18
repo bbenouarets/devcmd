@@ -157,6 +157,9 @@ pub struct ScheduleConfig {
     /// Local time of day ("03:00") for daily and longer intervals.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
+    /// Kept, but not run by the service (`devcmd schedule pause`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
 }
 
 /// `devcmd mirror add <device> [repo]`

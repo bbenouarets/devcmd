@@ -82,7 +82,7 @@
 | `devcmd db dump\|restore\|copy [device:]container` | Database snapshots | [Data & services](data-services.md#database-snapshots) |
 | `devcmd expose <port> [--minutes N]` | A port in the LAN with a QR code | [Data & services](data-services.md#sharing-a-port-with-a-qr-code) |
 | `devcmd dashboard [--watch] [--web]` | All devices at a glance | [Overview](overview.md#dashboard) |
-| `devcmd schedule add\|list\|run\|log\|remove` | Scheduled devcmd jobs | [Overview](overview.md#scheduled-jobs) |
+| `devcmd schedule add\|list\|run\|log\|pause\|resume\|remove` | Scheduled devcmd jobs | [Overview](overview.md#scheduled-jobs) |
 | `devcmd session --to D [--session S]` | Hand over a tmux/zellij session | [Overview](overview.md#handing-over-terminal-sessions) |
 | `devcmd revoke <device>` | Lock out a lost device everywhere | [Security](security.md#locking-out-a-lost-device) |
 | `devcmd rotate [--force]` | New certificate and tokens | [Security](security.md#rotating-keys) |
