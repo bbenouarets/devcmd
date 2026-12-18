@@ -10,7 +10,6 @@ Ideas for devcmd that are not built yet. Suggestions and pull requests are welco
 ## Builds and tests
 
 - **Tests on push** – `devcmd hooks install` adds a git hook that runs the tests on the build device; the result arrives as a notification and in the TUI's Run tab – a small CI without a server.
-- **Shared build cache** – sccache, Go and Gradle caches shared between devices, so switching build devices does not mean building from scratch.
 
 ## Working across devices
 

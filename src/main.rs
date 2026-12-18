@@ -1,6 +1,7 @@
 mod appjson;
 mod bench;
 mod build;
+mod cache;
 mod clean;
 mod config;
 mod dashboard;
@@ -265,6 +266,12 @@ enum Cmd {
     /// devcmd schedule add nightly --every 1d --at 03:00 -- test --on mac
     #[command(subcommand)]
     Schedule(ScheduleCmd),
+    /// Shared build cache between paired devices (sccache, Gradle, Bazel):
+    /// devcmd cache host on (on one device), devcmd cache use <device> (on the others)
+    Cache {
+        #[command(subcommand)]
+        cmd: Option<CacheCmd>,
+    },
     /// Let paired devices build on this device (off by default)
     #[command(subcommand)]
     Builder(BuilderCmd),
@@ -529,6 +536,26 @@ enum Cmd {
     /// git credential helper (used internally by git)
     #[command(hide = true)]
     Credential { action: String },
+}
+
+#[derive(Subcommand)]
+enum CacheCmd {
+    /// Where the cache is, its size and hits
+    Status,
+    /// Keep the shared build cache on this device for all paired devices
+    Host {
+        #[arg(value_enum)]
+        on: OnOff,
+        /// Size limit: 20G (default), 500M, 1T
+        #[arg(long)]
+        max: Option<String>,
+    },
+    /// Builds here use the cache of this device (or: off)
+    Use { device: String },
+    /// Empty the cache on this device
+    Clear,
+    /// Shell lines to use the cache in your own shell (sccache, Bazel)
+    Env,
 }
 
 #[derive(Subcommand)]
@@ -908,6 +935,13 @@ fn real_main() -> Result<()> {
         ),
         Some(Cmd::App { query, arg, caches }) => appjson::run(&query, arg, caches),
         Some(Cmd::Session { to, session, lines, no_attach, kill }) => session::run(session::SessionOpts { to, session, lines, no_attach, kill }),
+        Some(Cmd::Cache { cmd }) => match cmd.unwrap_or(CacheCmd::Status) {
+            CacheCmd::Status => cache::status(),
+            CacheCmd::Host { on, max } => cache::host(matches!(on, OnOff::On), max),
+            CacheCmd::Use { device } => cache::use_host(&device),
+            CacheCmd::Clear => cache::clear(),
+            CacheCmd::Env => cache::env(),
+        },
         Some(Cmd::Schedule(c)) => schedule::run(match c {
             ScheduleCmd::Add { name, every, at, dir, args } => schedule::Action::Add { name, every, at, dir, args },
             ScheduleCmd::List => schedule::Action::List,

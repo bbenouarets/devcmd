@@ -36,6 +36,8 @@ pub struct Config {
     pub logs: LogsConfig,
     /// Automatic cleanup of build output (`devcmd clean`).
     pub clean: CleanConfig,
+    /// Shared build cache between paired devices (`devcmd cache`).
+    pub cache: CacheConfig,
     /// Devices linked with `devcmd pair`.
     #[serde(rename = "peer")]
     pub peers: Vec<Peer>,
@@ -205,6 +207,22 @@ pub struct LogsConfig {
     /// Only these paired devices (ids); empty: all paired devices.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CacheConfig {
+    /// This device keeps the shared build cache for all paired devices.
+    pub host: bool,
+    /// Size limit in GB (default 20).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_gb: Option<u32>,
+    /// The device whose cache builds here use (`devcmd cache use <device>`).
+    #[serde(rename = "use", skip_serializing_if = "Option::is_none")]
+    pub use_: Option<String>,
+    /// Credential for build tools on this machine; opens only `/cache/` on loopback.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

@@ -128,6 +128,8 @@ devcmd build [--on <device>] [-r] [--lang go|rust|csharp|swift|xcode|node|python
 devcmd test  [--on <device>] [-r] [-- tool args]
 devcmd run   [--on <device>] [-r] [-- program args]
 devcmd remote [--on <device>] -- '<shell command>'
+devcmd cache host on [--max 20G]     # this device keeps the shared build cache (sccache, Gradle, Bazel)
+devcmd cache use <device>|off        # builds here use it; devcmd cache [status|clear|env]
 ```
 - **Project detection:** the nearest project file above the current directory decides the language: `go.mod`, `Cargo.toml`, `*.csproj`/`*.sln`, `Package.swift`, `*.xcodeproj`/`*.xcworkspace`, `package.json`, `pyproject.toml`/`requirements.txt`, `build.gradle(.kts)`/`pom.xml`. devcmd runs the usual tool (`go build ./...`, `cargo build`, `dotnet build`, `swift build`, `xcodebuild`, npm/bun/pnpm/yarn, a venv + pip/uv, gradle/maven). `-r` selects the release configuration.
 - **Sleeping build device:** if it has a known MAC, devcmd wakes it and waits up to a minute.
@@ -205,7 +207,7 @@ Logs:
 | Config (`config.toml`, mode 0600, contains tokens) | `~/.config/devcmd/` | `~/Library/Application Support/devcmd/` |
 | Data (repos, build workspaces, pairing state) | `~/.local/share/devcmd/` | `~/Library/Application Support/devcmd/` |
 
-Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] auto`, `[build]`/`[docker]`/`[ports]`/`[logs]`/`[shell]`/`[files]`/`[clipboard]` with `accept` and `devices` (peer ids; empty = all), `[docker] connect`, `[files] dir`, `[clipboard] sync`, `[clean] auto/paths/older_than_days/warn_free_gb`, `[sync] ...`, `[[peer]]`, `[[vault]]` and `[[mirror]]` entries.
+Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] auto`, `[build]`/`[docker]`/`[ports]`/`[logs]`/`[shell]`/`[files]`/`[clipboard]` with `accept` and `devices` (peer ids; empty = all), `[docker] connect`, `[files] dir`, `[clipboard] sync`, `[clean] auto/paths/older_than_days/warn_free_gb/caches`, `[cache] host/max_gb/use/token`, `[sync] ...`, `[[peer]]`, `[[vault]]` and `[[mirror]]` entries.
 
 ## Troubleshooting
 

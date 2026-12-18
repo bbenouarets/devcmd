@@ -29,7 +29,7 @@ devcmd connects your machines – say a MacBook and a Linux workstation – dire
 | --- | --- |
 | 🔗 **Git between devices** | Share, clone and push repositories – with stable `devcmd://device/repo` remotes instead of IP addresses. [More](docs/git.md) |
 | 📝 **Vault sync** | Keep Obsidian vaults and folders in sync on all devices, with history and automatic conflict resolution. [More](docs/vault-sync.md) |
-| 🛠️ **Remote builds** | Build, test and run Go, Rust, C#, Swift/Xcode, Node.js, Python and Java/Kotlin projects on another device – live output, `--watch`, binaries come back. [More](docs/remote-builds.md) |
+| 🛠️ **Remote builds** | Build, test and run Go, Rust, C#, Swift/Xcode, Node.js, Python and Java/Kotlin projects on another device – live output, `--watch`, binaries come back, a build cache shared between devices. [More](docs/remote-builds.md) |
 | 🐳 **Remote Docker** | Use another device's Docker engine as a Docker context, including `compose` – without exposing Docker to the network. [More](docs/remote-docker.md) |
 | 🔀 **Handoff** | Continue on another device mid-change: branch, staged and unstaged changes, new files and optionally `.env` files – no WIP commit. [More](docs/handoff.md) |
 | 💻 **Remote shell** | A terminal on another device without SSH – colours, `vim`, window size. [More](docs/shell.md) |

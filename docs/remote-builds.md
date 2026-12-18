@@ -87,6 +87,33 @@ The nearest project file above the current directory decides. Dependencies (`nod
 - **Only some devices or projects:** `devcmd allow builds --for macbook`, `devcmd allow builds --project app` – see [Security](security.md#sharing).
 - **More:** split tests, compare benchmarks, release builds for every platform, profiling and dev containers – see [Development tools](dev-tools.md).
 
+## Shared build cache
+
+Compiled dependencies and build outputs can be shared between devices, so switching the build device – or building on two of them – does not start from scratch.
+
+```sh
+devcmd cache host on --max 30G   # on the device that keeps the cache (default limit 20 GB)
+devcmd cache use workstation     # on every other device
+devcmd cache                     # status: where, how big, hits and misses
+devcmd cache clear               # empty it on this device
+devcmd cache use off             # stop using it
+```
+
+Every device's background service answers `http://127.0.0.1:9420/cache/…` on this machine only. On the host the requests go to its store (`<data dir>/devcmd/cache`, least recently used entries go first when the limit is reached); on the other devices devcmd forwards them encrypted to the host. If the host is not reachable, a local cache stands in for a minute at a time – a build never fails because of the cache. Build tools use a cache-only credential (`[cache] token`) that opens nothing else.
+
+| Tool | How it is connected |
+| --- | --- |
+| Rust (sccache) | Builds devcmd runs (`build`, `test`, `run`, `remote` – here and as a build device) get `RUSTC_WRAPPER=sccache` and the cache's address; needs `sccache` (`cargo install sccache`, `brew install sccache`). Your own shell: `eval "$(devcmd cache env)"` |
+| Gradle | `devcmd cache use`/`host` writes `~/.gradle/init.d/devcmd-cache.gradle` with the remote HTTP build cache (push on); builds devcmd runs turn the build cache on, elsewhere use `--build-cache` or `org.gradle.caching=true` |
+| Bazel | `devcmd cache env` prints the `--remote_cache=http://…/cache/bazel` line for your `.bazelrc` |
+
+Good to know:
+
+- sccache only finds an entry when the absolute paths match: dependencies from crates.io hit across projects and between devices with the same user name and OS; your own crates hit when the workspace path is the same (remote builds of the same device and project are). Incremental builds (debug builds of your own crates) are not cached by sccache.
+- Only devices with the same OS and architecture share compiled Rust code; Gradle's cache entries are portable.
+- The sccache server for devcmd builds runs on port 4227, separate from an sccache you use yourself.
+- Every paired device can read and write the host's cache, and what it writes ends up in builds of the others – the same trust as for remote builds.
+
 ## Cleaning up and turning it off
 
 ```sh
