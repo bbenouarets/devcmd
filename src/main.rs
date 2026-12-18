@@ -795,7 +795,8 @@ fn main() {
 fn real_main() -> Result<()> {
     let cli = Cli::parse();
     // Every installation is server and client: make sure the service runs.
-    if !matches!(cli.command, Some(Cmd::Service(_) | Cmd::Credential { .. } | Cmd::Serve { .. } | Cmd::Mcp) | Some(Cmd::Vault(VaultCmd::Daemon { .. } | VaultCmd::Uninstall))) {
+    // Not for the macOS app's queries: app and service run independently.
+    if !matches!(cli.command, Some(Cmd::Service(_) | Cmd::Credential { .. } | Cmd::Serve { .. } | Cmd::Mcp | Cmd::App { .. }) | Some(Cmd::Vault(VaultCmd::Daemon { .. } | VaultCmd::Uninstall))) {
         sync::service::ensure();
     }
     match cli.command {

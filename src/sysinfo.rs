@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 pub struct Stats {
     /// 1-minute load average.
     pub load: f64,
+    /// CPU utilisation, 0.0 – 1.0 (all cores together). Missing from older devcmd.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<f64>,
     pub cpus: u32,
     pub mem_total: u64,
     pub mem_available: u64,
@@ -30,9 +33,14 @@ pub struct Stats {
 }
 
 impl Stats {
-    /// Load as a share of all CPUs (0.0 – 1.0+).
+    /// CPU utilisation (0.0 – 1.0). Older devcmd reports only the load
+    /// average, which also counts waiting threads – capped at 100 %.
     pub fn cpu_share(&self) -> f64 {
-        if self.cpus == 0 { 0.0 } else { self.load / self.cpus as f64 }
+        match self.cpu {
+            Some(c) => c.clamp(0.0, 1.0),
+            None if self.cpus == 0 => 0.0,
+            None => (self.load / self.cpus as f64).min(1.0),
+        }
     }
     pub fn mem_used(&self) -> u64 {
         self.mem_total.saturating_sub(self.mem_available)
@@ -93,9 +101,65 @@ pub fn stats() -> Stats {
             s.uptime = now.saturating_sub(b);
         }
     }
+    s.cpu = cpu_usage();
     (s.battery, s.on_battery) = battery();
     s.jobs = crate::build::running_jobs() as u32;
     s
+}
+
+/// (busy, total) CPU ticks since boot, all cores together.
+fn cpu_ticks() -> Option<(u64, u64)> {
+    #[cfg(target_os = "linux")]
+    {
+        // "cpu  user nice system idle iowait irq softirq steal …"
+        let stat = std::fs::read_to_string("/proc/stat").ok()?;
+        let v: Vec<u64> = stat.lines().next()?.split_whitespace().skip(1).filter_map(|x| x.parse().ok()).collect();
+        if v.len() < 4 {
+            return None;
+        }
+        let total: u64 = v.iter().take(8).sum();
+        let idle = v[3] + v.get(4).copied().unwrap_or(0);
+        Some((total - idle, total))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut info = libc::host_cpu_load_info { cpu_ticks: [0; libc::CPU_STATE_MAX as usize] };
+        let mut count = libc::HOST_CPU_LOAD_INFO_COUNT;
+        // SAFETY: host_statistics fills `count` integers of the struct, which holds exactly that many.
+        #[allow(deprecated)]
+        let r = unsafe { libc::host_statistics(libc::mach_host_self(), libc::HOST_CPU_LOAD_INFO, &mut info as *mut _ as libc::host_info_t, &mut count) };
+        if r != 0 {
+            return None;
+        }
+        let t: Vec<u64> = info.cpu_ticks.iter().map(|&x| x as u64).collect();
+        let total: u64 = t.iter().sum();
+        Some((total - t[libc::CPU_STATE_IDLE as usize], total))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        None
+    }
+}
+
+/// CPU utilisation since the previous call (the server answers often), or
+/// over a short sample when there is no recent one.
+fn cpu_usage() -> Option<f64> {
+    use std::sync::Mutex;
+    use std::time::Instant;
+    static LAST: Mutex<Option<(Instant, u64, u64)>> = Mutex::new(None);
+    let mut last = LAST.lock().ok()?;
+    let prev = match *last {
+        Some((at, b, t)) if at.elapsed() >= Duration::from_millis(200) && at.elapsed() < Duration::from_secs(120) => (b, t),
+        _ => {
+            let (b, t) = cpu_ticks()?;
+            std::thread::sleep(Duration::from_millis(250));
+            (b, t)
+        }
+    };
+    let (busy, total) = cpu_ticks()?;
+    *last = Some((Instant::now(), busy, total));
+    let dt = total.saturating_sub(prev.1);
+    (dt > 0).then(|| busy.saturating_sub(prev.0) as f64 / dt as f64)
 }
 
 /// (charge in percent, running on battery).

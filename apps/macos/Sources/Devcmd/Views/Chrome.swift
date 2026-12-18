@@ -10,31 +10,10 @@ struct TabBar: View {
                 if i > 0 { Divider().frame(height: 16) }
                 TabItem(page: p)
             }
-            Divider().frame(height: 16)
-            Menu {
-                ForEach(["Devices", "Project", "Services", "Sync", "Automation", "Security"], id: \.self) { group in
-                    Section(group) {
-                        ForEach(allPages.filter { $0.group == group }) { p in
-                            Button { store.open(p) } label: { Label(p.title(store), systemImage: p.symbol) }
-                        }
-                    }
-                }
-            } label: {
-                Image(systemName: "plus").foregroundStyle(.secondary)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .frame(width: 30)
-            .help("Open a page in a new tab")
         }
         .frame(height: 30)
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }
-    }
-
-    private var allPages: [Page] {
-        [.dashboard, .device("local")] + store.peers.map { .device($0.slug) } +
-            [.build, .benchmarks, .release, .profile, .devcontainer, .handoff, .docker, .databases, .ports, .logs, .vaults, .mirrors, .files, .schedules, .clean, .sharing, .security]
     }
 }
 

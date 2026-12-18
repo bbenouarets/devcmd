@@ -25,6 +25,9 @@ enum CLI {
         env["PATH"] = ((env["PATH"] ?? "/usr/bin:/bin").split(separator: ":").map(String.init) + extra).uniqued().joined(separator: ":")
         env["TERM"] = "xterm-256color"
         env["CLICOLOR_FORCE"] = "1"
+        // The app never installs the background service implicitly – it runs
+        // on its own (launchd) and is managed in Settings › Background Service.
+        env["DEVCMD_NO_SERVICE"] = "1"
         return env
     }()
 

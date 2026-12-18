@@ -45,6 +45,7 @@ fn state() -> Result<Value> {
             "shortFingerprint": crate::tls::short_fp(&fp),
             "port": cfg.server.port,
             "serviceInstalled": crate::sync::service::installed(),
+            "serviceRunning": crate::sync::service::running(),
         },
         "peers": cfg.peers.iter().map(|p| json!({
             "id": p.id, "name": p.name, "slug": p.slug, "addr": p.addr,

@@ -109,6 +109,8 @@ final class Store: ObservableObject {
     @Published var sessions: [Session] = []
     @Published var activeSession: UUID?
     @Published var panelOpen = true
+    /// Pages reload their own data when this changes (toolbar Refresh, ⇧⌘R).
+    @Published var reloadToken = 0
 
     @Published var project: URL? {
         didSet {
@@ -167,6 +169,11 @@ final class Store: ObservableObject {
             loadError = error.localizedDescription
         }
         await refreshOverview()
+    }
+
+    func reloadAll() {
+        reloadToken &+= 1
+        Task { await refresh() }
     }
 
     func refreshOverview() async {

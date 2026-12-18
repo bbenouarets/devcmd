@@ -29,6 +29,7 @@ struct ThisDevice: Decodable {
     var shortFingerprint: String
     var port: Int
     var serviceInstalled: Bool
+    var serviceRunning: Bool?
 }
 
 struct Peer: Decodable, Identifiable, Hashable {
@@ -130,6 +131,8 @@ struct Handoff: Decodable, Identifiable {
 
 struct Stats: Decodable, Hashable {
     var load: Double
+    /// Utilisation 0–1; older devcmd only reports the load average.
+    var cpu: Double?
     var cpus: Int
     var memTotal: Int64
     var memAvailable: Int64
@@ -140,7 +143,7 @@ struct Stats: Decodable, Hashable {
     var onBattery: Bool
     var jobs: Int
 
-    var cpuShare: Double { cpus == 0 ? 0 : load / Double(cpus) }
+    var cpuShare: Double { cpu ?? (cpus == 0 ? 0 : min(1, load / Double(cpus))) }
     var memUsed: Int64 { max(0, memTotal - memAvailable) }
     var memShare: Double { memTotal == 0 ? 0 : Double(memUsed) / Double(memTotal) }
     var diskShare: Double { diskTotal == 0 ? 0 : 1 - Double(diskFree) / Double(diskTotal) }

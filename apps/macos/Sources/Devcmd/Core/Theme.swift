@@ -19,6 +19,11 @@ enum Theme {
     static let chip = Color.secondary.opacity(0.12)
     static let selection = Color.accentColor.opacity(0.18)
     static let editorBackground = Color(nsColor: .textBackgroundColor)
+    /// Grouped content (cards, tables) on the editor background.
+    static let group = Color.primary.opacity(0.035)
+    static let groupHover = Color.primary.opacity(0.06)
+    static let groupBorder = Color.primary.opacity(0.08)
+    static let rowHover = Color.primary.opacity(0.045)
 
     static let mono = Font.system(size: 12, design: .monospaced)
     static let monoSmall = Font.system(size: 11, design: .monospaced)
@@ -89,9 +94,9 @@ struct Surface: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: hover ? .tertiarySystemFill : .quaternarySystemFill)))
+                .fill(hover ? Theme.groupHover : Theme.group))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.5))
+                .strokeBorder(Theme.groupBorder, lineWidth: 1))
     }
 }
 
@@ -119,6 +124,102 @@ struct RingGauge: View {
             Text(detail).font(.caption.monospacedDigit()).foregroundStyle(.tertiary).lineLimit(1)
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// A table: a title bar with a count and actions above rows (``TableRow``).
+struct TableBox<Actions: View, Content: View>: View {
+    let title: String
+    var symbol: String? = nil
+    var tint: Color = .secondary
+    var detail: String? = nil
+    var count: Int? = nil
+    @ViewBuilder var actions: Actions
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if let symbol { Image(systemName: symbol).foregroundStyle(tint).frame(width: 18) }
+                Text(title).font(.headline)
+                if let count {
+                    Text(verbatim: "\(count)")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                }
+                if let detail { Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
+                Spacer(minLength: 12)
+                actions.controlSize(.small)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 42)
+            .background(Color.primary.opacity(0.025))
+            Rectangle().fill(Theme.groupBorder).frame(height: 1)
+            VStack(spacing: 0) { content }
+        }
+        .surface()
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+extension TableBox where Actions == EmptyView {
+    init(title: String, symbol: String? = nil, tint: Color = .secondary, detail: String? = nil, count: Int? = nil, @ViewBuilder content: () -> Content) {
+        self.init(title: title, symbol: symbol, tint: tint, detail: detail, count: count, actions: { EmptyView() }, content: content)
+    }
+}
+
+/// A row of a ``TableBox``: highlighted under the pointer, separated by a hairline.
+struct TableRow<Content: View>: View {
+    var last = false
+    @ViewBuilder var content: Content
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 12) { content }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .frame(minHeight: 46)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(hover ? Theme.rowHover : .clear)
+            .overlay(alignment: .bottom) {
+                if !last { Rectangle().fill(Theme.groupBorder).frame(height: 1).padding(.leading, 14) }
+            }
+            .contentShape(Rectangle())
+            .onHover { hover = $0 }
+    }
+}
+
+/// An icon-only action in a table row.
+struct RowAction: View {
+    let symbol: String
+    let help: String
+    var role: ButtonRole? = nil
+    let action: () -> Void
+
+    var body: some View {
+        Button(role: role, action: action) {
+            Image(systemName: symbol).frame(width: 18, height: 18)
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(role == .destructive ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+        .help(help)
+    }
+}
+
+/// Primary and secondary text of a table cell.
+struct CellText: View {
+    let title: String
+    var subtitle: String? = nil
+    var mono = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(mono ? .system(.body, design: .monospaced) : .body.weight(.medium)).lineLimit(1)
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+        }
     }
 }
 
@@ -176,11 +277,10 @@ struct SectionHeader: View {
 struct Card<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 10) { content }
-                .padding(6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
+        VStack(alignment: .leading, spacing: 12) { content }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .surface()
     }
 }
 

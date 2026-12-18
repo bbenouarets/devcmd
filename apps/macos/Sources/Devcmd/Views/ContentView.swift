@@ -86,7 +86,7 @@ struct PageView: View {
     }
 }
 
-/// A page: jump bar (path and actions) above scrollable content.
+/// A page: jump bar (path) above scrollable content with the page's actions on top.
 struct PageScaffold<Actions: View, Content: View>: View {
     @EnvironmentObject var store: Store
     let title: String
@@ -106,11 +106,8 @@ struct PageScaffold<Actions: View, Content: View>: View {
                 Image(systemName: "chevron.compact.right").foregroundStyle(.tertiary)
                 Image(systemName: symbol).foregroundStyle(tint).imageScale(.small)
                 Text(title)
-                if let subtitle {
-                    Text(subtitle).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle).padding(.leading, 6)
-                }
                 Spacer(minLength: 12)
-                actions.controlSize(.small)
+                if store.loading { ProgressView().controlSize(.mini) }
             }
             .font(.callout)
             .padding(.horizontal, 10)
@@ -118,13 +115,22 @@ struct PageScaffold<Actions: View, Content: View>: View {
             .background(.bar)
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) { content }
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 22)
-                    .frame(maxWidth: 1120, alignment: .leading)
-                    .frame(maxWidth: .infinity)
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 8) {
+                        if let subtitle {
+                            Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        }
+                        Spacer(minLength: 12)
+                        actions
+                    }
+                    .frame(minHeight: 24)
+                    content
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 18)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .background(Color(nsColor: .windowBackgroundColor))
+            .background(Theme.editorBackground)
         }
     }
 }
@@ -173,11 +179,11 @@ struct MainToolbar: ToolbarContent {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                ActivityView().padding(.leading, 10)
             }
         }
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button { Task { await store.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+        ToolbarItemGroup(placement: .automatic) {
+            Spacer()
+            Button { store.reloadAll() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                 .help("Refresh (⇧⌘R)")
             Button { store.open(.security) } label: { Label("Pair", systemImage: "plus") }
                 .help("Pair a device")
@@ -200,50 +206,6 @@ struct MainToolbar: ToolbarContent {
         case "all": return "square.stack.3d.up"
         case "auto": return "gauge.with.dots.needle.33percent"
         default: return "desktopcomputer"
-        }
-    }
-}
-
-/// The status display in the middle of the toolbar.
-struct ActivityView: View {
-    @EnvironmentObject var store: Store
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if let s = store.activeSessionObject {
-                SessionStatus(session: s)
-            } else {
-                if store.state?.device.serviceInstalled == false {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    Text("Background service not installed").foregroundStyle(.secondary)
-                } else {
-                    Text(store.state?.device.name ?? "devcmd").fontWeight(.medium)
-                    Text("Ready").foregroundStyle(.secondary)
-                }
-            }
-        }
-        .font(.callout)
-        .lineLimit(1)
-        .padding(.horizontal, 12)
-        .frame(minWidth: 300, maxWidth: 460, minHeight: 24)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color(nsColor: .quaternarySystemFill)))
-    }
-}
-
-struct SessionStatus: View {
-    @ObservedObject var session: Session
-    var body: some View {
-        if session.running {
-            ProgressView().controlSize(.mini)
-            Text("Running \(session.title)…")
-        } else if let code = session.exitCode {
-            Image(systemName: code == 0 ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                .foregroundStyle(code == 0 ? .green : .red)
-            Text(code == 0 ? "\(session.title) succeeded" : "\(session.title) failed")
-            if let end = session.ended {
-                Text("|").foregroundStyle(.tertiary)
-                Text(end, style: .time).foregroundStyle(.secondary)
-            }
         }
     }
 }

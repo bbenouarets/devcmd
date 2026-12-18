@@ -25,7 +25,7 @@ struct DeviceView: View {
             if isLocal { localInfo } else { peerInfo }
             reposSection
         }
-        .task(id: slug) { await loadRepos() }
+        .task(id: "\(slug)#\(store.reloadToken)") { await loadRepos() }
     }
 
     @ViewBuilder private var localInfo: some View {
@@ -36,14 +36,7 @@ struct DeviceView: View {
                 FormRow(label: "Toolchains") { FlowChips(items: d.tools.map { ($0, Theme.yellow) }) }
                 FormRow(label: "Port") { Text(verbatim: String(d.port)).font(Theme.mono).foregroundStyle(Theme.text) }
                 FormRow(label: "Certificate") { Text(d.shortFingerprint).font(Theme.mono).foregroundStyle(Theme.text).textSelection(.enabled) }
-                FormRow(label: "Service") {
-                    if d.serviceInstalled {
-                        Chip(text: "installed", color: Theme.green, symbol: "checkmark")
-                    } else {
-                        Chip(text: "not installed", color: Theme.yellow, symbol: "exclamationmark.triangle")
-                        PillButton(title: "Install", symbol: "arrow.down.circle") { store.run("service install", ["service", "install"], refreshAfter: true) }
-                    }
-                }
+                FormRow(label: "Service") { ServiceStatus(device: d) }
             }
         }
     }
@@ -106,46 +99,37 @@ struct DeviceView: View {
     }
 
     private var reposSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                SectionHeader(title: "Repositories", detail: loadingRepos ? "loading…" : "\(repos.count)")
-                if !isLocal {
-                    PillButton(title: "Mirror all", symbol: "externaldrive.badge.plus") {
-                        store.run("mirror add", ["mirror", "add", slug], refreshAfter: true)
-                    }
+        TableBox(title: "Repositories", symbol: "shippingbox", tint: Theme.yellow, detail: loadingRepos ? "loading…" : nil, count: repos.count) {
+            if !isLocal {
+                PillButton(title: "Mirror all", symbol: "externaldrive.badge.plus") {
+                    store.run("mirror add", ["mirror", "add", slug], refreshAfter: true)
                 }
-                PillButton(title: "Reload", symbol: "arrow.clockwise") { Task { await loadRepos() } }
             }
+        } content: {
             if let reposError {
-                Text(reposError).font(.body).foregroundStyle(Theme.yellow)
+                TableRow(last: true) { Label(reposError, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.yellow) }
             } else if repos.isEmpty && !loadingRepos {
-                Text(isLocal ? "No repositories shared yet – devcmd share in a project publishes it." : "No repositories on this device.").font(.body).foregroundStyle(Theme.textFaint)
-            }
-            VStack(spacing: 0) {
-                ForEach(repos) { r in
-                    HStack(spacing: 10) {
-                        Image(systemName: r.name.hasPrefix("vaults/") ? "books.vertical" : "shippingbox").foregroundStyle(Theme.yellow).frame(width: 18)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(r.shortName).font(.body.weight(.medium)).foregroundStyle(Theme.text)
-                            Text([r.head.map { "⎇ \($0)" }, r.lastCommit].compactMap { $0 }.joined(separator: "  ·  ")).font(.subheadline).foregroundStyle(Theme.textDim).lineLimit(1)
-                        }
-                        Spacer()
-                        Text(relativeTime(r.lastActivity)).font(.subheadline).foregroundStyle(Theme.textFaint)
-                        if !isLocal {
-                            PillButton(title: "Clone…", symbol: "arrow.down.doc") {
-                                if let dir = pickPaths(files: false, multiple: false, prompt: "Clone here").first {
-                                    store.run("clone \(r.shortName)", ["clone", "\(slug)/\(r.shortName)", dir.appendingPathComponent((r.shortName as NSString).lastPathComponent).path], in: dir, icon: "arrow.down.doc")
-                                }
-                            }
-                            PillButton(title: "Mirror", symbol: "externaldrive") { store.run("mirror add", ["mirror", "add", slug, r.name], refreshAfter: true) }
-                        }
-                    }
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 10)
-                    Divider().overlay(Theme.separator)
+                TableRow(last: true) {
+                    Text(isLocal ? "No repositories shared yet – devcmd share in a project publishes it." : "No repositories on this device.").foregroundStyle(.secondary)
                 }
             }
-            .surface()
+            ForEach(Array(repos.enumerated()), id: \.element.id) { i, r in
+                TableRow(last: i == repos.count - 1) {
+                    Image(systemName: r.name.hasPrefix("vaults/") ? "books.vertical" : "shippingbox").foregroundStyle(Theme.yellow).frame(width: 18)
+                    CellText(title: r.shortName, subtitle: r.lastCommit)
+                    Spacer()
+                    if let h = r.head { Chip(text: h, symbol: "arrow.triangle.branch") }
+                    Text(relativeTime(r.lastActivity)).font(.subheadline).foregroundStyle(.secondary).frame(width: 110, alignment: .trailing)
+                    if !isLocal {
+                        RowAction(symbol: "arrow.down.doc", help: "Clone…") {
+                            if let dir = pickPaths(files: false, multiple: false, prompt: "Clone here").first {
+                                store.run("clone \(r.shortName)", ["clone", "\(slug)/\(r.shortName)", dir.appendingPathComponent((r.shortName as NSString).lastPathComponent).path], in: dir, icon: "arrow.down.doc")
+                            }
+                        }
+                        RowAction(symbol: "externaldrive.badge.plus", help: "Mirror") { store.run("mirror add", ["mirror", "add", slug, r.name], refreshAfter: true) }
+                    }
+                }
+            }
         }
     }
 

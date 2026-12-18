@@ -147,29 +147,29 @@ struct SecurityView: View {
                     }
                 }
             }
-            SectionHeader(title: "Paired devices", detail: "\(store.peers.count)")
-            ForEach(store.peers) { p in
-                HStack(spacing: 10) {
-                    StatusDot(color: store.online(p.slug) ? Theme.green : Theme.textFaint)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(p.name).font(.body.weight(.medium)).foregroundStyle(Theme.text)
-                        Text("\(p.addr.isEmpty ? "no address" : p.addr) · \(p.encrypted ? "certificate \(p.shortFingerprint)" : "paired before encryption")")
-                            .font(.subheadline).foregroundStyle(p.encrypted ? Theme.textDim : Theme.yellow)
-                    }
-                    Spacer()
-                    PillButton(title: "Unpair", symbol: "minus.circle") {
-                        if store.confirm("Unpair \(p.name)?", "Both devices forget each other.", button: "Unpair") {
-                            Task { await store.quick(["unpair", p.slug], success: "\(p.name) is no longer paired") }
+            TableBox(title: "Paired devices", symbol: "desktopcomputer", tint: Theme.blue, count: store.peers.count) {
+                ForEach(Array(store.peers.enumerated()), id: \.element.id) { i, p in
+                    TableRow(last: i == store.peers.count - 1) {
+                        StatusDot(color: store.online(p.slug) ? Theme.green : Color.secondary.opacity(0.4), size: 8)
+                        CellText(title: p.name, subtitle: p.addr.isEmpty ? "no address" : p.addr)
+                        Spacer()
+                        if p.encrypted {
+                            Text(p.shortFingerprint).font(Theme.monoSmall).foregroundStyle(.secondary)
+                        } else {
+                            Chip(text: "paired before encryption", color: Theme.yellow, symbol: "exclamationmark.triangle")
                         }
-                    }
-                    PillButton(title: "Revoke…", symbol: "xmark.shield", tint: Theme.red) {
-                        if store.confirm("Lock out \(p.name) everywhere?", "For a lost or stolen device: it is removed here and on every other paired device; its tokens stop working at once.", button: "Revoke") {
-                            store.run("revoke \(p.name)", ["revoke", p.slug], icon: "xmark.shield", refreshAfter: true)
+                        RowAction(symbol: "minus.circle", help: "Unpair") {
+                            if store.confirm("Unpair \(p.name)?", "Both devices forget each other.", button: "Unpair") {
+                                Task { await store.quick(["unpair", p.slug], success: "\(p.name) is no longer paired") }
+                            }
+                        }
+                        RowAction(symbol: "xmark.shield", help: "Revoke – lock out everywhere", role: .destructive) {
+                            if store.confirm("Lock out \(p.name) everywhere?", "For a lost or stolen device: it is removed here and on every other paired device; its tokens stop working at once.", button: "Revoke") {
+                                store.run("revoke \(p.name)", ["revoke", p.slug], icon: "xmark.shield", refreshAfter: true)
+                            }
                         }
                     }
                 }
-                .padding(10)
-                .surface()
             }
             Card {
                 SectionHeader(title: "This device's keys")

@@ -5,7 +5,6 @@ struct DashboardView: View {
 
     var body: some View {
         PageScaffold(title: "Dashboard", subtitle: "\(store.overview.count) device(s)", symbol: "square.grid.2x2", tint: Theme.blue) {
-            PillButton(title: "Refresh", symbol: "arrow.clockwise") { Task { await store.refresh() } }
         } content: {
             if store.overview.isEmpty {
                 if let e = store.loadError {

@@ -39,7 +39,7 @@ struct DevcmdApp: App {
             CommandGroup(after: .toolbar) {
                 Button(store.panelOpen ? "Hide Output Area" : "Show Output Area") { withAnimation { store.panelOpen.toggle() } }
                     .keyboardShortcut("y", modifiers: [.command, .shift])
-                Button("Refresh") { Task { await store.refresh() } }.keyboardShortcut("r", modifiers: [.command, .shift])
+                Button("Refresh") { store.reloadAll() }.keyboardShortcut("r", modifiers: [.command, .shift])
             }
         }
         Settings {
@@ -50,6 +50,14 @@ struct DevcmdApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let i = CommandLine.arguments.firstIndex(of: "--icon"), i + 1 < CommandLine.arguments.count {
+            AppIcon.writeIconset(CommandLine.arguments[i + 1])
+            exit(0)
+        }
+        // `swift run` has no bundle and no .icns – draw the logo instead.
+        if !Bundle.main.bundlePath.hasSuffix(".app") {
+            NSApp.applicationIconImage = AppIcon.image(size: 512)
+        }
         if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
             snapshotMode = true
             NSApp.setActivationPolicy(.accessory)
@@ -85,9 +93,28 @@ struct SettingsView: View {
                     Text("devcmd was not found.").foregroundStyle(.red)
                 }
             }
+            Section("Background Service") {
+                if let d = store.state?.device {
+                    LabeledContent("Status") { ServiceStatus(device: d, controls: false) }
+                    HStack {
+                        if d.serviceInstalled {
+                            Button("Restart") { store.run("service install", ["service", "install"], refreshAfter: true) }
+                            Button("Stop and Remove", role: .destructive) {
+                                if store.confirm("Stop the background service?", "Sync, sharing and incoming connections stop until it is installed again. The app keeps working.", button: "Stop") {
+                                    store.run("service uninstall", ["service", "uninstall"], refreshAfter: true)
+                                }
+                            }
+                        } else {
+                            Button("Install and Start") { store.run("service install", ["service", "install"], refreshAfter: true) }
+                        }
+                    }
+                }
+                Text("The service (launchd) runs devcmd's server, sync and schedules – with or without this app. Quitting the app does not stop it, and the app works without it.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 200)
+        .frame(width: 520, height: 400)
         .onChange(of: path) { _, _ in Task { await store.refresh() } }
     }
 }

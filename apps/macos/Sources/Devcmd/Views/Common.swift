@@ -158,3 +158,28 @@ struct ToggleRow: View {
         .controlSize(.small)
     }
 }
+
+/// Installed / running state of the background service, with an Install button.
+struct ServiceStatus: View {
+    @EnvironmentObject var store: Store
+    let device: ThisDevice
+    var controls = true
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if device.serviceRunning == true {
+                Chip(text: device.serviceInstalled ? "running" : "running (not as a service)", color: Theme.green, symbol: "checkmark")
+            } else if device.serviceInstalled {
+                Chip(text: "installed, not running", color: Theme.yellow, symbol: "exclamationmark.triangle")
+            } else {
+                Chip(text: "not installed", color: Theme.yellow, symbol: "exclamationmark.triangle")
+            }
+            if controls && device.serviceRunning != true {
+                PillButton(title: device.serviceInstalled ? "Start" : "Install", symbol: "play.circle") {
+                    store.run("service install", ["service", "install"], refreshAfter: true)
+                }
+                .controlSize(.small)
+            }
+        }
+    }
+}

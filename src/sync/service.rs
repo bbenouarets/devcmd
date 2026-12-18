@@ -196,6 +196,12 @@ pub fn uninstall() -> Result<()> {
     Ok(())
 }
 
+/// Whether this device's server answers locally (the service, or `devcmd service run`).
+pub fn running() -> bool {
+    let port = crate::config::Config::load().map(|c| c.server.port).unwrap_or(9420);
+    std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), std::time::Duration::from_millis(300)).is_ok()
+}
+
 /// Prints whether the service and the server are up.
 pub fn status() -> Result<()> {
     let cfg = crate::config::Config::load()?;

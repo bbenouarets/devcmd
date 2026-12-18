@@ -88,18 +88,19 @@ struct MirrorsView: View {
             if mirrors.isEmpty {
                 EmptyHint(symbol: "externaldrive", title: "No mirrors", detail: "Mirrors keep a copy of another device's repositories here, updated in the background.")
             }
-            ForEach(mirrors) { m in
-                HStack(spacing: 10) {
-                    Image(systemName: "externaldrive.fill").foregroundStyle(Theme.green)
-                    Text(m.repo ?? "all repositories").font(.body.weight(.medium)).foregroundStyle(Theme.text)
-                    Text("of \(m.deviceName)").font(.body).foregroundStyle(Theme.textDim)
-                    Spacer()
-                    PillButton(title: "Remove", symbol: "minus.circle") {
-                        Task { await store.quick(["mirror", "remove", m.device] + (m.repo.map { [$0] } ?? []), success: "Mirror removed (the copy stays)") }
+            if !mirrors.isEmpty {
+                TableBox(title: "Mirrors", symbol: "externaldrive.fill", tint: Theme.green, count: mirrors.count) {
+                    ForEach(Array(mirrors.enumerated()), id: \.element.id) { i, m in
+                        TableRow(last: i == mirrors.count - 1) {
+                            Image(systemName: "externaldrive").foregroundStyle(Theme.green).frame(width: 18)
+                            CellText(title: m.repo ?? "all repositories", subtitle: "of \(m.deviceName)")
+                            Spacer()
+                            RowAction(symbol: "minus.circle", help: "Remove (the copy stays)") {
+                                Task { await store.quick(["mirror", "remove", m.device] + (m.repo.map { [$0] } ?? []), success: "Mirror removed (the copy stays)") }
+                            }
+                        }
                     }
                 }
-                .padding(10)
-                .surface()
             }
             Card {
                 SectionHeader(title: "Add")
@@ -274,24 +275,20 @@ struct CleanView: View {
                     Spacer()
                     PillButton(title: "Move \(sel.count) to Trash (\(humanBytes(sel.reduce(0) { $0 + $1.size })))", symbol: "trash", prominent: true, tint: Theme.red, disabled: sel.isEmpty) { delete(sel) }
                 }
-                VStack(spacing: 0) {
-                    ForEach(scan.entries) { e in
+                TableBox(title: "Build output", symbol: "sparkles", tint: Theme.magenta, count: scan.entries.count) {
+                    ForEach(Array(scan.entries.enumerated()), id: \.element.id) { i, e in
                         let on = selected.contains(e.id)
-                        HStack(spacing: 10) {
-                            Image(systemName: on ? "checkmark.square.fill" : "square").foregroundStyle(on ? Theme.accent : Theme.textFaint)
-                            Text(humanBytes(e.size)).font(Theme.monoSmall).foregroundStyle(Theme.text).frame(width: 80, alignment: .trailing)
+                        TableRow(last: i == scan.entries.count - 1) {
+                            Toggle("", isOn: Binding(get: { on }, set: { v in if v { selected.insert(e.id) } else { selected.remove(e.id) } }))
+                                .toggleStyle(.checkbox).labelsHidden()
+                            Text(humanBytes(e.size)).font(.body.monospacedDigit()).frame(width: 80, alignment: .trailing)
                             Chip(text: e.kind, color: Theme.magenta)
-                            Text(e.label).font(.body).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+                            Text(e.label).lineLimit(1).truncationMode(.middle)
                             Spacer()
-                            if let a = e.age { Text("\(a) days").font(.subheadline).foregroundStyle(a > 30 ? Theme.yellow : Theme.textFaint) }
+                            if let a = e.age { Text("\(a) days").font(.subheadline).foregroundStyle(a > 30 ? AnyShapeStyle(Theme.yellow) : AnyShapeStyle(.secondary)) }
                         }
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                        .onTapGesture { if on { selected.remove(e.id) } else { selected.insert(e.id) } }
-                        Divider().overlay(Theme.separator)
                     }
                 }
-                .surface()
             } else if !scanning {
                 EmptyHint(symbol: "sparkles", title: "Scan for build output", detail: "target/, node_modules, .venv, build/, DerivedData and tool caches in your project folders.")
             }
