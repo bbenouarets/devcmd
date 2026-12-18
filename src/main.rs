@@ -33,6 +33,8 @@ mod server;
 mod session;
 mod sync;
 mod sysinfo;
+mod t3;
+mod t3proxy;
 mod testsplit;
 mod tls;
 mod presets;
@@ -264,6 +266,11 @@ enum Cmd {
         #[arg(short, long)]
         yes: bool,
     },
+    /// Move a T3 Code thread (agent session) to another device: thread,
+    /// subagents, transcripts, attachments and the repository state; it is
+    /// in T3 Code there and continues with its context
+    #[command(subcommand)]
+    T3(T3Cmd),
     Top {
         /// Device to look at (default: this one)
         #[arg(long)]
@@ -762,6 +769,71 @@ enum ImageCmd {
 }
 
 #[derive(Subcommand)]
+enum T3ProxyCmd {
+    /// Start it (kept by the background service)
+    On {
+        /// HTTPS port (default 13773)
+        #[arg(long)]
+        port: Option<u16>,
+        /// T3 Code's port on 127.0.0.1 (default: the running T3 Code's, else 3773)
+        #[arg(long)]
+        upstream: Option<u16>,
+        /// Another name of this machine for the certificate (repeatable)
+        #[arg(long = "name")]
+        names: Vec<String>,
+    },
+    /// Stop it
+    Off,
+    /// Trust the proxy of a paired device here (fetches its certificate authority
+    /// over the paired connection and adds it to the trust store T3 Code uses)
+    Trust {
+        device: String,
+        /// Only save the certificate and print its path
+        #[arg(long)]
+        print: bool,
+    },
+    /// Print this device's certificate authority for the proxy (PEM)
+    Ca,
+}
+
+#[derive(Subcommand)]
+enum T3Cmd {
+    /// T3 Code threads here or on a device
+    List {
+        /// Device to look at (default: this one)
+        #[arg(long)]
+        on: Option<String>,
+    },
+    /// T3 Code over HTTPS for other devices: https://0.0.0.0:13773 → its
+    /// server on http://127.0.0.1:3773 here. Without a subcommand: the status
+    Proxy {
+        #[command(subcommand)]
+        cmd: Option<T3ProxyCmd>,
+    },
+    /// Move a thread to a paired device (there: devcmd allow t3)
+    Move {
+        /// Thread id, id prefix or part of its title (default: the thread this runs in)
+        thread: Option<String>,
+        /// Target device
+        #[arg(long)]
+        to: String,
+        /// Also send the project's ignored .env files
+        #[arg(long)]
+        env: bool,
+        /// Don't restart T3 Code there (only with a 1:1 copy: the thread shows after its next start)
+        #[arg(long)]
+        no_restart: bool,
+        /// Copy the thread 1:1 (tool calls, subagents) into T3 Code's data instead of
+        /// T3 Code's session import (restarts T3 Code there when it is idle)
+        #[arg(long)]
+        full: bool,
+        /// Only show what would be sent
+        #[arg(short = 'n', long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum DbCmd {
     /// Write a dump of a database container to a file
     Dump {
@@ -845,6 +917,8 @@ enum Share {
     Browse,
     /// project .env files (devcmd env) – they hold secrets
     Env,
+    /// T3 Code: receiving its threads (devcmd t3 move)
+    T3,
 }
 
 #[derive(Subcommand)]
@@ -1166,6 +1240,15 @@ fn real_main() -> Result<()> {
         }),
         Some(Cmd::Dashboard { watch, web }) => dashboard::run(web, watch),
         Some(Cmd::Top { on, count, watch }) => top::run(on, count, watch),
+        Some(Cmd::T3(T3Cmd::List { on })) => t3::list(on.as_deref()),
+        Some(Cmd::T3(T3Cmd::Proxy { cmd })) => match cmd {
+            None => t3proxy::status(),
+            Some(T3ProxyCmd::On { port, upstream, names }) => t3proxy::on(t3proxy::OnOpts { port, upstream, names }),
+            Some(T3ProxyCmd::Off) => t3proxy::off(),
+            Some(T3ProxyCmd::Trust { device, print }) => t3proxy::trust(&device, print),
+            Some(T3ProxyCmd::Ca) => t3proxy::print_ca(),
+        },
+        Some(Cmd::T3(T3Cmd::Move { thread, to, env, no_restart, full, dry_run })) => t3::move_thread(t3::MoveOpts { thread, to, env, no_restart, full, dry_run }),
         Some(Cmd::Space { on, deep, clean, dry_run, yes }) => space::run(space::Opts { on, deep, clean, yes, dry_run }),
         Some(Cmd::Expose { port, minutes, path }) => expose::run(port, minutes, path),
         Some(Cmd::Image(ImageCmd::Push { images, to })) => dockerx::image(true, images, to),
@@ -1636,6 +1719,7 @@ impl Share {
             Share::Logs => config::ShareKind::Logs,
             Share::Browse => config::ShareKind::Browse,
             Share::Env => config::ShareKind::Env,
+            Share::T3 => config::ShareKind::T3,
         }
     }
 }

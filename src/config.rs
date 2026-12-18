@@ -41,6 +41,9 @@ pub struct Config {
     pub cache: CacheConfig,
     /// `.env` files of projects kept in sync with paired devices (`devcmd env`).
     pub env: EnvConfig,
+    /// T3 Code: threads moved here (`devcmd t3 move`) and its HTTPS proxy
+    /// (`devcmd t3 proxy`).
+    pub t3: T3Config,
     /// Look and keys of the terminal interface (`[tui]`).
     #[serde(skip_serializing_if = "TuiConfig::is_default")]
     pub tui: TuiConfig,
@@ -342,6 +345,38 @@ impl TuiConfig {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
+pub struct T3Config {
+    /// Paired devices may move T3 Code threads here (`devcmd allow t3`).
+    pub accept: bool,
+    /// Only these paired devices (ids); empty: all paired devices.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
+    /// T3 Code over HTTPS for other devices (`devcmd t3 proxy on`); absent: off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<T3Proxy>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct T3Proxy {
+    /// HTTPS port on all interfaces.
+    pub port: u16,
+    /// T3 Code's port on 127.0.0.1 (default: the running T3 Code's, else 3773).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<u16>,
+    /// More names for the certificate (e.g. a DNS name of this machine).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
+}
+
+impl Default for T3Proxy {
+    fn default() -> Self {
+        T3Proxy { port: crate::t3proxy::DEFAULT_PORT, upstream: None, names: vec![] }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct EnvConfig {
     /// Paired devices may read and write `.env` files of projects here
     /// (`devcmd allow env`). Off by default: they hold secrets.
@@ -445,10 +480,11 @@ pub enum ShareKind {
     Logs,
     Browse,
     Env,
+    T3,
 }
 
 impl ShareKind {
-    pub const ALL: [ShareKind; 9] = [ShareKind::Builds, ShareKind::Docker, ShareKind::Ports, ShareKind::Shell, ShareKind::Files, ShareKind::Clipboard, ShareKind::Logs, ShareKind::Browse, ShareKind::Env];
+    pub const ALL: [ShareKind; 10] = [ShareKind::Builds, ShareKind::Docker, ShareKind::Ports, ShareKind::Shell, ShareKind::Files, ShareKind::Clipboard, ShareKind::Logs, ShareKind::Browse, ShareKind::Env, ShareKind::T3];
 
     pub fn from_name(s: &str) -> Option<ShareKind> {
         Self::ALL.into_iter().find(|k| k.name() == s)
@@ -465,6 +501,7 @@ impl ShareKind {
             ShareKind::Logs => "logs",
             ShareKind::Browse => "browse",
             ShareKind::Env => "env",
+            ShareKind::T3 => "t3",
         }
     }
 }
@@ -534,6 +571,7 @@ impl Config {
             ShareKind::Logs => (&mut self.logs.accept, &mut self.logs.devices),
             ShareKind::Browse => (&mut self.browse.accept, &mut self.browse.devices),
             ShareKind::Env => (&mut self.env.accept, &mut self.env.devices),
+            ShareKind::T3 => (&mut self.t3.accept, &mut self.t3.devices),
         }
     }
 

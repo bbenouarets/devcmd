@@ -393,6 +393,10 @@ fn handle(ctx: &Ctx, mut req: Request) {
             let password = basic_password(&req);
             crate::transfer::serve(req, &path, &query, ctx.opts.token.as_deref(), password, &|m| ctx.logger.log(m))
         }
+        (_, p) if ctx.opts.peers && p.starts_with("/api/t3/") => {
+            let password = basic_password(&req);
+            crate::t3::serve(req, p, ctx.opts.token.as_deref(), password, &|m| ctx.logger.log(m))
+        }
         (_, p) if ctx.opts.peers && p.starts_with("/api/build/") => {
             let password = basic_password(&req);
             crate::build::serve(req, p, &query, ctx.opts.token.as_deref(), password, &|m| ctx.logger.log(m))

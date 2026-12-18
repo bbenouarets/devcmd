@@ -62,6 +62,7 @@ An active attacker gets at most 5 attempts per code (a 5 in 1,000,000 chance); t
 | `clipboard` | Read and set the clipboard, text and images ([`devcmd clip`](files-clipboard.md)) | `devcmd allow clipboard` |
 | `browse` | List and fetch files of the home directory – no hidden files, no keys or tokens, nothing outside home ([`devcmd ls` / `fetch`](files-clipboard.md#browsing-another-device)) | `devcmd allow browse` |
 | `env` | Read and write the `.env` files of projects here ([`devcmd env`](env-sync.md)) – they hold secrets | `devcmd allow env` |
+| `t3` | Move T3 Code threads here ([`devcmd t3`](t3.md)) | `devcmd allow t3` |
 
 `devcmd allow` without an argument shows what is shared; `devcmd deny <share>` takes it back.
 

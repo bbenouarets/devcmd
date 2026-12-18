@@ -46,6 +46,7 @@ devcmd connects your machines – say a MacBook and a Linux workstation – dire
 | 🧪 **Development tools** | `devcmd up` starts a project's environment from `.devcmd.toml` (compose, ports, logs), `devcmd hooks install` tests on every push, `devcmd test --split` divides tests between devices, `bench` compares them side by side, `release` builds for every platform at once, `profile` brings a flamegraph back, `devcontainer up --on workstation`. [More](docs/dev-tools.md) |
 | 🗃️ **Data & services** | Move Docker images and database snapshots (Postgres, MySQL, MongoDB) between devices; `devcmd expose 5173` shows a QR code for the phone. [More](docs/data-services.md) |
 | 📊 **Overview** | `devcmd dashboard` (terminal or web) with load history and warnings, `devcmd top --on mac`, scheduled jobs, battery-aware `--on auto`, and tmux sessions handed over with their scrollback. [More](docs/overview.md) |
+| 🧵 **T3 Code** | Move a [T3 Code](https://github.com/pingdotgg/t3code) agent session to another device – context, repository, uncommitted changes – and it continues there; T3 Code over HTTPS for your other devices. [More](docs/t3.md) |
 | 🤖 **MCP server** | `devcmd mcp` gives AI agents your devices as tools – builds, tests, shell, clipboard, handoff. [More](docs/mcp.md) |
 | 🔒 **Encrypted** | TLS with pinned certificates, pairing via SPAKE2 – the code never crosses the network. `devcmd revoke` locks out a lost device everywhere, `devcmd rotate` replaces keys. [More](docs/security.md) |
 | 🍏 **macOS app** | A native SwiftUI app with every feature in one window – dashboard, builds, Docker, ports, logs, vaults, sharing – plus a menu bar extra, notifications, widgets and one-click updates; attached to every release. [More](apps/macos/README.md) |
@@ -115,7 +116,7 @@ Or as an MCP server: `claude mcp add devcmd -- devcmd mcp`. [More](docs/mcp.md)
 | [Security](docs/security.md) | TLS, pinning, SPAKE2, sharing |
 | [Git](docs/git.md) · [Vault sync](docs/vault-sync.md) | Repositories and folders across devices |
 | [Remote builds](docs/remote-builds.md) · [Remote Docker](docs/remote-docker.md) | Use the compute and Docker engine of other devices |
-| [Handoff](docs/handoff.md) · [Remote shell](docs/shell.md) | Move work between devices, work on another device |
+| [Handoff](docs/handoff.md) · [T3 Code](docs/t3.md) · [Remote shell](docs/shell.md) | Move work between devices, work on another device |
 | [Files & clipboard](docs/files-clipboard.md) · [Network](docs/network.md) | `send`, `ls`/`fetch`, `clip`, Tailscale/VPN, Wake-on-LAN, `status` |
 | [Mirrors](docs/mirror.md) · [MCP server](docs/mcp.md) | Backups of other devices' repositories, devices as AI tools |
 | [Development tools](docs/dev-tools.md) · [Data & services](docs/data-services.md) · [Overview](docs/overview.md) | Project environments, tests on push, tests, benchmarks, releases, profiling, dev containers, images, databases, dashboard, schedules |

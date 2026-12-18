@@ -10,6 +10,7 @@
 | [Remote builds](remote-builds.md) | Build, test and run Go, Rust, C#, Swift/Xcode, Node.js, Python and Java/Kotlin on another device |
 | [Remote Docker & ports](remote-docker.md) | Use the Docker engine and services of another device |
 | [Handoff](handoff.md) | Continue working on another device – branch and uncommitted changes; park them there as a stash |
+| [T3 Code](t3.md) | Move T3 Code threads (agent sessions) to another device with their context; T3 Code over HTTPS |
 | [`.env` sync](env-sync.md) | Keep the `.env` files of a project in sync with paired devices |
 | [Remote shell](shell.md) | A terminal on another device, without SSH |
 | [Files & clipboard](files-clipboard.md) | `send` files, `clip` and a shared clipboard |
@@ -43,6 +44,8 @@
 | `devcmd repos [device]` | Repositories of a device | [Git](git.md) |
 | `devcmd handoff <device> [--env] [--include P]` | Continue the current work on another device | [Handoff](handoff.md) |
 | `devcmd pickup [name] [--dir D] [--as B]` | Take over a handoff | [Handoff](handoff.md) |
+| `devcmd t3 move [thread] --to D [--full]` | Move a T3 Code thread with its context, repository and changes | [T3 Code](t3.md) |
+| `devcmd t3 proxy [on\|off]` · `t3 proxy trust D` · `t3 list [--on D]` | T3 Code over HTTPS on port 13773, trusted on your devices | [T3 Code](t3.md#t3-code-over-https) |
 | `devcmd stash --to D [-m M] [--move] \| --from D` | Park uncommitted changes there as a git stash entry | [Handoff](handoff.md#stash-to-another-device) |
 | `devcmd env sync on\|off [--with D] \| push --to D \| pull --from D \| status` | `.env` files in sync with paired devices | [`.env` sync](env-sync.md) |
 | `devcmd shell [--on D] [-- command]` | Shell on another device | [Remote shell](shell.md) |

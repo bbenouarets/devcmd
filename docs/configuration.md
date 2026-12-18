@@ -83,6 +83,13 @@ accept = false     # paired devices may read/write .env files of projects (devcm
 [[env.project]]    # projects whose .env files are synced (devcmd env sync on)
 path = "/home/me/code/app"
 devices = []       # peer ids; empty = all paired devices
+
+[t3]
+accept = true                         # devcmd allow t3: threads may be moved here
+[t3.proxy]                            # devcmd t3 proxy on: T3 Code over HTTPS (absent: off)
+port = 13773                          # https://0.0.0.0:13773
+upstream = 3773                       # T3 Code on 127.0.0.1 (default: the running T3 Code's port, else 3773)
+names = ["box.lan"]                   # more names for the certificate
 ```
 
 The terminal interface has its own section ([TUI](tui.md#themes-and-key-bindings)):

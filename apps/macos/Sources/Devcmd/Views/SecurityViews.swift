@@ -13,6 +13,7 @@ struct SharingView: View {
         "clipboard": ("doc.on.clipboard", "Read and set the clipboard – text and images"),
         "browse": ("folder", "List and fetch files of your home folder – no hidden files, keys or tokens"),
         "env": ("key", "Read and write the .env files of projects – they hold secrets"),
+        "t3": ("arrow.right.arrow.left", "T3 Code: receive threads moved here"),
         "logs": ("text.alignleft", "The devcmd log, container and service logs"),
     ]
 

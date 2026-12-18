@@ -42,6 +42,11 @@ const TOOLS: &[Tool] = &[
         description: "Hand the repository in `dir` off to another device: branch, staged and unstaged changes and new files (the working tree here stays as it is). Continue there with devcmd_pickup.",
         params: &[DIR, DEVICE_REQ, ("env", "boolean", "Also send ignored .env files", false)],
     },
+    Tool {
+        name: "devcmd_t3_move",
+        description: "Move a T3 Code thread (by default the one this agent runs in) to another device: thread, transcript, attachments and repository state. It appears in T3 Code there and continues with its context. Only when the user asks for it.",
+        params: &[DEVICE_REQ, ("thread", "string", "Thread id or part of its title (default: this thread)", false), ("env", "boolean", "Also send ignored .env files", false), ("full", "boolean", "Copy the thread 1:1 incl. tool calls instead of T3 Code's session import", false)],
+    },
     Tool { name: "devcmd_pickup", description: "Take over a handoff from another device in the repository `dir` (or list waiting handoffs with list=true).", params: &[DIR, ("name", "string", "Repository or device, if several handoffs wait", false), ("list", "boolean", "Only list waiting handoffs", false)] },
     Tool { name: "devcmd_compose", description: "Run `docker compose` with the project in `dir` on a paired device (e.g. args [\"up\",\"-d\"] or [\"ps\"]).", params: &[DIR, DEVICE, ("args", "array", "Arguments for docker compose", true)] },
     Tool { name: "devcmd_wake", description: "Wake a sleeping paired device (Wake-on-LAN) and wait until it is online.", params: &[DEVICE_REQ] },
@@ -145,6 +150,17 @@ fn command_for(name: &str, a: &Value) -> Result<Invocation, String> {
             args.extend(["handoff".into(), need("device")?]);
             if b("env") {
                 args.push("--env".into());
+            }
+        }
+        "devcmd_t3_move" => {
+            args.extend(["t3".into(), "move".into()]);
+            args.extend(s("thread"));
+            args.extend(["--to".into(), need("device")?]);
+            if b("env") {
+                args.push("--env".into());
+            }
+            if b("full") {
+                args.push("--full".into());
             }
         }
         "devcmd_pickup" => {

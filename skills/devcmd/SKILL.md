@@ -76,10 +76,15 @@ devcmd stash --to <device> [-m msg] [--move]   # park uncommitted changes there 
 devcmd stash --from <device>        # newest changes devcmd parked there -> stash@{0} here
 devcmd env sync on|off [--with <device>] | push --to <device> | pull --from <device> | status   # .env files of this project, needs `allow env` there
 devcmd pickup [name] [--dir DIR] [--as BRANCH]   # inside the repo: restore; elsewhere: clone + restore
+devcmd t3 list [--on <device>]      # T3 Code threads
+devcmd t3 move [thread] --to <device> [--full]   # T3 Code thread (default: the one this agent runs in) + transcript + repo state; continues there
+devcmd t3 proxy on                  # T3 Code here over HTTPS: https://0.0.0.0:13773 → http://127.0.0.1:3773
+devcmd t3 proxy trust <device>      # trust that device's proxy certificate here (keychain / NSS)
 devcmd allow shell                  # on the device to reach (opt-in)
 devcmd shell [--on <device>] [-- '<command>']
 ```
 - **Pickup needs a clean working tree** (tracked files) and stops if the local branch has commits the handoff lacks – then use `--as <new-branch>`.
+- **`t3 move`** only when the user asks to move the session; it needs `devcmd allow t3` on the target. By default T3 Code imports the agent's own session there (full context, history shown as text); `--full` copies the thread 1:1.
 - **Handoff does not carry** ignored files (unless `--env` / `--include <path>`), stashes or other branches. The sender's copy is deleted after the pickup.
 
 ### Files, clipboard, network

@@ -34,7 +34,7 @@ const CERT_NAME: &str = "devcmd";
 // ring is used because it builds everywhere without extra tools (X25519,
 // AES-GCM, ChaCha20); rustls flags it only for lacking post-quantum key exchange.
 #[allow(deprecated)]
-fn provider() -> Arc<CryptoProvider> {
+pub(crate) fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
@@ -114,7 +114,7 @@ pub fn identity() -> Result<Arc<Identity>> {
     Ok(id)
 }
 
-fn write_private(path: &PathBuf, data: &[u8]) -> Result<()> {
+pub(crate) fn write_private(path: &PathBuf, data: &[u8]) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;

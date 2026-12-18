@@ -239,21 +239,15 @@ pub struct SendOpts {
     pub include: Vec<PathBuf>,
 }
 
-pub fn send(o: SendOpts) -> Result<()> {
-    let device = o.device.as_str();
-    let cwd = std::env::current_dir()?;
-    let dir = git::repo_root(&cwd).context("not inside a git repository")?;
+/// Snapshots branch, index and working tree of `dir` (plus `extra_refs`, pushed
+/// as they are) into this device's `handoff/<name>.git`, where a paired device
+/// fetches it.
+pub(crate) fn snapshot(cfg: &Config, dir: &Path, name: Option<&str>, env: bool, include: &[PathBuf], extra_refs: &[String]) -> Result<Handoff> {
+    let dir = dir.to_path_buf();
     if !git::has_head(&dir) {
         bail!("the repository has no commits yet – commit once, then hand off");
     }
-    let mut cfg = Config::load()?;
-    cfg.ensure_device_id()?;
-    let peer = cfg.peer(device).cloned().ok_or_else(|| anyhow!("'{device}' is not paired – see `devcmd devices`"))?;
-    if peer.addr.is_empty() {
-        bail!("address of {} unknown – is it online?", peer.name);
-    }
-
-    let name = util::slug(&dir.file_name().unwrap_or_default().to_string_lossy());
+    let name = util::slug(&name.map(str::to_string).unwrap_or_else(|| dir.file_name().unwrap_or_default().to_string_lossy().to_string()));
     let name = if name.is_empty() { "repo".to_string() } else { name };
     let repo = format!("handoff/{name}.git");
     let branch = git::run(&dir, &["symbolic-ref", "--short", "-q", "HEAD"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
@@ -268,7 +262,7 @@ pub fn send(o: SendOpts) -> Result<()> {
         fs::copy(&real_index, &tmp_index)?;
     }
     let tmp = tmp_index.to_string_lossy().to_string();
-    let extra = ignored_extras(&dir, o.env, &o.include)?;
+    let extra = ignored_extras(&dir, env, include)?;
     let work_tree = git_env(&dir, &["add", "-A"], &[("GIT_INDEX_FILE", &tmp)])
         .and_then(|_| {
             if extra.is_empty() {
@@ -294,13 +288,29 @@ pub fn send(o: SendOpts) -> Result<()> {
     }
     let bref = format!("refs/heads/{}", branch.as_deref().unwrap_or("handoff"));
     let bare_s = bare.to_string_lossy().to_string();
-    git::run(
-        &dir,
-        &["push", "--force", "--quiet", "--no-verify", &bare_s, &format!("{head}:{bref}"), &format!("{index}:refs/handoff/index"), &format!("{work}:refs/handoff/work")],
-    )?;
+    let mut push: Vec<String> = ["push", "--force", "--quiet", "--no-verify", &bare_s].iter().map(|s| s.to_string()).collect();
+    push.extend([format!("{head}:{bref}"), format!("{index}:refs/handoff/index"), format!("{work}:refs/handoff/work")]);
+    push.extend(extra_refs.iter().map(|r| format!("+{r}:{r}")));
+    let push: Vec<&str> = push.iter().map(String::as_str).collect();
+    git::run(&dir, &push)?;
     git::run(&bare, &["symbolic-ref", "HEAD", &bref])?;
 
-    let h = Handoff { from: String::new(), from_name: String::new(), repo: repo.clone(), branch: branch.clone(), head, index, work, origin: portable_origin(&cfg, &dir), files, time: 0, extra: extra.clone() };
+    Ok(Handoff { from: String::new(), from_name: String::new(), repo, branch, head, index, work, origin: portable_origin(cfg, &dir), files, time: 0, extra })
+}
+
+pub fn send(o: SendOpts) -> Result<()> {
+    let device = o.device.as_str();
+    let cwd = std::env::current_dir()?;
+    let dir = git::repo_root(&cwd).context("not inside a git repository")?;
+    let mut cfg = Config::load()?;
+    cfg.ensure_device_id()?;
+    let peer = cfg.peer(device).cloned().ok_or_else(|| anyhow!("'{device}' is not paired – see `devcmd devices`"))?;
+    if peer.addr.is_empty() {
+        bail!("address of {} unknown – is it online?", peer.name);
+    }
+    let h = snapshot(&cfg, &dir, None, o.env, &o.include, &[])?;
+    let (repo, branch, files, extra) = (h.repo.clone(), h.branch.clone(), h.files, h.extra.clone());
+    let name = repo_short(&repo).to_string();
     let body = serde_json::to_string(&h)?;
     match server::http("POST", &peers::endpoint(&cfg, Some(&peer)), "/api/handoff", Some(&body), Duration::from_secs(10)) {
         Ok((200, _)) => {
@@ -365,6 +375,115 @@ fn origin_url(cfg: &Config, o: &Origin) -> Option<(String, String)> {
     }
 }
 
+/// Clones the handoff repository of `h` to `target`, pointing it where the
+/// sender's repository points to.
+pub(crate) fn clone_for(cfg: &Config, h: &Handoff, target: &Path) -> Result<()> {
+    let url = format!("{}{}/{}", peers::SCHEME, h.from, h.repo);
+    git::clone(&url, target)?;
+    // Point the clone where the original points to.
+    match h.origin.as_ref().and_then(|or| origin_url(cfg, or)) {
+        Some((name, u)) => {
+            git::run(target, &["remote", "rename", "origin", &name]).ok();
+            git::run(target, &["remote", "set-url", &name, &u])?;
+            peers::link_repo(target, &u)?;
+            // Tracking refs came from the handoff copy, not from there.
+            if let Ok(refs) = git::run(target, &["for-each-ref", "--format=%(refname)", &format!("refs/remotes/{name}/")]) {
+                for r in refs.lines() {
+                    let _ = git::run(target, &["update-ref", "-d", r]);
+                }
+            }
+            let _ = git::run(target, &["branch", "--unset-upstream"]);
+            println!("  \x1b[2mRemote '{name}' → {u} (git fetch {name} to get its branches)\x1b[0m");
+        }
+        None => {
+            git::run(target, &["remote", "remove", "origin"])?;
+        }
+    }
+    Ok(())
+}
+
+/// Fetches the handoff `h` into `dir` and restores branch, index and working
+/// tree there (plus `refspecs`, fetched as well).
+pub(crate) fn restore(cfg: &Config, dir: &Path, h: &Handoff, as_branch: Option<&str>, refspecs: &[&str]) -> Result<()> {
+    let url = format!("{}{}/{}", peers::SCHEME, h.from, h.repo);
+    let dirty = git::run(dir, &["status", "--porcelain", "--untracked-files=no"])?;
+    if !dirty.trim().is_empty() {
+        bail!("this working tree has uncommitted changes – commit or stash them first (git stash -u)");
+    }
+    // Fetch through this device's server (encrypted to the sender).
+    let fetch_url = peers::http_url(cfg, &url)?;
+    let exe = std::env::current_exe()?.to_string_lossy().replace('\'', "'\\''");
+    let helper = format!("credential.helper=!'{exe}' credential");
+    let fetch = git::run(
+        dir,
+        &[&["-c", "credential.helper=", "-c", &helper, "fetch", "--quiet", "--no-tags", &fetch_url, "+refs/handoff/*:refs/devcmd-handoff/*", "+refs/heads/*:refs/devcmd-handoff/heads/*"][..], refspecs].concat(),
+    );
+    if let Err(e) = fetch {
+        bail!("could not fetch the handoff from {} – is it online and devcmd running there?\n{e:#}", h.from_name);
+    }
+    for sha in [&h.head, &h.index, &h.work] {
+        git::run(dir, &["cat-file", "-e", &format!("{sha}^{{commit}}")]).map_err(|_| anyhow!("the handoff changed on {} – pick up the newer one", h.from_name))?;
+    }
+
+    // Branch at the sender's HEAD.
+    match as_branch.or(h.branch.as_deref()) {
+        Some(b) => {
+            let local = git::run(dir, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{b}")]).ok().map(|s| s.trim().to_string());
+            match local {
+                None => {
+                    git::run(dir, &["checkout", "--quiet", "-b", b, &h.head])?;
+                    let up = format!("refs/remotes/origin/{b}");
+                    if git::run(dir, &["rev-parse", "--verify", "--quiet", &up]).is_ok() {
+                        let _ = git::run(dir, &["branch", "--quiet", "--set-upstream-to", &format!("origin/{b}"), b]);
+                    }
+                }
+                Some(l) if l == h.head => {
+                    git::run(dir, &["checkout", "--quiet", b])?;
+                }
+                Some(l) => {
+                    if git::run(dir, &["merge-base", "--is-ancestor", &l, &h.head]).is_err() {
+                        bail!("branch {b} here has commits the handoff does not have – pick up into a new branch: devcmd pickup --as {b}-handoff");
+                    }
+                    git::run(dir, &["checkout", "--quiet", b])?;
+                    git::run(dir, &["merge", "--quiet", "--ff-only", &h.head])?;
+                }
+            }
+        }
+        None => {
+            git::run(dir, &["checkout", "--quiet", "--detach", &h.head])?;
+        }
+    }
+
+    // Index first, then the working tree on top of HEAD.
+    git::run(dir, &["read-tree", &h.index])?;
+    let diff = git::cmd(dir).args(["diff", "--binary", "--full-index", &h.head, &h.work]).output()?;
+    if !diff.status.success() {
+        bail!("git diff failed: {}", String::from_utf8_lossy(&diff.stderr).trim());
+    }
+    if !diff.stdout.is_empty() {
+        let mut child = git::cmd(dir).args(["apply", "--whitespace=nowarn", "-"]).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        child.stdin.take().unwrap().write_all(&diff.stdout)?;
+        let out = child.wait_with_output()?;
+        if !out.status.success() {
+            bail!(
+                "could not restore the changes (an untracked file here may be in the way): {}\nThe snapshot stays available: refs/devcmd-handoff/work",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+    }
+
+    // Done: forget it.
+    for r in ["refs/devcmd-handoff/index", "refs/devcmd-handoff/work"] {
+        let _ = git::run(dir, &["update-ref", "-d", r]);
+    }
+    if let Ok(refs) = git::run(dir, &["for-each-ref", "--format=%(refname)", "refs/devcmd-handoff/heads/"]) {
+        for r in refs.lines() {
+            let _ = git::run(dir, &["update-ref", "-d", r]);
+        }
+    }
+    Ok(())
+}
+
 pub fn pickup(o: PickupOpts) -> Result<()> {
     let cfg = Config::load()?;
     let mut list = load();
@@ -398,7 +517,6 @@ pub fn pickup(o: PickupOpts) -> Result<()> {
     if cfg.peer(&h.from).is_none() {
         bail!("{} is not paired any more", h.from_name);
     }
-    let url = format!("{}{}/{}", peers::SCHEME, h.from, h.repo);
 
     let dir = match here {
         Some(d) => d,
@@ -408,105 +526,12 @@ pub fn pickup(o: PickupOpts) -> Result<()> {
                 bail!("{} already exists – run `devcmd pickup` inside it, or choose another --dir", target.display());
             }
             println!("Cloning {} from {} → {}", repo_short(&h.repo), h.from_name, target.display());
-            git::clone(&url, &target)?;
-            // Point the clone where the original points to.
-            match h.origin.as_ref().and_then(|or| origin_url(&cfg, or)) {
-                Some((name, u)) => {
-                    git::run(&target, &["remote", "rename", "origin", &name]).ok();
-                    git::run(&target, &["remote", "set-url", &name, &u])?;
-                    peers::link_repo(&target, &u)?;
-                    // Tracking refs came from the handoff copy, not from there.
-                    if let Ok(refs) = git::run(&target, &["for-each-ref", "--format=%(refname)", &format!("refs/remotes/{name}/")]) {
-                        for r in refs.lines() {
-                            let _ = git::run(&target, &["update-ref", "-d", r]);
-                        }
-                    }
-                    let _ = git::run(&target, &["branch", "--unset-upstream"]);
-                    println!("  \x1b[2mRemote '{name}' → {u} (git fetch {name} to get its branches)\x1b[0m");
-                }
-                None => {
-                    git::run(&target, &["remote", "remove", "origin"])?;
-                }
-            }
+            clone_for(&cfg, &h, &target)?;
             target
         }
     };
 
-    let dirty = git::run(&dir, &["status", "--porcelain", "--untracked-files=no"])?;
-    if !dirty.trim().is_empty() {
-        bail!("this working tree has uncommitted changes – commit or stash them first (git stash -u)");
-    }
-    // Fetch through this device's server (encrypted to the sender).
-    let fetch_url = peers::http_url(&cfg, &url)?;
-    let exe = std::env::current_exe()?.to_string_lossy().replace('\'', "'\\''");
-    let helper = format!("credential.helper=!'{exe}' credential");
-    let fetch = git::run(
-        &dir,
-        &["-c", "credential.helper=", "-c", &helper, "fetch", "--quiet", "--no-tags", &fetch_url, "+refs/handoff/*:refs/devcmd-handoff/*", "+refs/heads/*:refs/devcmd-handoff/heads/*"],
-    );
-    if let Err(e) = fetch {
-        bail!("could not fetch the handoff from {} – is it online and devcmd running there?\n{e:#}", h.from_name);
-    }
-    for sha in [&h.head, &h.index, &h.work] {
-        git::run(&dir, &["cat-file", "-e", &format!("{sha}^{{commit}}")]).map_err(|_| anyhow!("the handoff changed on {} – pick up the newer one", h.from_name))?;
-    }
-
-    // Branch at the sender's HEAD.
-    match o.as_branch.as_deref().or(h.branch.as_deref()) {
-        Some(b) => {
-            let local = git::run(&dir, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{b}")]).ok().map(|s| s.trim().to_string());
-            match local {
-                None => {
-                    git::run(&dir, &["checkout", "--quiet", "-b", b, &h.head])?;
-                    let up = format!("refs/remotes/origin/{b}");
-                    if git::run(&dir, &["rev-parse", "--verify", "--quiet", &up]).is_ok() {
-                        let _ = git::run(&dir, &["branch", "--quiet", "--set-upstream-to", &format!("origin/{b}"), b]);
-                    }
-                }
-                Some(l) if l == h.head => {
-                    git::run(&dir, &["checkout", "--quiet", b])?;
-                }
-                Some(l) => {
-                    if git::run(&dir, &["merge-base", "--is-ancestor", &l, &h.head]).is_err() {
-                        bail!("branch {b} here has commits the handoff does not have – pick up into a new branch: devcmd pickup --as {b}-handoff");
-                    }
-                    git::run(&dir, &["checkout", "--quiet", b])?;
-                    git::run(&dir, &["merge", "--quiet", "--ff-only", &h.head])?;
-                }
-            }
-        }
-        None => {
-            git::run(&dir, &["checkout", "--quiet", "--detach", &h.head])?;
-        }
-    }
-
-    // Index first, then the working tree on top of HEAD.
-    git::run(&dir, &["read-tree", &h.index])?;
-    let diff = git::cmd(&dir).args(["diff", "--binary", "--full-index", &h.head, &h.work]).output()?;
-    if !diff.status.success() {
-        bail!("git diff failed: {}", String::from_utf8_lossy(&diff.stderr).trim());
-    }
-    if !diff.stdout.is_empty() {
-        let mut child = git::cmd(&dir).args(["apply", "--whitespace=nowarn", "-"]).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-        child.stdin.take().unwrap().write_all(&diff.stdout)?;
-        let out = child.wait_with_output()?;
-        if !out.status.success() {
-            bail!(
-                "could not restore the changes (an untracked file here may be in the way): {}\nThe snapshot stays available: refs/devcmd-handoff/work",
-                String::from_utf8_lossy(&out.stderr).trim()
-            );
-        }
-    }
-
-    // Done: forget it.
-    for r in ["refs/devcmd-handoff/index", "refs/devcmd-handoff/work"] {
-        let _ = git::run(&dir, &["update-ref", "-d", r]);
-    }
-    if let Ok(refs) = git::run(&dir, &["for-each-ref", "--format=%(refname)", "refs/devcmd-handoff/heads/"]) {
-        for r in refs.lines() {
-            let _ = git::run(&dir, &["update-ref", "-d", r]);
-        }
-    }
+    restore(&cfg, &dir, &h, o.as_branch.as_deref(), &[])?;
     list.retain(|x| !(x.from == h.from && x.repo == h.repo));
     save(&list)?;
     // The sender may delete its copy now (it may contain secrets).
