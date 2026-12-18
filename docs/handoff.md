@@ -38,6 +38,21 @@ devcmd handoff macbook --include config/local.yml # any ignored file or folder (
 
 They travel like the rest – encrypted, only to the paired device – and arrive with mode `0600`. As soon as the other device has picked up the handoff, the sender deletes its copy (`handoff/<repo>.git`), and the receiver drops the fetched snapshot objects.
 
+## Stash to another device
+
+A lighter handoff: park the uncommitted changes in the same repository on another device, without switching anything there.
+
+```sh
+devcmd stash --to macbook -m "try the new parser"   # here: nothing changes
+devcmd stash --to macbook --move                    # here: changes removed (kept as a local stash entry)
+devcmd stash --from macbook                         # the newest parked changes from there → stash@{0} here
+```
+
+- Staged and unstaged changes and new files are sent (like `git stash -u`); ignored files such as `.env` stay home ([`.env` sync](env-sync.md) handles those).
+- On the other device they become a regular stash entry `devcmd: <message> (from <device>)` in the same repository – its working tree and branch stay as they are. Use them with `git stash apply`, or `git stash branch <name>` if that device is on another commit (devcmd says so).
+- The repository is found there by its git remotes (or its folder name), like for [`.env` sync](env-sync.md#finding-the-project-on-the-other-device). The commits the changes are based on travel along if the other device does not have them yet.
+- `--from` only fetches entries devcmd parked there (their message starts with `devcmd:`), never your other stashes.
+
 ## In the TUI
 
 In the **Devices** tab, with devcmd opened inside the repository: select a paired device and press **H** to hand off to it. **O** picks up a handoff waiting for this repository.

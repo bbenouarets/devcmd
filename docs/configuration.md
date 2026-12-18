@@ -77,6 +77,12 @@ sync = false       # shared clipboard (devcmd clip --sync on)
 accept = false     # paired devices may list and fetch files of the home directory (devcmd allow browse)
 hidden = false     # also hidden files (dotfiles); keys and tokens are never handed out
 guarded = false    # macOS: also Desktop, Documents, Downloads … (macOS asks for permission)
+
+[env]
+accept = false     # paired devices may read/write .env files of projects (devcmd allow env)
+[[env.project]]    # projects whose .env files are synced (devcmd env sync on)
+path = "/home/me/code/app"
+devices = []       # peer ids; empty = all paired devices
 ```
 
 Time-limited shares (`devcmd allow … --for-time`) are kept as `[[timed]]` entries (`what`, `peer`, `until` as Unix time) until they end.

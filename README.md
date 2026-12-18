@@ -28,15 +28,16 @@ devcmd connects your machines – say a MacBook and a Linux workstation – dire
 | Feature | Description |
 | --- | --- |
 | 🔗 **Git between devices** | Share, clone and push repositories – with stable `devcmd://device/repo` remotes instead of IP addresses. [More](docs/git.md) |
-| 📝 **Vault sync** | Keep Obsidian vaults and folders in sync on all devices, with history and automatic conflict resolution. [More](docs/vault-sync.md) |
+| 📝 **Vault sync** | Keep Obsidian vaults and folders in sync on all devices, with history and automatic conflict resolution – also VS Code and Zed settings and a shared shell snippet (`--preset`). [More](docs/vault-sync.md) |
 | 🛠️ **Remote builds** | Build, test and run Go, Rust, C#, Swift/Xcode, Node.js, Python and Java/Kotlin projects on another device – live output, `--watch`, binaries come back, a build cache shared between devices. [More](docs/remote-builds.md) |
 | 🐳 **Remote Docker** | Use another device's Docker engine as a Docker context, including `compose` – without exposing Docker to the network. [More](docs/remote-docker.md) |
-| 🔀 **Handoff** | Continue on another device mid-change: branch, staged and unstaged changes, new files and optionally `.env` files – no WIP commit. [More](docs/handoff.md) |
+| 🔀 **Handoff** | Continue on another device mid-change: branch, staged and unstaged changes, new files and optionally `.env` files – no WIP commit. Or park them there as a stash with `devcmd stash --to`. [More](docs/handoff.md) |
+| 🔑 **`.env` sync** | `devcmd env sync on` keeps the secrets of a project in sync with the same project on your other devices – encrypted, never through git. [More](docs/env-sync.md) |
 | 💻 **Remote shell** | A terminal on another device without SSH – colours, `vim`, window size. [More](docs/shell.md) |
 | 🔌 **Port forwarding** | Reach services of another device as `localhost` – `--auto` follows its dev servers. [More](docs/remote-docker.md#port-forwarding) |
 | 📤 **Files & clipboard** | `devcmd send` like AirDrop between macOS and Linux, browse and fetch another device's files (`devcmd ls`/`fetch`, TUI), `devcmd clip` with text and images and an optional shared clipboard. [More](docs/files-clipboard.md) |
 | 🌍 **Beyond the LAN** | Reach devices over Tailscale or a VPN, wake them with Wake-on-LAN, see CPU/RAM/disk with `devcmd status`. [More](docs/network.md) |
-| 🗄️ **Mirrors** | Backup copies of another device's repositories, kept up to date in the background. [More](docs/mirror.md) |
+| 🗄️ **Mirrors** | Backup copies of another device's repositories, kept up to date in the background – `mirror push` puts one on every device. [More](docs/mirror.md) |
 | ⚡ **Remote dev servers** | `devcmd dev --on workstation` runs `next dev`, Vite & co. there with hot reload – changes are mirrored at once, the ports appear on `localhost`. [More](docs/remote-builds.md#dev-servers-with-hot-reload-devcmd-dev) |
 | 🧹 **Cleaning up** | `devcmd space` shows what fills the disk – caches, simulators, Xcode archives, Docker, AI models, VMs – and deletes what is safe; `devcmd clean` frees `target/`, `node_modules`, venvs and tool caches, also automatically. [More](docs/clean.md) |
 | 📡 **Dev servers** | `devcmd ports` shows which dev servers run where – Vite, Django, Docker … – and how to reach them. [More](docs/ports.md) |

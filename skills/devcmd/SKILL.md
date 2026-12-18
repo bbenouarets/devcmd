@@ -39,7 +39,7 @@ Full documentation: https://github.com/bbenouarets/devcmd/tree/main/docs
 - **The first `devcmd` command on a machine installs a user service** (systemd user unit `devcmd.service` on Linux, LaunchAgent `dev.devcmd` on macOS). That is intended on the user's own machines. In tests and sandboxes, set `DEVCMD_NO_SERVICE=1` to prevent it.
 - **Do not grant access without the user's say-so.** That covers `devcmd allow builds|docker|ports|logs|shell|clipboard|browse`, `devcmd builder on` and `devcmd clip --sync on`. Builds let paired devices run code here. Docker access equals root. Ports expose services that are bound to localhost. A shell can do anything the user can. Prefer `--for <device>` when the user only wants one device to have access, and `--for-time 1h` when it is only needed for a while.
 - **`devcmd shell` without a command is interactive.** Agents should pass a command: `devcmd shell --on <device> -- '<command>'` (or pipe commands in). The remote exit code becomes devcmd's exit code.
-- **`devcmd handoff --env` sends secrets** (ignored `.env` files) to the other device. Only use it when the user asked for it.
+- **`devcmd handoff --env` sends secrets** (ignored `.env` files) to the other device. Only use it when the user asked for it. The same goes for `devcmd env sync on|push|pull` and `devcmd allow env`.
 - **`devcmd build|test --watch` runs until stopped.** Do not use it in agent runs.
 - **`devcmd update --all` updates other devices too.** Only run it when the user asked to update their devices.
 - **`devcmd forward` and `devcmd docker proxy` run until they are stopped.** Start them in the background and stop them when you are done.
@@ -72,6 +72,9 @@ Remotes use `devcmd://<device>/<repo>.git`, not an IP. Linked repos include `pee
 ```sh
 devcmd handoff <device>             # send branch + staged/unstaged/untracked changes; this tree stays unchanged
 devcmd pickup --list                # on the other device: waiting handoffs
+devcmd stash --to <device> [-m msg] [--move]   # park uncommitted changes there as a git stash entry (its tree stays untouched)
+devcmd stash --from <device>        # newest changes devcmd parked there -> stash@{0} here
+devcmd env sync on|off [--with <device>] | push --to <device> | pull --from <device> | status   # .env files of this project, needs `allow env` there
 devcmd pickup [name] [--dir DIR] [--as BRANCH]   # inside the repo: restore; elsewhere: clone + restore
 devcmd allow shell                  # on the device to reach (opt-in)
 devcmd shell [--on <device>] [-- '<command>']
@@ -92,6 +95,7 @@ devcmd top [--on <device>] [-n 15] [-w]  # processes with the highest CPU/memory
 devcmd wake <device> [--no-wait]        # Wake-on-LAN (MAC learned while it was online)
 devcmd address <device> [host[:port]] [--remove]   # extra addresses: Tailscale name/IP, VPN, fixed IP
 devcmd mirror add <device> [repo] | list | update | remove <device> [repo] [--delete]
+devcmd mirror push [repo|--all] [--to all|<device>,…]   # every paired device keeps a backup of this device's repository
 devcmd ports [--on <device>|all] [--all]   # running dev servers: port, program, project, container, how to reach
 devcmd space [--on <device>] [--deep]                 # what fills the disk: caches, simulators, archives, Docker, models, VMs, largest folders
 devcmd space --clean [KEY...] [--dry-run] [--yes]      # delete the safe items (or the named ones)
@@ -117,6 +121,7 @@ devcmd forward --on <device> --auto [ports…]   # forward the device's dev serv
 ### Vault and folder sync
 ```sh
 devcmd vault add <folder> [--name NAME] [--from <device>]
+devcmd vault add --preset vscode|zed|shell [--install]   # editor settings / shared shell snippet, right path per OS
 devcmd vault list
 devcmd vault sync [NAME]
 devcmd vault conflicts
@@ -181,8 +186,8 @@ devcmd rotate [--force]                                         # new certificat
 
 ### Remote Docker, compose and port forwarding
 ```sh
-devcmd allow [builds|docker|ports|logs|shell|files|clipboard|browse] [--for <device>] [--project <name>] [--for-time 1h]   # on the device that shares; no argument: show; --for-time: ends by itself
-devcmd deny builds|docker|ports|logs|shell|files|clipboard|browse [--for <device>]
+devcmd allow [builds|docker|ports|logs|shell|files|clipboard|browse|env] [--for <device>] [--project <name>] [--for-time 1h]   # on the device that shares; no argument: show; --for-time: ends by itself
+devcmd deny builds|docker|ports|logs|shell|files|clipboard|browse|env [--for <device>]
 devcmd audit [--since 1d] [--device <name>] [--what shell] [--json]   # which paired device used what here, and when
 devcmd docker connect [<device>]     # creates docker context "<device>" -> local socket -> devcmd -> its engine
 docker --context <device> ps         # then use docker as usual (or: docker context use <device>)
@@ -220,7 +225,7 @@ Logs:
 | Config (`config.toml`, mode 0600, contains tokens) | `~/.config/devcmd/` | `~/Library/Application Support/devcmd/` |
 | Data (repos, build workspaces, pairing state) | `~/.local/share/devcmd/` | `~/Library/Application Support/devcmd/` |
 
-Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] auto`, `[build]`/`[docker]`/`[ports]`/`[logs]`/`[shell]`/`[files]`/`[clipboard]`/`[browse]` with `accept` and `devices` (peer ids; empty = all), `[docker] connect`, `[files] dir`, `[clipboard] sync`, `[browse] hidden/guarded`, `[clean] auto/paths/older_than_days/warn_free_gb/caches`, `[cache] host/max_gb/use/token`, `[sync] ...`, `[[peer]]`, `[[vault]]` and `[[mirror]]` entries.
+Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] auto`, `[build]`/`[docker]`/`[ports]`/`[logs]`/`[shell]`/`[files]`/`[clipboard]`/`[browse]`/`[env]` with `accept` and `devices` (peer ids; empty = all), `[docker] connect`, `[files] dir`, `[clipboard] sync`, `[browse] hidden/guarded`, `[clean] auto/paths/older_than_days/warn_free_gb/caches`, `[cache] host/max_gb/use/token`, `[env] project`, `[sync] ...`, `[[peer]]`, `[[vault]]` and `[[mirror]]` entries.
 
 ## Troubleshooting
 
@@ -247,7 +252,8 @@ Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] aut
   - `transfer.rs`: `send`, `clip` (text and PNG images), clipboard sync (`/api/send`, `/api/clip`)
   - `browse.rs`: `ls`, `fetch`, the TUI's file browser (`/api/files/list`, `/api/files/get`)
   - `sysinfo.rs`: stats, interfaces, MAC, Wake-on-LAN
-  - `mirror.rs`: repository mirrors
+  - `mirror.rs`: repository mirrors (also `mirror push` to all devices)
+  - `envsync.rs`: `.env` sync; `stash.rs`: stash to/from devices; `presets.rs`: vault presets
   - `mcp.rs`: the MCP server
   - `clean.rs`: `devcmd clean`
   - `ports.rs`: `devcmd ports`, `/api/ports`

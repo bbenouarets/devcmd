@@ -9,7 +9,8 @@
 | [Vault sync](vault-sync.md) | Keep Obsidian vaults and folders in sync, resolve conflicts |
 | [Remote builds](remote-builds.md) | Build, test and run Go, Rust, C#, Swift/Xcode, Node.js, Python and Java/Kotlin on another device |
 | [Remote Docker & ports](remote-docker.md) | Use the Docker engine and services of another device |
-| [Handoff](handoff.md) | Continue working on another device – branch and uncommitted changes |
+| [Handoff](handoff.md) | Continue working on another device – branch and uncommitted changes; park them there as a stash |
+| [`.env` sync](env-sync.md) | Keep the `.env` files of a project in sync with paired devices |
 | [Remote shell](shell.md) | A terminal on another device, without SSH |
 | [Files & clipboard](files-clipboard.md) | `send` files, `clip` and a shared clipboard |
 | [Network](network.md) | Devices outside the LAN (Tailscale, VPN), Wake-on-LAN, `status` |
@@ -42,6 +43,8 @@
 | `devcmd repos [device]` | Repositories of a device | [Git](git.md) |
 | `devcmd handoff <device> [--env] [--include P]` | Continue the current work on another device | [Handoff](handoff.md) |
 | `devcmd pickup [name] [--dir D] [--as B]` | Take over a handoff | [Handoff](handoff.md) |
+| `devcmd stash --to D [-m M] [--move] \| --from D` | Park uncommitted changes there as a git stash entry | [Handoff](handoff.md#stash-to-another-device) |
+| `devcmd env sync on\|off [--with D] \| push --to D \| pull --from D \| status` | `.env` files in sync with paired devices | [`.env` sync](env-sync.md) |
 | `devcmd shell [--on D] [-- command]` | Shell on another device | [Remote shell](shell.md) |
 | `devcmd send <paths…> [--to D]` | Files and folders to another device's Downloads | [Files & clipboard](files-clipboard.md) |
 | `devcmd clip --to D \| --from D \| --sync on\|off` | Clipboard between devices | [Files & clipboard](files-clipboard.md) |
@@ -49,6 +52,7 @@
 | `devcmd wake <device>` | Wake-on-LAN | [Network](network.md#wake-on-lan) |
 | `devcmd address <device> [host[:port]]` | Addresses outside the LAN | [Network](network.md) |
 | `devcmd mirror add\|list\|update\|remove` | Backup mirrors | [Mirrors](mirror.md) |
+| `devcmd mirror push [repo\|--all] [--to all\|D,…]` | Every paired device keeps a backup of this device's repository | [Mirrors](mirror.md#mirroring-to-all-devices) |
 | `devcmd mcp` | MCP server on stdio | [MCP server](mcp.md) |
 | `devcmd space [--on D] [--clean [KEY…]] [--deep]` | What fills the disk; delete what is safe to delete | [Cleaning up](clean.md#what-fills-the-disk-devcmd-space) |
 | `devcmd clean [path] [--older-than N] [--caches] [--remote]` | Free disk space taken by builds | [Cleaning up](clean.md) |
@@ -57,6 +61,7 @@
 | `devcmd debug [--on D] [--vscode] [-- args]` | Run under the debugger there, attach from here | [Remote debugging](remote-debugging.md) |
 | `devcmd clean --auto on\|off [path]` | Clean up old build output in the background | [Cleaning up](clean.md#automatically) |
 | `devcmd vault add\|list\|sync\|remove\|conflicts\|diff\|resolve` | Vault sync | [Vault sync](vault-sync.md) |
+| `devcmd vault add --preset vscode\|zed\|shell [--install]` | Editor settings and a shell snippet on every device | [Vault sync](vault-sync.md#settings-and-dotfiles) |
 | `devcmd build\|test\|run [--on D\|all] [--watch]` | Remote builds (`all`: every build device at once) | [Remote builds](remote-builds.md) |
 | `devcmd remote --on D -- <command>` | Run any command in the project there | [Remote builds](remote-builds.md) |
 | `devcmd dev --on D [-- <command>]` | Dev server there with hot reload, ports on localhost | [Remote builds](remote-builds.md#dev-servers-with-hot-reload-devcmd-dev) |
@@ -64,7 +69,7 @@
 | `devcmd docker connect\|disconnect\|status\|proxy` | Remote Docker | [Remote Docker](remote-docker.md) |
 | `devcmd compose --on D …` | `docker compose` there, with the project files | [Remote Docker](remote-docker.md) |
 | `devcmd forward [--on D] [--auto] 5432 8080:80` | Ports of a device as `localhost` (`--auto`: its dev servers) | [Remote Docker](remote-docker.md) |
-| `devcmd allow\|deny [builds\|docker\|ports\|logs\|shell\|files\|clipboard] [--for D] [--project P] [--for-time 1h]` | Sharing, for all or some devices (builds: or projects), optionally for a limited time | [Security](security.md#sharing) |
+| `devcmd allow\|deny [builds\|docker\|ports\|logs\|shell\|files\|clipboard\|browse\|env] [--for D] [--project P] [--for-time 1h]` | Sharing, for all or some devices (builds: or projects), optionally for a limited time | [Security](security.md#sharing) |
 | `devcmd audit [--since 1d] [--device D] [--what shell] [--json]` | Which device used what here, and when | [Security](security.md#audit-log) |
 | `devcmd up [--on D] [--init] [--no-logs]` · `devcmd down` | Project environment from `.devcmd.toml`: compose, ports, logs | [Development tools](dev-tools.md#project-environment-devcmd-up) |
 | `devcmd hooks install [--on D] [--shared]\|uninstall\|status` | Tests on every push, result as notification | [Development tools](dev-tools.md#tests-on-push) |
