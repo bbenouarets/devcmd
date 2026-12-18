@@ -43,7 +43,19 @@ devcmd dev --on workstation -- npx vite  # any command
 devcmd dev --on workstation -p 3000      # forward exactly this port
 ```
 
-The dev server (Next.js, Vite, Nuxt, Astro …) runs on the other device, and working with it feels as if it ran here:
+Which dev server – the first that applies, from the current folder upwards to the repository root:
+
+| Found | Runs there |
+| --- | --- |
+| `dev = "…"` in [`.devcmd.toml`](dev-tools.md#project-environment-devcmd-up) | That command (in the folder of `.devcmd.toml`); `dev = { command = "…", ports = [3000] }` also fixes the ports. Its `device` is used when `--on` is missing |
+| `package.json` with a `dev`, `start` or `serve` script | `<pm> run dev` – the package manager from the lockfile (bun, pnpm, yarn, npm); dependencies are installed the first time and when `package.json` or the lockfile changed |
+| `manage.py` (Django) | `manage.py runserver` – with `uv` if it is installed there and there is a `pyproject.toml`, otherwise in a `.venv` with `requirements.txt` (or `pip install -e .`) installed when it changed |
+| `Gemfile` and `bin/dev` or `bin/rails` (Rails) | `bundle install` when the Gemfile changed, then `bin/dev` (or `bin/rails server`) |
+| `go.mod` | [Air](https://github.com/air-verse/air) – rebuilds and restarts on every change (`air` if installed there, otherwise `go run github.com/air-verse/air@latest`) |
+
+The command devcmd chose is shown at the start (`dev server: pnpm run dev`). Anything else: `devcmd dev --on workstation -- <command>`.
+
+The dev server (Next.js, Vite, Nuxt, Astro, Django, Rails …) runs on the other device, and working with it feels as if it ran here:
 
 - The project is sent once; afterwards every saved change is mirrored within a fraction of a second – new and deleted files included – so the dev server's own file watcher and hot module reload react as usual.
 - The ports the dev server opens are forwarded to the **same port** on `localhost` (`http://localhost:3000`), WebSockets included, so HMR works in the browser. If the port is taken here, the next free one (`13000`, …) is used and shown.

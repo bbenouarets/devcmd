@@ -140,7 +140,7 @@ devcmd build [--on <device>] [-r] [--lang go|rust|csharp|swift|xcode|node|python
 devcmd test  [--on <device>] [-r] [-- tool args]
 devcmd run   [--on <device>] [-r] [-- program args]
 devcmd remote [--on <device>] -- '<shell command>'
-devcmd dev [--on <device>] [-p PORT] [-- <command>]   # dev server there (next dev, vite …), live file sync for hot reload, ports on localhost
+devcmd dev [--on <device>] [-p PORT] [-- <command>]   # dev server there with live file sync for hot reload, ports on localhost; default: dev = "…" in .devcmd.toml, package.json dev/start/serve, Django, Rails, Go (Air)
 devcmd cache host on [--max 20G]     # this device keeps the shared build cache (sccache, Gradle, Bazel)
 devcmd cache use <device>|off        # builds here use it; devcmd cache [status|clear|env]
 ```

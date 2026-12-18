@@ -18,6 +18,7 @@ devcmd down             # stops the compose stack
 device = "workstation"          # where it runs (default: this device)
 ports = ["5432", "8080:80"]     # forwarded to localhost here: PORT or LOCAL:REMOTE
 logs = ["compose:api", "docker:redis", "unit:nginx"]
+dev = "pnpm dev"                # the dev server for devcmd dev (or: dev = { command = "pnpm dev", ports = [3000] })
 
 [compose]
 file = "compose.yaml"           # default: docker compose finds it

@@ -30,6 +30,34 @@ pub struct Profile {
     /// Logs to follow: `compose:<service>`, `docker:<container>`, `unit:<service>`, `devcmd`.
     pub logs: Vec<String>,
     pub compose: Option<Compose>,
+    /// The dev server for `devcmd dev`: `dev = "pnpm dev"` or `[dev] command, ports`.
+    pub dev: Option<Dev>,
+}
+
+/// `dev = "pnpm dev"` or a table with the command and the ports to forward.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum Dev {
+    Command(String),
+    Full {
+        command: String,
+        #[serde(default)]
+        ports: Vec<u16>,
+    },
+}
+
+impl Dev {
+    pub fn command(&self) -> &str {
+        match self {
+            Dev::Command(c) | Dev::Full { command: c, .. } => c,
+        }
+    }
+    pub fn ports(&self) -> &[u16] {
+        match self {
+            Dev::Command(_) => &[],
+            Dev::Full { ports, .. } => ports,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -270,6 +298,7 @@ fn init(dir: &Path, force: bool) -> Result<()> {
         Some(svc) => s.push_str(&format!("logs = [\"compose:{svc}\"]\n")),
         None => s.push_str("logs = []\n"),
     }
+    s.push_str("\n# The dev server for `devcmd dev --on <device>` (default: detected – the dev script of\n# package.json, Django, Rails, Go with Air). With ports: dev = { command = \"pnpm dev\", ports = [3000] }\n# dev = \"pnpm dev\"\n");
     if let Some(f) = compose {
         s.push_str("\n[compose]\n");
         s.push_str(&format!("file = \"{f}\"\n"));
@@ -295,6 +324,10 @@ mod tests {
         assert_eq!(p.ports, vec!["5432", "8080:80"]);
         assert_eq!(p.compose.unwrap().services, vec!["db"]);
         assert!(parse("ports = [\"x\"]").is_err());
+        let p = parse("dev = \"pnpm dev\"").unwrap();
+        assert_eq!(p.dev.as_ref().map(|d| d.command()), Some("pnpm dev"));
+        let p = parse("[dev]\ncommand = \"bin/dev\"\nports = [3000]").unwrap();
+        assert_eq!(p.dev.as_ref().map(|d| d.ports().to_vec()), Some(vec![3000]));
         assert!(parse("unknown = 1").is_err());
         assert_eq!(parse("").unwrap(), Profile::default());
     }
