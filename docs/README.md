@@ -43,7 +43,7 @@
 | `devcmd mirror add\|list\|update\|remove` | Backup mirrors | [Mirrors](mirror.md) |
 | `devcmd mcp` | MCP server on stdio | [MCP server](mcp.md) |
 | `devcmd vault add\|list\|sync\|remove\|conflicts\|diff\|resolve` | Vault sync | [Vault sync](vault-sync.md) |
-| `devcmd build\|test\|run [--on D] [--watch]` | Remote builds | [Remote builds](remote-builds.md) |
+| `devcmd build\|test\|run [--on D\|all] [--watch]` | Remote builds (`all`: every build device at once) | [Remote builds](remote-builds.md) |
 | `devcmd remote --on D -- <command>` | Run any command in the project there | [Remote builds](remote-builds.md) |
 | `devcmd builder on\|off\|status\|clean` | Manage accepting builds | [Remote builds](remote-builds.md) |
 | `devcmd docker connect\|disconnect\|status\|proxy` | Remote Docker | [Remote Docker](remote-docker.md) |

@@ -89,7 +89,7 @@ enum Cmd {
     /// Run any command in the project on a paired device:
     /// devcmd remote --on <device> -- <command>
     Remote {
-        /// Device to run on (default: the only device that accepts builds)
+        /// Device to run on (default: the only device that accepts builds; `all`: every one)
         #[arg(long)]
         on: Option<String>,
         /// The command (one argument is run by the shell)
@@ -277,7 +277,8 @@ enum Cmd {
 
 #[derive(clap::Args)]
 struct BuildArgs {
-    /// Device to build on (default: the only device that accepts builds)
+    /// Device to build on (default: the only device that accepts builds;
+    /// `all`: every build device at once, e.g. tests on Linux and macOS)
     #[arg(long)]
     on: Option<String>,
     /// Optimised build (cargo --release, dotnet -c Release, go -trimpath -s -w)

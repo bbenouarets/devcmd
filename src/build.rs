@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Mutex, OnceLock, mpsc};
@@ -1599,9 +1599,17 @@ fn choose_target(cfg: &mut Config, on: Option<&str>, lang: Option<Lang>) -> Resu
 }
 
 /// `devcmd build|test|run|remote`. Returns the exit code of the remote command.
-pub fn run(opts: Opts) -> Result<i32> {
-    use std::io::IsTerminal;
-    let mut cfg = Config::load()?;
+/// The project as found locally: sent the same way to one or all devices.
+struct Prepared {
+    root: PathBuf,
+    rel: String,
+    lang: Option<Lang>,
+    project: String,
+    manifest: Manifest,
+    paths: BTreeMap<String, PathBuf>,
+}
+
+fn prepare(opts: &Opts) -> Result<Prepared> {
     let cwd = std::env::current_dir()?.canonicalize()?;
     let root = git_root(&cwd).and_then(|r| r.canonicalize().ok()).unwrap_or_else(|| cwd.clone());
 
@@ -1622,38 +1630,106 @@ pub fn run(opts: Opts) -> Result<i32> {
         }
     };
     let rel = rel_name(&root, &workdir).unwrap_or_default();
-
-    let target = choose_target(&mut cfg, opts.on.as_deref(), lang)?;
-    let what = match (lang, opts.action) {
-        (_, Action::Exec) => "command".to_string(),
-        (Some(l), a) => format!("{} {}", l.label(), a.verb()),
-        (None, a) => a.verb().to_string(),
-    };
-    eprintln!("\x1b[1;34m▶\x1b[0m \x1b[1m{what}\x1b[0m on \x1b[1m{}\x1b[0m \x1b[2m({})\x1b[0m", target.name, target.info.platform());
-
-    // 1. Which files does the build device need?
     let root_name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "project".into());
     let project = format!("{}-{:08x}", util::slug(&root_name).chars().take(60).collect::<String>(), fnv(root.to_string_lossy().as_bytes())? as u32);
-    let files = project_files(&root)?;
     let mut manifest = Manifest::new();
     let mut paths = BTreeMap::new();
-    for (name, path) in files {
+    for (name, path) in project_files(&root)? {
         let Ok(meta) = fs::metadata(&path) else { continue };
         let Ok(f) = File::open(&path) else { continue };
         let hash = fnv(BufReader::new(f))?;
         manifest.insert(name.clone(), FileMeta { size: meta.len(), hash, exec: is_exec(&meta) });
         paths.insert(name, path);
     }
-    let sync: SyncReply = target.http.json("POST", "/api/build/sync", &serde_json::to_vec(&SyncRequest { project: project.clone(), files: manifest.clone() })?)?;
+    Ok(Prepared { root, rel, lang, project, manifest, paths })
+}
+
+fn describe(lang: Option<Lang>, action: Action) -> String {
+    match (lang, action) {
+        (_, Action::Exec) => "command".to_string(),
+        (Some(l), a) => format!("{} {}", l.label(), a.verb()),
+        (None, a) => a.verb().to_string(),
+    }
+}
+
+pub fn run(opts: Opts) -> Result<i32> {
+    let mut cfg = Config::load()?;
+    if opts.on.as_deref().is_some_and(|o| o.eq_ignore_ascii_case("all")) {
+        return run_all(&mut cfg, opts);
+    }
+    let p = prepare(&opts)?;
+    let target = choose_target(&mut cfg, opts.on.as_deref(), p.lang)?;
+    eprintln!("\x1b[1;34m▶\x1b[0m \x1b[1m{}\x1b[0m on \x1b[1m{}\x1b[0m \x1b[2m({})\x1b[0m", describe(p.lang, opts.action), target.name, target.info.platform());
+    let exit = run_on(&target, &p, &opts, &Console::Direct)?;
+    Ok(exit.code)
+}
+
+/// Where the output of a job goes: straight to the terminal, or line by line
+/// with the device name in front (several devices at once).
+enum Console {
+    Direct,
+    Tagged(String),
+}
+
+static CONSOLE: Mutex<()> = Mutex::new(());
+
+impl Console {
+    fn status(&self, line: &str) {
+        match self {
+            Console::Direct => eprintln!("{line}"),
+            Console::Tagged(tag) => {
+                let _g = CONSOLE.lock().unwrap();
+                eprintln!("{tag} \x1b[0m{line}");
+            }
+        }
+    }
+
+    /// Program output; `pending` keeps an unfinished line (tagged mode).
+    fn output(&self, pending: &mut Vec<u8>, data: &[u8]) -> io::Result<()> {
+        match self {
+            Console::Direct => {
+                let mut out = io::stdout();
+                out.write_all(data)?;
+                out.flush()
+            }
+            Console::Tagged(tag) => {
+                pending.extend_from_slice(data);
+                let Some(last) = pending.iter().rposition(|b| *b == b'\n') else { return Ok(()) };
+                let lines: Vec<u8> = pending.drain(..=last).collect();
+                let _g = CONSOLE.lock().unwrap();
+                let mut out = io::stdout().lock();
+                for line in lines.split_inclusive(|b| *b == b'\n') {
+                    out.write_all(tag.as_bytes())?;
+                    out.write_all(b" \x1b[0m")?;
+                    out.write_all(line)?;
+                }
+                out.flush()
+            }
+        }
+    }
+
+    fn finish(&self, pending: &mut Vec<u8>) -> io::Result<()> {
+        if !pending.is_empty() {
+            pending.push(b'\n');
+            self.output(pending, &[])?;
+        }
+        Ok(())
+    }
+}
+
+/// Sends the project to `target`, runs the job there and fetches the binaries.
+fn run_on(target: &Target, p: &Prepared, opts: &Opts, con: &Console) -> Result<Exit> {
+    // 1. Which files does the build device need?
+    let sync: SyncReply = target.http.json("POST", "/api/build/sync", &serde_json::to_vec(&SyncRequest { project: p.project.clone(), files: p.manifest.clone() })?)?;
 
     // 2. Send them.
-    let len: u64 = sync.need.iter().map(|n| entry_len(n, manifest[n].size)).sum();
-    let mut s = target.http.send("POST", &format!("/api/build/upload?project={project}"), "application/octet-stream", len)?;
+    let len: u64 = sync.need.iter().map(|n| entry_len(n, p.manifest[n].size)).sum();
+    let mut s = target.http.send("POST", &format!("/api/build/upload?project={}", p.project), "application/octet-stream", len)?;
     {
         let mut w = io::BufWriter::with_capacity(256 * 1024, &mut s);
         for name in &sync.need {
-            let meta = manifest[name];
-            write_entry(&mut w, name, meta.exec, meta.size, File::open(&paths[name])?)?;
+            let meta = p.manifest[name];
+            write_entry(&mut w, name, meta.exec, meta.size, File::open(&p.paths[name])?)?;
         }
         w.flush()?;
     }
@@ -1664,19 +1740,19 @@ pub fn run(opts: Opts) -> Result<i32> {
         bail!("{}", error_text(status, &text));
     }
     if sync.need.is_empty() {
-        eprintln!("\x1b[2m  project up to date on {} ({} files)\x1b[0m", target.name, manifest.len());
+        con.status(&format!("\x1b[2m  project up to date on {} ({} files)\x1b[0m", target.name, p.manifest.len()));
     } else {
-        eprintln!("\x1b[2m  sent {} of {} files ({})\x1b[0m", sync.need.len(), manifest.len(), human(len));
+        con.status(&format!("\x1b[2m  sent {} of {} files ({})\x1b[0m", sync.need.len(), p.manifest.len(), human(len)));
     }
 
     // 3. Run and stream the output.
     let job = Job {
-        project: project.clone(),
-        workdir: rel,
-        lang,
+        project: p.project.clone(),
+        workdir: p.rel.clone(),
+        lang: p.lang,
         action: opts.action,
         release: opts.release,
-        args: opts.args,
+        args: opts.args.clone(),
         color: io::stdout().is_terminal(),
     };
     let body = serde_json::to_vec(&job)?;
@@ -1688,46 +1764,148 @@ pub fn run(opts: Opts) -> Result<i32> {
         stream.read_to_end(&mut text)?;
         bail!("{}", error_text(status, &text));
     }
-    let mut stdout = io::stdout();
+    let mut pending = Vec::new();
     let exit: Exit = loop {
         let mut head = [0u8; 5];
         stream.read_exact(&mut head).context("connection to the build device lost")?;
         let mut data = vec![0u8; u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize];
         stream.read_exact(&mut data).context("connection to the build device lost")?;
         match head[0] {
-            b'o' => {
-                stdout.write_all(&data)?;
-                stdout.flush()?;
-            }
+            b'o' => con.output(&mut pending, &data)?,
             b's' => {
                 if let Ok(st) = serde_json::from_slice::<Start>(&data) {
-                    eprintln!("\x1b[2m  $ {}\x1b[0m", st.command);
+                    con.status(&format!("\x1b[2m  $ {}\x1b[0m", st.command));
                 }
             }
             b'x' => break serde_json::from_slice(&data)?,
             _ => {}
         }
     };
+    con.finish(&mut pending)?;
     drop(stream);
 
     // 4. Fetch the binaries.
     if let Some(e) = &exit.error {
-        eprintln!("\x1b[33m!\x1b[0m {e}");
+        con.status(&format!("\x1b[33m!\x1b[0m {e}"));
     }
     if exit.code == 0 && exit.artifacts > 0 {
-        let dest = root.join(".devcmd").join("out").join(&target.slug);
-        fetch_artifacts(&target.http, &project, &root, &dest, exit.bytes)?;
+        let dest = p.root.join(".devcmd").join("out").join(&target.slug);
+        fetch_artifacts(&target.http, &p.project, &p.root, &dest, exit.bytes, con)?;
     }
     let secs = exit.secs;
     if exit.code == 0 {
-        eprintln!("\x1b[32m✓\x1b[0m done on {} in {secs:.1}s", target.name);
+        con.status(&format!("\x1b[32m✓\x1b[0m done on {} in {secs:.1}s", target.name));
     } else {
-        eprintln!("\x1b[31m✗\x1b[0m failed on {} (exit code {}) after {secs:.1}s", target.name, exit.code);
+        con.status(&format!("\x1b[31m✗\x1b[0m failed on {} (exit code {}) after {secs:.1}s", target.name, exit.code));
     }
-    Ok(exit.code)
+    Ok(exit)
 }
 
-fn fetch_artifacts(http: &Http, project: &str, root: &Path, dest: &Path, bytes: u64) -> Result<()> {
+/// Every device that can run the job: paired devices that accept builds and
+/// have the toolchain, and this device if it has the toolchain.
+fn all_targets(cfg: &mut Config, lang: Option<Lang>) -> Result<Vec<Target>> {
+    cfg.ensure_token()?;
+    let probe = |cfg: &Config, p: &crate::config::Peer| -> Result<(Http, BuildInfo)> {
+        if p.addr.is_empty() {
+            bail!("offline");
+        }
+        let http = Http { ep: peers::endpoint(cfg, Some(p)) };
+        let info = fetch_build_info(&http)?;
+        Ok((http, info))
+    };
+    let peers_now = cfg.peers.clone();
+    let mut results: Vec<(crate::config::Peer, Result<(Http, BuildInfo)>)> = std::thread::scope(|s| {
+        let cfg = &*cfg;
+        let hs: Vec<_> = peers_now.iter().map(|p| (p.clone(), s.spawn(move || probe(cfg, p)))).collect();
+        hs.into_iter().map(|(p, h)| (p, h.join().unwrap_or_else(|_| Err(anyhow!("failed"))))).collect()
+    });
+    if results.iter().any(|(_, r)| r.is_err()) {
+        peers::refresh(cfg);
+        for (p, r) in results.iter_mut().filter(|(_, r)| r.is_err()) {
+            if let Some(fresh) = cfg.peer(&p.id).cloned() {
+                *r = probe(cfg, &fresh);
+            }
+        }
+    }
+    let mut targets = Vec::new();
+    let mut skipped = Vec::new();
+    // This device first.
+    let me = Http { ep: peers::endpoint(cfg, None) };
+    match fetch_build_info(&me) {
+        Ok(info) if lang.is_none_or(|l| l.available(&info.tools)) => targets.push(Target { name: cfg.device_name(), slug: util::slug(&cfg.device_name()), http: me, info }),
+        Ok(info) => skipped.push(format!("{} (no {} on {})", cfg.device_name(), lang.map(|l| l.tool()).unwrap_or_default(), info.platform())),
+        Err(_) => skipped.push(format!("{} (devcmd server not running)", cfg.device_name())),
+    }
+    for (p, r) in results {
+        match r {
+            Ok((http, info)) if info.accept && lang.is_none_or(|l| l.available(&info.tools)) => targets.push(Target { name: p.name.clone(), slug: p.slug.clone(), http, info }),
+            Ok((_, info)) if !info.accept => skipped.push(format!("{} (does not accept builds)", p.name)),
+            Ok((_, info)) => skipped.push(format!("{} (no {} on {})", p.name, lang.map(|l| l.tool()).unwrap_or_default(), info.platform())),
+            Err(_) => skipped.push(format!("{} (offline)", p.name)),
+        }
+    }
+    if !skipped.is_empty() {
+        eprintln!("\x1b[2m  skipping {}\x1b[0m", skipped.join(", "));
+    }
+    if targets.is_empty() {
+        bail!("no device can run this – run `devcmd builder on` on the devices that should build");
+    }
+    Ok(targets)
+}
+
+const TAG_COLORS: [&str; 6] = ["36", "35", "33", "32", "34", "31"];
+
+/// `--on all`: the same job on every build device at once.
+fn run_all(cfg: &mut Config, opts: Opts) -> Result<i32> {
+    if opts.action == Action::Run {
+        bail!("`run --on all` is not supported – use build, test or remote");
+    }
+    let p = prepare(&opts)?;
+    let targets = all_targets(cfg, p.lang)?;
+    let width = targets.iter().map(|t| t.name.chars().count()).max().unwrap_or(0);
+    eprintln!(
+        "\x1b[1;34m▶\x1b[0m \x1b[1m{}\x1b[0m on \x1b[1m{} device{}\x1b[0m \x1b[2m({})\x1b[0m",
+        describe(p.lang, opts.action),
+        targets.len(),
+        if targets.len() == 1 { "" } else { "s" },
+        targets.iter().map(|t| format!("{} {}", t.name, t.info.platform())).collect::<Vec<_>>().join(", ")
+    );
+    let results: Vec<(String, String, Result<Exit>)> = std::thread::scope(|s| {
+        let hs: Vec<_> = targets
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let con = Console::Tagged(format!("\x1b[{}m{:<width$} │", TAG_COLORS[i % TAG_COLORS.len()], t.name));
+                let (p, opts) = (&p, &opts);
+                (t.name.clone(), t.info.platform(), s.spawn(move || run_on(t, p, opts, &con)))
+            })
+            .collect();
+        hs.into_iter().map(|(n, pl, h)| (n, pl, h.join().unwrap_or_else(|_| Err(anyhow!("crashed"))))).collect()
+    });
+
+    eprintln!();
+    let mut code = 0;
+    for (name, platform, r) in &results {
+        match r {
+            Ok(e) if e.code == 0 => eprintln!("  \x1b[32m✓\x1b[0m {name:<width$}  \x1b[2m{platform:<16}\x1b[0m {:.1}s", e.secs),
+            Ok(e) => {
+                eprintln!("  \x1b[31m✗\x1b[0m {name:<width$}  \x1b[2m{platform:<16}\x1b[0m exit code {} after {:.1}s", e.code, e.secs);
+                if code == 0 {
+                    code = e.code;
+                }
+            }
+            Err(e) => {
+                eprintln!("  \x1b[31m✗\x1b[0m {name:<width$}  \x1b[2m{platform:<16}\x1b[0m {e:#}");
+                if code == 0 {
+                    code = 1;
+                }
+            }
+        }
+    }
+    Ok(code)
+}
+
+fn fetch_artifacts(http: &Http, project: &str, root: &Path, dest: &Path, bytes: u64, con: &Console) -> Result<()> {
     // Keep .devcmd/ out of git without touching the user's .gitignore.
     let exclude = root.join(".git").join("info").join("exclude");
     if root.join(".git").is_dir() {
@@ -1754,17 +1932,17 @@ fn fetch_artifacts(http: &Http, project: &str, root: &Path, dest: &Path, bytes: 
         names.push((name, exec, size));
     }
     let shown = dest.strip_prefix(root).unwrap_or(dest).display().to_string();
-    eprintln!("\x1b[32m↓\x1b[0m {} file(s), {} → {shown}/", names.len(), human(bytes));
+    con.status(&format!("\x1b[32m↓\x1b[0m {} file(s), {} → {shown}/", names.len(), human(bytes)));
     // List the programs (executables, .exe); everything else is in the folder.
     let mut list: Vec<_> = names.iter().filter(|(n, x, _)| *x || n.ends_with(".exe")).collect();
     if list.is_empty() {
         list = names.iter().collect();
     }
     for (n, _, size) in list.iter().take(6) {
-        eprintln!("\x1b[2m    {n}  {}\x1b[0m", human(*size));
+        con.status(&format!("\x1b[2m    {n}  {}\x1b[0m", human(*size)));
     }
     if list.len() > 6 {
-        eprintln!("\x1b[2m    … {} more\x1b[0m", list.len() - 6);
+        con.status(&format!("\x1b[2m    … {} more\x1b[0m", list.len() - 6));
     }
     Ok(())
 }

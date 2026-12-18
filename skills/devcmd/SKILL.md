@@ -119,6 +119,7 @@ devcmd remote [--on <device>] -- '<shell command>'
 - **Output and exit code:** output is streamed live. The exit code of the remote command becomes devcmd's exit code.
 - **Binaries:** after a successful `build` they are in `.devcmd/out/<device>/`. They are built natively for the build device's OS and architecture. `.devcmd/` is git-excluded automatically.
 - **Choosing a device:** without `--on`, devcmd picks the only online device that accepts builds and has the toolchain. If several qualify, pass `--on`.
+- **`--on all`** (build, test, remote): runs on this device and every build device with the toolchain in parallel, output prefixed with the device name, a summary at the end; exit code 0 only if all succeeded. Use it to test on Linux and macOS at once.
 - **Limits:** `run` does not forward stdin. Ctrl-C stops the remote job.
 
 ### Remote Docker, compose and port forwarding

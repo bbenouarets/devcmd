@@ -20,6 +20,7 @@ devcmd build                    # builds on the device that accepts builds
 devcmd build --on workstation -r   # release build on a specific device
 devcmd test -- -v               # arguments after -- go to the build tool
 devcmd test --watch             # again on every save
+devcmd test --on all            # on every build device at once (e.g. Linux and macOS)
 devcmd run -- --port 8080       # for run they go to the program
 devcmd remote --on workstation -- 'make all && ./check.sh'   # any command
 ```
@@ -27,9 +28,35 @@ devcmd remote --on workstation -- 'make all && ./check.sh'   # any command
 | Option | Effect |
 | --- | --- |
 | `--on <device>` | Choose the build device. Without it: the only reachable device that accepts builds and has the toolchain |
+| `--on all` | Every device that can run it, in parallel – see below |
 | `-r`, `--release` | Release build |
 | `--lang <lang>` | Force the language: `go`, `rust`, `csharp`, `swift`, `xcode`, `node`, `python`, `java` |
 | `-w`, `--watch` | Run again whenever a project file changes (Ctrl-C ends it) |
+
+## On all devices at once
+
+```sh
+devcmd test --on all
+devcmd build --on all -r
+devcmd remote --on all -- 'make check'
+```
+
+```
+▶ Rust test on 2 devices (workstation linux/x86_64, macbook macos/aarch64)
+workstation │   $ cargo test
+macbook     │   $ cargo test
+workstation │ test result: ok. 42 passed; 0 failed
+macbook     │ test result: FAILED. 41 passed; 1 failed
+…
+  ✓ workstation  linux/x86_64     12.4s
+  ✗ macbook      macos/aarch64    exit code 101 after 18.9s
+```
+
+- **Which devices:** this device (if it has the toolchain) and every paired device that accepts builds and has the toolchain. Devices that are offline, do not accept builds or lack the toolchain are listed as skipped.
+- **Output:** live, line by line, with the device name in front; a summary at the end.
+- **Exit code:** 0 only if the job succeeded everywhere, otherwise the first failing exit code.
+- **Binaries** of `build` land in `.devcmd/out/<device>/` per device.
+- Works with `--watch`. `run --on all` is not supported.
 
 ## Languages
 
