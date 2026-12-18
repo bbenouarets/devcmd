@@ -165,6 +165,8 @@ fn update_app_too(tag: &str, log: &dyn Fn(String)) {
     }
     match install_app(tag, &app) {
         Ok(()) => log(format!("macOS app updated to {latest} ({})", app.display())),
+        // Releases without the app (paused for now) leave it as it is.
+        Err(e) if format!("{e:#}").contains("has no macOS app") => {}
         Err(e) => log(format!("macOS app not updated: {e:#}")),
     }
 }

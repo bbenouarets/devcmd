@@ -49,6 +49,8 @@ jobs:
 
   app:
     name: Devcmd-macos.zip
+    # Paused: releases ship without the desktop app for now.
+    if: false
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -92,7 +94,7 @@ jobs:
           path: Devcmd-macos.zip
 
   release:
-    needs: [build, app]
+    needs: build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -100,7 +102,7 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Checksums
-        run: cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS && cat SHA256SUMS
+        run: cd dist && sha256sum *.tar.gz $(ls *.zip 2>/dev/null) > SHA256SUMS && cat SHA256SUMS
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -124,10 +126,13 @@ jobs:
         run: |
           mkdir -p Formula
           scripts/homebrew-formula.sh "$GITHUB_REF_NAME" SHA256SUMS > Formula/devcmd.rb
-          mkdir -p Casks
-          scripts/homebrew-cask.sh "$GITHUB_REF_NAME" SHA256SUMS > Casks/devcmd-app.rb
+          # The app cask only changes with releases that contain the app (paused for now).
+          if grep -q "Devcmd-macos.zip" SHA256SUMS; then
+            mkdir -p Casks
+            scripts/homebrew-cask.sh "$GITHUB_REF_NAME" SHA256SUMS > Casks/devcmd-app.rb
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/devcmd.rb Casks/devcmd-app.rb
+          git add Formula/devcmd.rb Casks
           git commit -m "Update the Homebrew formula and cask to $GITHUB_REF_NAME" || exit 0
           git push origin HEAD:main

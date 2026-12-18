@@ -36,6 +36,8 @@ jobs:
 
   app:
     name: macOS app
+    # Paused: the desktop app is not built for now.
+    if: false
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
