@@ -15,18 +15,26 @@ struct BuildView: View {
         } content: {
             ProjectBanner()
             Card {
-                SectionHeader(title: "Where")
+                SectionHeader(title: "Destination & Options")
                 HStack(spacing: 14) {
                     DevicePicker(selection: $on, allowAuto: true, allowAll: true, buildDevicesOnly: true)
-                    Toggle("Release", isOn: $release).toggleStyle(.checkbox)
+                    Toggle("Release", isOn: $release)
+                        .toggleStyle(.checkbox)
+                        .help("Pass -r for an optimised release build")
                     Field(placeholder: "extra arguments, e.g. -v ./pkg/...", text: $extra, mono: true)
+                        .onSubmit { go("build") }
                 }
-                Text(on == "all" ? "Runs on every build device at once; laptops on battery are left out." : on == "auto" ? "Picks the least busy build device (load, memory, running jobs, battery)." : "Without a choice: the only device that accepts builds.")
-                    .font(.subheadline).foregroundStyle(Theme.textFaint)
+                Text(on == "all"
+                     ? "Runs on every build device at once; laptops on battery are left out."
+                     : on == "auto"
+                     ? "Picks the least busy build device based on load, memory, running jobs and battery."
+                     : "Without a selection, uses the only paired device that accepts builds.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Card {
-                SectionHeader(title: "Run")
-                HStack(spacing: 8) {
+                SectionHeader(title: "Actions")
+                FlowLayout(spacing: 8) {
                     PillButton(title: "Build", symbol: "hammer.fill", prominent: true) { go("build") }
                     PillButton(title: "Test", symbol: "checkmark.diamond", prominent: true, tint: Theme.green) { go("test") }
                     PillButton(title: "Run", symbol: "play.fill") { go("run") }
@@ -35,21 +43,23 @@ struct BuildView: View {
                 }
             }
             Card {
-                SectionHeader(title: "Any command in the project")
+                SectionHeader(title: "Run Any Command in Project")
                 HStack(spacing: 8) {
                     Field(placeholder: "make check && ./scripts/lint.sh", text: $remoteCommand, mono: true)
-                    PillButton(title: "Run there", symbol: "chevron.right.2") {
-                        guard !remoteCommand.isEmpty else { return }
-                        store.run("remote", ["remote"] + onArgs(on) + ["--", remoteCommand], icon: "chevron.right.2")
+                        .onSubmit { runRemote() }
+                    PillButton(title: "Run there", symbol: "chevron.right.2", disabled: remoteCommand.isEmpty) {
+                        runRemote()
                     }
                 }
             }
             Card {
-                SectionHeader(title: "Debugging")
+                SectionHeader(title: "Remote Debugging")
                 Text("Starts the program under its debugger there (dlv, debugpy, node --inspect, gdbserver/lldb, JDWP) and forwards the port here.")
-                    .font(.callout).foregroundStyle(Theme.textDim)
-                HStack(spacing: 8) {
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 12) {
                     Toggle("Add VS Code attach configuration", isOn: $debugVSCode).toggleStyle(.checkbox)
+                    Spacer()
                     PillButton(title: "Debug", symbol: "ladybug") {
                         store.run("debug", ["debug"] + onArgs(on == "all" || on == "auto" ? "" : on) + (debugVSCode ? ["--vscode"] : []) + argsTail, icon: "ladybug")
                     }
@@ -61,6 +71,11 @@ struct BuildView: View {
     private var argsTail: [String] {
         let words = shellWords(extra)
         return words.isEmpty ? [] : ["--"] + words
+    }
+
+    private func runRemote() {
+        guard !remoteCommand.isEmpty else { return }
+        store.run("remote", ["remote"] + onArgs(on) + ["--", remoteCommand], icon: "chevron.right.2")
     }
 
     private func go(_ verb: String, watch: Bool = false) {
@@ -86,41 +101,47 @@ struct BenchView: View {
     @State private var runs = 3
 
     var body: some View {
-        PageScaffold(title: "Benchmarks", subtitle: "the same benchmark on several devices, side by side", symbol: "speedometer", tint: Theme.yellow) {
+        PageScaffold(title: "Benchmarks", subtitle: "Run the same benchmark on several devices, side by side", symbol: "speedometer", tint: Theme.yellow) {
             EmptyView()
         } content: {
             ProjectBanner()
             Card {
-                SectionHeader(title: "Devices", detail: devices.isEmpty ? "all build devices" : nil)
+                SectionHeader(title: "Devices", detail: devices.isEmpty ? "All build devices" : plural(devices.count, "selected"))
                 DeviceChecklist(selection: $devices)
             }
             Card {
-                SectionHeader(title: "What")
-                Picker("", selection: $timeMode) {
-                    Text("Project benchmarks (go test -bench, cargo bench, pytest-benchmark, jmh …)").tag(false)
+                SectionHeader(title: "Benchmark")
+                Picker("Mode", selection: $timeMode) {
+                    Text("Project benchmarks (go test -bench, cargo bench, pytest-benchmark, jmh…)").tag(false)
                     Text("Wall time of a command").tag(true)
                 }
                 .pickerStyle(.radioGroup)
                 .labelsHidden()
                 HStack(spacing: 8) {
                     Field(placeholder: timeMode ? "command, e.g. ./scripts/import.sh big.csv" : "arguments for the benchmark tool", text: $args, mono: true)
+                        .onSubmit { runBench() }
                     if timeMode {
-                        Stepper("\(runs) runs", value: $runs, in: 1...20).font(.body).foregroundStyle(Theme.text)
+                        Stepper(plural(runs, "run"), value: $runs, in: 1...20).font(.body.monospacedDigit())
                     }
-                    PillButton(title: "Compare", symbol: "chart.bar.xaxis", prominent: true) {
-                        var a = ["bench"]
-                        if !devices.isEmpty { a += ["--on", devices.sorted().joined(separator: ",")] }
-                        if timeMode { a += ["--time", "--runs", "\(runs)"] }
-                        let words = shellWords(args)
-                        if !words.isEmpty { a += ["--"] + words }
-                        store.run("bench", a, icon: "speedometer")
+                    PillButton(title: "Compare", symbol: "chart.bar.xaxis", prominent: true, disabled: timeMode && args.isEmpty) {
+                        runBench()
                     }
-                    .disabled(timeMode && args.isEmpty)
                 }
+                Text("The comparison table appears in the output area; the fastest device is highlighted in green.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            Text("The comparison table appears in the terminal panel; the fastest device is green, the others show the factor.")
-                .font(.callout).foregroundStyle(Theme.textFaint)
         }
+    }
+
+    private func runBench() {
+        guard !(timeMode && args.isEmpty) else { return }
+        var a = ["bench"]
+        if !devices.isEmpty { a += ["--on", devices.sorted().joined(separator: ",")] }
+        if timeMode { a += ["--time", "--runs", "\(runs)"] }
+        let words = shellWords(args)
+        if !words.isEmpty { a += ["--"] + words }
+        store.run("bench", a, icon: "speedometer")
     }
 }
 
@@ -130,27 +151,47 @@ struct DeviceChecklist: View {
     @Binding var selection: Set<String>
 
     var body: some View {
-        FlowLayout(spacing: 8) {
-            ForEach(store.overview.filter { !$0.isLocal }) { o in
-                let slug = o.slug ?? ""
-                let on = selection.contains(slug)
-                Button {
-                    if on { selection.remove(slug) } else { selection.insert(slug) }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? Theme.accent : Theme.textFaint)
-                        Text(o.name).foregroundStyle(Theme.text)
-                        Text(o.platform).foregroundStyle(Theme.textFaint)
-                        if !o.acceptsBuilds { Text("no builds").foregroundStyle(Theme.yellow) }
-                        if !o.online { Text("offline").foregroundStyle(Theme.textFaint) }
+        let remotes = store.overview.filter { !$0.isLocal }
+        if remotes.isEmpty {
+            Text("No paired devices available.").font(.callout).foregroundStyle(.secondary)
+        } else {
+            FlowLayout(spacing: 8) {
+                ForEach(remotes) { o in
+                    DeviceChecklistPill(overview: o, selected: selection.contains(o.slug ?? "")) {
+                        let slug = o.slug ?? ""
+                        if selection.contains(slug) { selection.remove(slug) } else { selection.insert(slug) }
                     }
-                    .font(.body)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(Capsule().fill(on ? Theme.selection : Theme.chip))
                 }
-                .buttonStyle(.plain)
             }
         }
+    }
+}
+
+private struct DeviceChecklistPill: View {
+    let overview: Overview
+    let selected: Bool
+    let toggle: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 6) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.tertiary))
+                Text(overview.name).fontWeight(.medium).foregroundStyle(.primary)
+                Text(overview.platform).foregroundStyle(.secondary)
+                if !overview.acceptsBuilds { Text("no builds").foregroundStyle(Theme.yellow) }
+                if !overview.online { Text("offline").foregroundStyle(.tertiary) }
+            }
+            .font(.callout)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(selected ? Theme.selection : (hover ? Color.primary.opacity(0.08) : Color.primary.opacity(0.045))))
+            .overlay(Capsule().strokeBorder(selected ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.1), lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -161,21 +202,28 @@ struct ReleaseView: View {
     @State private var out = ""
 
     var body: some View {
-        PageScaffold(title: "Release builds", subtitle: "one device per platform, in parallel", symbol: "shippingbox", tint: Theme.yellow) {
+        PageScaffold(title: "Release builds", subtitle: "Build for one device per platform, in parallel", symbol: "shippingbox", tint: Theme.yellow) {
             EmptyView()
         } content: {
             ProjectBanner()
             Card {
-                SectionHeader(title: "Platforms")
+                SectionHeader(title: "Target Platforms")
                 let platforms = Dictionary(grouping: store.overview.filter { $0.acceptsBuilds || $0.isLocal }, by: \.platform)
-                ForEach(platforms.keys.sorted(), id: \.self) { p in
-                    HStack(spacing: 8) {
-                        Image(systemName: p.contains("macos") ? "applelogo" : "server.rack").foregroundStyle(Theme.textDim).frame(width: 16)
-                        Text(p).font(Theme.mono).foregroundStyle(Theme.text)
-                        Text(platforms[p]!.map(\.name).joined(separator: ", ")).font(.callout).foregroundStyle(Theme.textFaint)
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(platforms.keys.sorted(), id: \.self) { p in
+                        HStack(spacing: 8) {
+                            Image(systemName: p.contains("macos") ? "applelogo" : "server.rack")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 18)
+                            Text(p).font(Theme.mono).foregroundStyle(.primary)
+                            Text(platforms[p]!.map(\.name).joined(separator: ", "))
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
-                Text("Only some devices:").font(.callout).foregroundStyle(Theme.textDim)
+                Divider()
+                Text("Limit to specific devices (optional):").font(.callout).foregroundStyle(.secondary)
                 DeviceChecklist(selection: $devices)
             }
             Card {
@@ -187,8 +235,8 @@ struct ReleaseView: View {
                     }
                     Toggle("tar.gz per platform", isOn: $archive).toggleStyle(.checkbox)
                 }
-                HStack {
-                    PillButton(title: "Build release", symbol: "shippingbox.fill", prominent: true) {
+                HStack(spacing: 8) {
+                    PillButton(title: "Build Release", symbol: "shippingbox.fill", prominent: true) {
                         var a = ["release"]
                         if !devices.isEmpty { a += ["--on", devices.sorted().joined(separator: ",")] }
                         if archive { a.append("--archive") }
@@ -217,26 +265,34 @@ struct ProfileView: View {
         } content: {
             ProjectBanner()
             Card {
-                HStack(spacing: 14) {
+                SectionHeader(title: "Capture")
+                HStack(spacing: 16) {
                     DevicePicker(selection: $on, buildDevicesOnly: true)
-                    Stepper("stop after \(seconds) s", value: $seconds, in: 5...600, step: 5).font(.body).foregroundStyle(Theme.text)
+                    Stepper("Stop after \(seconds) s", value: $seconds, in: 5...600, step: 5)
+                        .font(.body.monospacedDigit())
                 }
                 Field(placeholder: "program arguments (Python/Node: the script)", text: $args, mono: true)
-                HStack {
+                    .onSubmit { runProfile() }
+                HStack(spacing: 8) {
                     PillButton(title: "Profile", symbol: "flame.fill", prominent: true, tint: Theme.red) {
-                        var a = ["profile"] + onArgs(on) + ["--seconds", "\(seconds)"]
-                        let w = shellWords(args)
-                        if !w.isEmpty { a += ["--"] + w }
-                        store.run("profile", a, icon: "flame")
+                        runProfile()
                     }
-                    PillButton(title: "Open results folder", symbol: "folder") {
+                    PillButton(title: "Open Results Folder", symbol: "folder") {
                         if let d = store.project?.appendingPathComponent(".devcmd/profile") { NSWorkspace.shared.open(d) }
                     }
                 }
                 Text("Rust, Go and Swift: perf (Linux, flamegraph SVG) or Instruments (macOS, .trace). Python: py-spy flamegraph or cProfile. Node.js: .cpuprofile for Chrome DevTools.")
-                    .font(.callout).foregroundStyle(Theme.textFaint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func runProfile() {
+        var a = ["profile"] + onArgs(on) + ["--seconds", "\(seconds)"]
+        let w = shellWords(args)
+        if !w.isEmpty { a += ["--"] + w }
+        store.run("profile", a, icon: "flame")
     }
 }
 
@@ -251,29 +307,49 @@ struct DevContainerView: View {
         } content: {
             ProjectBanner()
             if store.projectInfo?.devcontainer == false {
-                Card {
-                    Label("This project has no .devcontainer/devcontainer.json", systemImage: "info.circle").font(.body).foregroundStyle(Theme.yellow)
-                }
+                CalloutBanner(
+                    symbol: "info.circle",
+                    title: "No .devcontainer/devcontainer.json found in this project",
+                    detail: "Add a devcontainer configuration to use Dev Container actions here.",
+                    tint: Theme.yellow
+                )
             }
             Card {
+                SectionHeader(title: "Container Lifecycle")
                 DevicePicker(selection: $on)
-                HStack(spacing: 8) {
-                    PillButton(title: "Up", symbol: "play.fill", prominent: true) { store.run("devcontainer up", ["devcontainer", "up"] + onArgs(on), icon: "cube.transparent") }
-                    PillButton(title: "Rebuild", symbol: "arrow.triangle.2.circlepath") { store.run("devcontainer up", ["devcontainer", "up", "--rebuild"] + onArgs(on), icon: "cube.transparent") }
-                    PillButton(title: "Sync files", symbol: "arrow.up.doc") { store.run("devcontainer sync", ["devcontainer", "sync"] + onArgs(on), icon: "cube.transparent") }
-                    PillButton(title: "Shell", symbol: "terminal") { CLI.openInTerminal(["devcontainer", "shell"] + onArgs(on), in: store.project, title: "dev container") }
-                    PillButton(title: "Down", symbol: "stop.fill", tint: Theme.red) { store.run("devcontainer down", ["devcontainer", "down"] + onArgs(on), icon: "cube.transparent") }
+                FlowLayout(spacing: 8) {
+                    PillButton(title: "Up", symbol: "play.fill", prominent: true) {
+                        store.run("devcontainer up", ["devcontainer", "up"] + onArgs(on), icon: "cube.transparent")
+                    }
+                    PillButton(title: "Rebuild", symbol: "arrow.triangle.2.circlepath") {
+                        store.run("devcontainer up", ["devcontainer", "up", "--rebuild"] + onArgs(on), icon: "cube.transparent")
+                    }
+                    PillButton(title: "Sync files", symbol: "arrow.up.doc") {
+                        store.run("devcontainer sync", ["devcontainer", "sync"] + onArgs(on), icon: "cube.transparent")
+                    }
+                    PillButton(title: "Shell", symbol: "terminal") {
+                        CLI.openInTerminal(["devcontainer", "shell"] + onArgs(on), in: store.project, title: "dev container")
+                    }
+                    PillButton(title: "Down", symbol: "stop.fill", tint: Theme.red) {
+                        store.run("devcontainer down", ["devcontainer", "down"] + onArgs(on), icon: "cube.transparent")
+                    }
                 }
+                Divider()
                 HStack(spacing: 8) {
                     Field(placeholder: "command in the container, e.g. cargo test", text: $command, mono: true)
-                    PillButton(title: "Run", symbol: "chevron.right.2") {
-                        let w = shellWords(command)
-                        guard !w.isEmpty else { return }
-                        store.run("devcontainer", ["devcontainer", "shell"] + onArgs(on) + ["--"] + w, icon: "cube.transparent")
+                        .onSubmit { runCommand() }
+                    PillButton(title: "Run", symbol: "chevron.right.2", disabled: command.isEmpty) {
+                        runCommand()
                     }
                 }
             }
         }
+    }
+
+    private func runCommand() {
+        let w = shellWords(command)
+        guard !w.isEmpty else { return }
+        store.run("devcontainer", ["devcontainer", "shell"] + onArgs(on) + ["--"] + w, icon: "cube.transparent")
     }
 }
 
@@ -283,42 +359,81 @@ struct HandoffView: View {
     @State private var env = false
 
     var body: some View {
-        PageScaffold(title: "Handoff", subtitle: "continue the current work on another device", symbol: "arrow.left.arrow.right", tint: Theme.yellow) {
+        PageScaffold(title: "Handoff", subtitle: "Continue your current work in progress on another device", symbol: "arrow.left.arrow.right", tint: Theme.yellow) {
             EmptyView()
         } content: {
             ProjectBanner()
             Card {
-                SectionHeader(title: "Send this project's work in progress")
+                SectionHeader(title: "Send Work in Progress")
                 DevicePicker(selection: $to, label: "to", allowDefault: false)
-                ToggleRow(title: "Include .env files", detail: "Ignored .env, .env.*, .envrc – secrets; deleted here once picked up", on: $env)
-                PillButton(title: "Hand off", symbol: "arrow.right.circle.fill", prominent: true, disabled: to.isEmpty || store.project == nil) {
-                    store.run("handoff → \(to)", ["handoff", to] + (env ? ["--env"] : []), icon: "arrow.left.arrow.right", refreshAfter: true)
+                Divider()
+                ToggleRow(
+                    title: "Include .env files",
+                    detail: "Ignored .env, .env.*, .envrc secrets – deleted from transfer once picked up",
+                    on: $env
+                )
+                HStack {
+                    PillButton(title: "Hand off", symbol: "arrow.right.circle.fill", prominent: true, disabled: to.isEmpty || store.project == nil) {
+                        store.run("handoff → \(to)", ["handoff", to] + (env ? ["--env"] : []), icon: "arrow.left.arrow.right", refreshAfter: true)
+                    }
+                    Spacer()
                 }
             }
-            SectionHeader(title: "Waiting here", detail: "\(store.state?.handoffs.count ?? 0)")
-            if store.state?.handoffs.isEmpty ?? true {
-                Text("No handoffs waiting. On the other device: devcmd handoff \(store.state?.device.slug ?? "<this device>")").font(.body).foregroundStyle(Theme.textFaint)
-            }
-            ForEach(store.state?.handoffs ?? []) { h in
-                Card {
-                    HStack {
-                        Image(systemName: "tray.and.arrow.down").foregroundStyle(Theme.yellow)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(h.shortRepo).font(.headline).foregroundStyle(Theme.text)
-                            Text("\(h.branch ?? "detached") · from \(h.fromName) · \(h.files) changed file(s) · \(relativeTime(h.time))").font(.callout).foregroundStyle(Theme.textDim)
-                        }
-                        Spacer()
-                        PillButton(title: "Pick up in project", symbol: "arrow.down.circle") {
-                            store.run("pickup", ["pickup", h.shortRepo], icon: "arrow.down.circle", refreshAfter: true)
-                        }
-                        PillButton(title: "Clone to…", symbol: "folder") {
-                            if let dir = pickPaths(files: false, multiple: false, prompt: "Clone here").first {
-                                store.run("pickup", ["pickup", h.shortRepo, "--dir", dir.path], in: dir, icon: "arrow.down.circle", refreshAfter: true)
+            let handoffs = store.state?.handoffs ?? []
+            TableBox(title: "Waiting Here", symbol: "tray.and.arrow.down", tint: Theme.yellow, count: handoffs.count) {
+                if handoffs.isEmpty {
+                    TableRow(last: true) {
+                        Text("No handoffs waiting. On another device, run devcmd handoff \(store.state?.device.slug ?? "<this device>").")
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    TableHeaderRow {
+                        Spacer().frame(width: 18)
+                        Text("Repository").frame(maxWidth: .infinity, alignment: .leading)
+                        Text("From").frame(width: 120, alignment: .leading)
+                        Text("Sent").frame(width: 96, alignment: .trailing)
+                        Text("Actions").frame(width: 210, alignment: .trailing)
+                    }
+                    ForEach(Array(handoffs.enumerated()), id: \.element.id) { i, h in
+                        TableRow(last: i == handoffs.count - 1) {
+                            Image(systemName: "tray.and.arrow.down").foregroundStyle(Theme.yellow).frame(width: 18)
+                            CellText(
+                                title: h.shortRepo,
+                                subtitle: "\(h.branch ?? "detached") · \(plural(h.files, "changed file"))"
+                            )
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            Text(h.fromName)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 120, alignment: .leading)
+                            Text(relativeTime(h.time))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 96, alignment: .trailing)
+                            HStack(spacing: 6) {
+                                PillButton(title: "Pick up", symbol: "arrow.down.circle") {
+                                    store.run("pickup", ["pickup", h.shortRepo], icon: "arrow.down.circle", refreshAfter: true)
+                                }
+                                PillButton(title: "Clone to…", symbol: "folder") { cloneHandoff(h) }
                             }
+                            .controlSize(.small)
+                            .frame(width: 210, alignment: .trailing)
+                        }
+                        .contextMenu {
+                            Button("Pick Up in Open Project") {
+                                store.run("pickup", ["pickup", h.shortRepo], icon: "arrow.down.circle", refreshAfter: true)
+                            }
+                            Button("Clone to Folder…") { cloneHandoff(h) }
                         }
                     }
                 }
             }
+        }
+    }
+
+    private func cloneHandoff(_ h: Handoff) {
+        if let dir = pickPaths(files: false, multiple: false, prompt: "Clone here").first {
+            store.run("pickup", ["pickup", h.shortRepo, "--dir", dir.path], in: dir, icon: "arrow.down.circle", refreshAfter: true)
         }
     }
 }

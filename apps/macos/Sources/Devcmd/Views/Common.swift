@@ -14,18 +14,20 @@ struct DevicePicker: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(label).font(.body).foregroundStyle(Theme.textDim)
-            Picker("", selection: $selection) {
+            Text(label)
+                .font(.body)
+                .foregroundStyle(.secondary)
+            Picker(label, selection: $selection) {
                 if allowDefault { Text("Default device").tag("") }
                 if allowAuto { Text("Least busy (auto)").tag("auto") }
                 if allowAll { Text("All build devices").tag("all") }
-                if allowDefault || allowAuto || allowAll { Divider() }
+                if (allowDefault || allowAuto || allowAll) && !candidates.isEmpty { Divider() }
                 ForEach(candidates) { p in
                     Text(p.name + (store.online(p.slug) ? "" : " (offline)")).tag(p.slug)
                 }
             }
             .labelsHidden()
-            .frame(maxWidth: 200)
+            .frame(maxWidth: 210)
         }
     }
 
@@ -68,20 +70,49 @@ struct ProjectBanner: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "folder.fill").font(.system(size: 20)).foregroundStyle(Theme.blue)
+            IconWell(symbol: "folder.fill", tint: Theme.blue, size: 36)
             VStack(alignment: .leading, spacing: 2) {
-                Text(store.project?.lastPathComponent ?? "No project").font(.title3.weight(.semibold)).foregroundStyle(Theme.text)
-                Text(store.project?.path ?? "Open the folder of a Go, Rust, C#, Swift, Node.js, Python or Java project").font(.callout).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.middle)
+                Text(store.project?.lastPathComponent ?? "No project selected")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Text(store.project?.path ?? "Open the folder of a Go, Rust, C#, Swift, Node.js, Python or Java project")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(store.project?.path ?? "")
             }
-            Spacer()
+            Spacer(minLength: 12)
             if let info = store.projectInfo {
-                if let lang = info.lang { Chip(text: lang, color: Theme.yellow, symbol: "chevron.left.forwardslash.chevron.right") }
-                if let b = info.branch { Chip(text: b, color: Theme.textDim, symbol: "arrow.triangle.branch") }
+                if let lang = info.lang {
+                    Chip(text: lang, color: Theme.yellow, symbol: "chevron.left.forwardslash.chevron.right")
+                }
+                if let b = info.branch {
+                    Chip(text: b, color: .secondary, symbol: "arrow.triangle.branch")
+                }
             }
-            PillButton(title: store.project == nil ? "Open Project…" : "Change…", symbol: "folder") { store.chooseProject() }
+            if let p = store.project {
+                RowAction(symbol: "arrow.up.forward.square", help: "Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([p])
+                }
+            }
+            PillButton(title: store.project == nil ? "Open Project…" : "Change…", symbol: "folder") {
+                store.chooseProject()
+            }
         }
-        .padding(12)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .surface()
+        .contextMenu {
+            Button("Open Project…") { store.chooseProject() }
+            if let p = store.project {
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([p]) }
+                Button("Copy Path") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(p.path, forType: .string)
+                }
+            }
+        }
     }
 }
 
@@ -93,24 +124,43 @@ struct InlineSession: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                if session.running { ProgressView().controlSize(.small).scaleEffect(0.7) }
-                Text(session.commandLine).font(Theme.monoSmall).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.middle)
-                Spacer()
+                if session.running {
+                    ProgressView().controlSize(.small).scaleEffect(0.75)
+                } else if let code = session.exitCode {
+                    Image(systemName: code == 0 ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .foregroundStyle(code == 0 ? Theme.green : Theme.red)
+                        .imageScale(.small)
+                }
+                Text(session.commandLine)
+                    .font(Theme.monoSmall)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(session.commandLine)
+                Spacer(minLength: 8)
+                CopyButton(text: session.plain.joined(separator: "\n"), help: "Copy output")
+                IconButton(symbol: "trash", help: "Clear output") { session.clear() }
                 if session.running {
                     PillButton(title: "Stop", symbol: "stop.fill") { session.stop() }
+                        .controlSize(.small)
                 } else {
-                    PillButton(title: "Again", symbol: "arrow.clockwise") { session.restart() }
+                    PillButton(title: "Run again", symbol: "arrow.clockwise") { session.restart() }
+                        .controlSize(.small)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            Divider().overlay(Theme.separator)
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(.bar)
+            Divider()
             SessionOutput(session: session, font: Theme.monoSmall)
         }
         .frame(height: height)
         .background(Theme.editorBackground)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.75), lineWidth: 0.75)
+        )
     }
 }
 
@@ -130,16 +180,22 @@ func savePath(_ name: String) -> URL? {
     return p.runModal() == .OK ? p.url : nil
 }
 
-/// A labelled row for forms.
+/// A labelled row for forms and inspector-style key/value groups.
 struct FormRow<C: View>: View {
     let label: String
+    var width: CGFloat = 116
     @ViewBuilder var content: C
+
     var body: some View {
-        HStack(spacing: 10) {
-            Text(label).font(.body).foregroundStyle(Theme.textDim).frame(width: 110, alignment: .trailing)
+        HStack(alignment: .center, spacing: 12) {
+            Text(label)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(width: width, alignment: .trailing)
             content
             Spacer(minLength: 0)
         }
+        .frame(minHeight: 24)
     }
 }
 
@@ -147,15 +203,22 @@ struct ToggleRow: View {
     let title: String
     var detail: String? = nil
     @Binding var on: Bool
+
     var body: some View {
-        Toggle(isOn: $on) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.body).foregroundStyle(Theme.text)
-                if let detail { Text(detail).font(.subheadline).foregroundStyle(Theme.textFaint) }
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.body).foregroundStyle(.primary)
+                if let detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
             }
+            Spacer(minLength: 12)
+            Toggle(title, isOn: $on)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .labelsHidden()
         }
-        .toggleStyle(.switch)
-        .controlSize(.small)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -166,13 +229,13 @@ struct ServiceStatus: View {
     var controls = true
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             if device.serviceRunning == true {
-                Chip(text: device.serviceInstalled ? "running" : "running (not as a service)", color: Theme.green, symbol: "checkmark")
+                Chip(text: device.serviceInstalled ? "Running" : "Running (not as a service)", color: Theme.green, symbol: "checkmark.circle.fill")
             } else if device.serviceInstalled {
-                Chip(text: "installed, not running", color: Theme.yellow, symbol: "exclamationmark.triangle")
+                Chip(text: "Installed, not running", color: Theme.yellow, symbol: "exclamationmark.triangle")
             } else {
-                Chip(text: "not installed", color: Theme.yellow, symbol: "exclamationmark.triangle")
+                Chip(text: "Not installed", color: Theme.yellow, symbol: "exclamationmark.triangle")
             }
             if controls && device.serviceRunning != true {
                 PillButton(title: device.serviceInstalled ? "Start" : "Install", symbol: "play.circle") {
