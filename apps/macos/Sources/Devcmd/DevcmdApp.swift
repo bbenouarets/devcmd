@@ -11,14 +11,22 @@ struct DevcmdApp: App {
             ContentView()
                 .environmentObject(store)
                 .frame(minWidth: 980, minHeight: 620)
-                .preferredColorScheme(.dark)
+                .onAppear { Snapshot.store = store }
         }
-        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified)
         .commands {
+            SidebarCommands()
+            ToolbarCommands()
             CommandGroup(replacing: .newItem) {
                 Button("Open Project…") { store.chooseProject() }.keyboardShortcut("o")
             }
-            CommandMenu("Go") {
+            CommandMenu("Product") {
+                Button("Run") { store.runProject("run") }.keyboardShortcut("r")
+                Button("Build") { store.runProject("build") }.keyboardShortcut("b")
+                Button("Test") { store.runProject("test") }.keyboardShortcut("u")
+                Button("Stop") { store.stopActive() }.keyboardShortcut(".")
+            }
+            CommandMenu("Navigate") {
                 Button("Dashboard") { store.open(.dashboard) }.keyboardShortcut("1")
                 Button("Build & Test") { store.open(.build) }.keyboardShortcut("2")
                 Button("Docker") { store.open(.docker) }.keyboardShortcut("3")
@@ -26,13 +34,16 @@ struct DevcmdApp: App {
                 Button("Logs") { store.open(.logs) }.keyboardShortcut("5")
                 Button("Vaults") { store.open(.vaults) }.keyboardShortcut("6")
                 Divider()
-                Button("Refresh") { Task { await store.refresh() } }.keyboardShortcut("r")
-                Button(store.panelOpen ? "Hide Terminal" : "Show Terminal") { store.panelOpen.toggle() }.keyboardShortcut("j")
-                Button(store.sidebarOpen ? "Hide Sidebar" : "Show Sidebar") { withAnimation { store.sidebarOpen.toggle() } }.keyboardShortcut("s", modifiers: [.command, .control])
+                Button("Close Tab") { store.close(store.page) }.keyboardShortcut("w", modifiers: [.command, .shift])
+            }
+            CommandGroup(after: .toolbar) {
+                Button(store.panelOpen ? "Hide Output Area" : "Show Output Area") { withAnimation { store.panelOpen.toggle() } }
+                    .keyboardShortcut("y", modifiers: [.command, .shift])
+                Button("Refresh") { Task { await store.refresh() } }.keyboardShortcut("r", modifiers: [.command, .shift])
             }
         }
         Settings {
-            SettingsView().environmentObject(store).preferredColorScheme(.dark)
+            SettingsView().environmentObject(store)
         }
     }
 }
@@ -41,8 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
             snapshotMode = true
-            NSApp.setActivationPolicy(.prohibited)
-            NSApp.windows.forEach { $0.orderOut(nil) }
+            NSApp.setActivationPolicy(.accessory)
+            NSApp.windows.forEach { $0.alphaValue = 0 }
             print("snapshot → \(CommandLine.arguments[i + 1])"); fflush(stdout)
             Task { await Snapshot.run(dir: CommandLine.arguments[i + 1]) }
             return
@@ -52,7 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         // Started from the command line (swift run): become a regular app.
-        NSApp.setActivationPolicy(.regular)
+        if !CommandLine.arguments.contains("--snapshot") { NSApp.setActivationPolicy(.regular) }
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -114,27 +125,39 @@ enum SelfTest {
     }
 }
 
-/// `Devcmd --snapshot <dir>`: renders pages to PNG files (for checking the design).
+/// `Devcmd --snapshot <dir>`: renders the real window (invisible) to PNG files.
 enum Snapshot {
     @MainActor static func run(dir: String) async {
-        NSApp.windows.forEach { $0.orderOut(nil) }
-        snapshotMode = true
-        let store = Store()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        guard let window = NSApp.windows.first(where: { $0.contentView != nil && $0.className.contains("Window") }) else {
+            print("no window"); exit(1)
+        }
+        window.alphaValue = 0
+        window.setContentSize(NSSize(width: 1380, height: 860))
+        guard let store = Snapshot.store else { print("no store"); exit(1) }
         await store.refresh()
-        let pages: [(String, Page)] = [("dashboard", .dashboard), ("device", .device("local")), ("build", .build), ("docker", .docker), ("sharing", .sharing), ("security", .security), ("schedules", .schedules), ("ports", .ports)]
+        let pages: [(String, Page)] = [("dashboard", .dashboard), ("device", .device("local")), ("build", .build), ("docker", .docker), ("sharing", .sharing), ("security", .security), ("schedules", .schedules), ("ports", .ports), ("vaults", .vaults)]
         for (name, page) in pages {
             store.open(page)
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            let view = ContentView().environmentObject(store).frame(width: 1400, height: 880).preferredColorScheme(.dark).environment(\.colorScheme, .dark)
-            let r = ImageRenderer(content: view)
-            r.scale = 1.5
-            if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
-                try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
-                print("wrote \(name).png"); fflush(stdout)
-            } else {
-                print("could not render \(name)")
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+                NSApp.appearance = NSAppearance(named: appearance)
+                window.appearance = NSAppearance(named: appearance)
+                window.display()
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                guard let view = window.contentView?.superview ?? window.contentView else { continue }
+                view.layoutSubtreeIfNeeded()
+                guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+                view.cacheDisplay(in: view.bounds, to: rep)
+                let suffix = appearance == .aqua ? "-light" : ""
+                if let png = rep.representation(using: .png, properties: [:]) {
+                    try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name)\(suffix).png"))
+                    print("wrote \(name)\(suffix).png"); fflush(stdout)
+                }
             }
         }
         exit(0)
     }
+
+    @MainActor static weak var store: Store?
 }

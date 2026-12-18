@@ -109,7 +109,6 @@ final class Store: ObservableObject {
     @Published var sessions: [Session] = []
     @Published var activeSession: UUID?
     @Published var panelOpen = true
-    @Published var sidebarOpen = true
 
     @Published var project: URL? {
         didSet {
@@ -194,6 +193,26 @@ final class Store: ObservableObject {
     }
 
     // MARK: commands
+
+    var activeSessionObject: Session? {
+        sessions.first { $0.id == activeSession } ?? sessions.last
+    }
+
+    /// The toolbar's destination (`--on`), shared with the Build page.
+    var target: String { UserDefaults.standard.string(forKey: "build.on") ?? "" }
+
+    /// ⌘B, ⌘U, ⌘R: build, test or run the project on the destination.
+    func runProject(_ verb: String) {
+        guard project != nil else { chooseProject(); return }
+        var args = [verb]
+        if !target.isEmpty { args += ["--on", target == "all" && verb == "run" ? "auto" : target] }
+        if UserDefaults.standard.bool(forKey: "build.release") { args.append("-r") }
+        run(verb + (target.isEmpty ? "" : " · \(peer(target)?.name ?? target)"), args, icon: "hammer")
+    }
+
+    func runSelected() { runProject("run") }
+
+    func stopActive() { activeSessionObject?.stop() }
 
     /// Runs a devcmd command in the terminal panel.
     @discardableResult

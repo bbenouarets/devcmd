@@ -1,67 +1,49 @@
 import SwiftUI
 
-/// Set by `--snapshot`: render without AppKit-only backgrounds.
-var snapshotMode = false
-
+/// Xcode-like window: navigator (sidebar), editor tabs with a jump bar, and a
+/// debug area at the bottom; run, stop, destination and activity in the toolbar.
 struct ContentView: View {
     @EnvironmentObject var store: Store
 
     var body: some View {
-        ZStack {
-            if snapshotMode {
-                // Offscreen rendering cannot show the desktop: a stand-in.
-                LinearGradient(colors: [Color(red: 0.16, green: 0.20, blue: 0.30), Color(red: 0.10, green: 0.12, blue: 0.18), Color(red: 0.20, green: 0.14, blue: 0.22)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            } else {
-                VisualEffect(material: .hudWindow).ignoresSafeArea()
-            }
-            Color.black.opacity(0.28).ignoresSafeArea()
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    if store.sidebarOpen {
-                        SidebarView()
-                            .frame(width: 262)
-                            .panel(Theme.panel)
-                            .transition(.move(edge: .leading).combined(with: .opacity))
-                    }
-                    VStack(spacing: 8) {
-                        VStack(spacing: 0) {
-                            TabBar()
-                            Divider().overlay(Theme.separator)
-                            PageView(page: store.page)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                        .panel(Theme.panelStrong)
-                        if store.panelOpen {
-                            TerminalPanel()
-                                .frame(height: 250)
-                                .panel(Theme.panelStrong)
-                        }
-                    }
+        NavigationSplitView {
+            SidebarView()
+                .navigationSplitViewColumnWidth(min: 210, ideal: 250, max: 360)
+        } detail: {
+            VSplitView {
+                VStack(spacing: 0) {
+                    TabBar()
+                    PageView(page: store.page)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .padding(.horizontal, 8)
-                .padding(.top, store.sidebarOpen ? 8 : 8)
-                StatusBar()
-            }
-            if let n = store.notice {
-                VStack {
-                    Spacer()
-                    HStack(spacing: 8) {
-                        Image(systemName: n.error ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                            .foregroundStyle(n.error ? Theme.red : Theme.green)
-                        Text(n.text).font(.system(size: 12.5)).foregroundStyle(Theme.text).lineLimit(3)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.1)))
-                    .padding(.bottom, 44)
+                .frame(minHeight: 260)
+                .layoutPriority(1)
+                if store.panelOpen {
+                    TerminalPanel()
+                        .frame(minHeight: store.sessions.isEmpty ? 31 : 110, idealHeight: 230,
+                               maxHeight: store.sessions.isEmpty ? 31 : .infinity)
                 }
+            }
+            .overlay(alignment: .bottom) { notice }
+        }
+        .toolbar { MainToolbar() }
+        .navigationTitle(store.project?.lastPathComponent ?? "devcmd")
+    }
+
+    @ViewBuilder private var notice: some View {
+        if let n = store.notice {
+            Label(n.text, systemImage: n.error ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .symbolRenderingMode(.multicolor)
+                .font(.callout)
+                .lineLimit(3)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.regularMaterial, in: Capsule())
+                .shadow(radius: 6, y: 2)
+                .padding(.bottom, 16)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .animation(.spring(duration: 0.3), value: store.notice?.id)
-            }
         }
-        .background(WindowStyler())
-        .ignoresSafeArea()
     }
 }
 
@@ -93,36 +75,155 @@ struct PageView: View {
     }
 }
 
-/// Scrollable page body with a title row.
+/// A page: jump bar (path and actions) above scrollable content.
 struct PageScaffold<Actions: View, Content: View>: View {
+    @EnvironmentObject var store: Store
     let title: String
     var subtitle: String? = nil
     var symbol: String = "circle"
-    var tint: Color = Theme.accent
+    var tint: Color = .accentColor
     @ViewBuilder var actions: Actions
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(tint)
-                Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+            HStack(spacing: 5) {
+                Image(systemName: "laptopcomputer").foregroundStyle(.secondary).imageScale(.small)
+                Text(store.state?.device.name ?? "devcmd").foregroundStyle(.secondary)
+                Image(systemName: "chevron.compact.right").foregroundStyle(.tertiary)
+                Text(store.page.group).foregroundStyle(.secondary)
+                Image(systemName: "chevron.compact.right").foregroundStyle(.tertiary)
+                Image(systemName: symbol).foregroundStyle(tint).imageScale(.small)
+                Text(title)
                 if let subtitle {
-                    Text(subtitle).font(.system(size: 12)).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.middle)
+                    Text(subtitle).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle).padding(.leading, 6)
                 }
-                Spacer()
-                actions
+                Spacer(minLength: 12)
+                actions.controlSize(.small)
             }
-            .padding(.horizontal, 16)
-            .frame(height: 40)
-            .background(Color.white.opacity(0.02))
-            Divider().overlay(Theme.separator)
-            Scrolling {
-                VStack(alignment: .leading, spacing: 14) { content }
-                    .padding(16)
+            .font(.system(size: 12))
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(.bar)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) { content }
+                    .padding(20)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .scrollContentBackground(.hidden)
+        }
+    }
+}
+
+/// Xcode's toolbar: run and stop, the destination, an activity view.
+struct MainToolbar: ToolbarContent {
+    @EnvironmentObject var store: Store
+    @AppStorage("build.on") private var target = ""
+
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .navigation) {
+            Button { store.runSelected() } label: { Label("Run", systemImage: "play.fill") }
+                .help("Build and run the project (⌘R)")
+            Button { store.stopActive() } label: { Label("Stop", systemImage: "stop.fill") }
+                .help("Stop the running command (⌘.)")
+                .disabled(!(store.activeSessionObject?.running ?? false))
+        }
+        ToolbarItem(placement: .principal) {
+            HStack(spacing: 0) {
+                Menu {
+                    Button("Open Project…") { store.chooseProject() }
+                    if let p = store.project { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([p]) } }
+                } label: {
+                    Label(store.project?.lastPathComponent ?? "No Project", systemImage: "folder")
+                }
+                .labelStyle(.titleAndIcon)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                Image(systemName: "chevron.compact.right").foregroundStyle(.tertiary).padding(.horizontal, 2)
+                Menu {
+                    Picker("Destination", selection: $target) {
+                        Text("Default device").tag("")
+                        Text("Least busy (auto)").tag("auto")
+                        Text("All build devices").tag("all")
+                        Divider()
+                        ForEach(store.peers) { p in
+                            Text(p.name).tag(p.slug)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Label(destinationName, systemImage: destinationSymbol)
+                }
+                .labelStyle(.titleAndIcon)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                ActivityView().padding(.leading, 10)
+            }
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button { Task { await store.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                .help("Refresh (⇧⌘R)")
+            Button { store.open(.security) } label: { Label("Pair", systemImage: "plus") }
+                .help("Pair a device")
+            Button { withAnimation { store.panelOpen.toggle() } } label: { Label("Debug Area", systemImage: "rectangle.bottomthird.inset.filled") }
+                .help("Show or hide the output area (⇧⌘Y)")
+        }
+    }
+
+    private var destinationName: String {
+        switch target {
+        case "": return "Default device"
+        case "auto": return "Least busy"
+        case "all": return "All devices"
+        default: return store.peer(target)?.name ?? target
+        }
+    }
+
+    private var destinationSymbol: String {
+        switch target {
+        case "all": return "square.stack.3d.up"
+        case "auto": return "gauge.with.dots.needle.33percent"
+        default: return "desktopcomputer"
+        }
+    }
+}
+
+/// The status display in the middle of the toolbar.
+struct ActivityView: View {
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let s = store.activeSessionObject {
+                SessionStatus(session: s)
+            } else {
+                Text(store.state?.device.name ?? "devcmd").fontWeight(.medium)
+                Text("|").foregroundStyle(.tertiary)
+                let online = store.overview.filter { !$0.isLocal && $0.online }.count
+                Text("\(online) of \(store.peers.count) devices online").foregroundStyle(.secondary)
+            }
+        }
+        .font(.system(size: 12))
+        .lineLimit(1)
+        .padding(.horizontal, 12)
+        .frame(minWidth: 280, maxWidth: 440, minHeight: 22)
+    }
+}
+
+struct SessionStatus: View {
+    @ObservedObject var session: Session
+    var body: some View {
+        if session.running {
+            ProgressView().controlSize(.mini)
+            Text("Running \(session.title)…")
+        } else if let code = session.exitCode {
+            Image(systemName: code == 0 ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                .foregroundStyle(code == 0 ? .green : .red)
+            Text(code == 0 ? "\(session.title) succeeded" : "\(session.title) failed")
+            if let end = session.ended {
+                Text("|").foregroundStyle(.tertiary)
+                Text(end, style: .time).foregroundStyle(.secondary)
+            }
         }
     }
 }

@@ -1,6 +1,6 @@
 # devcmd for macOS
 
-A native SwiftUI app for devcmd: every device, build, container, port, log, vault, schedule and share in one window – translucent, with a sidebar, tabs and a terminal panel for the output of the commands it runs.
+A native SwiftUI app for devcmd: every device, build, container, port, log, vault, schedule and share in one window – laid out like Xcode, with a source-list sidebar, run and destination controls in the toolbar, tabs with a jump bar and an output area for the commands it runs. It follows the system appearance (light or dark) and accent colour.
 
 It drives the `devcmd` binary (version 0.4 or newer): data comes from `devcmd app <query>` as JSON, actions run the normal devcmd commands, interactive ones (shell, TUI, `docker exec`) open in Terminal.
 
