@@ -715,34 +715,122 @@ pub fn trust(device: &str, print_only: bool) -> Result<()> {
     }
     let name = format!("devcmd T3 Code proxy – {}", peer.name);
     let path = file.to_string_lossy().to_string();
+    // T3 Code's server (Node) links machines and reads only NODE_EXTRA_CA_CERTS.
+    match node_trust() {
+        Ok(msg) => println!("\x1b[32m✓\x1b[0m {msg}"),
+        Err(e) => println!("\x1b[33m!\x1b[0m T3 Code's server: {e:#}"),
+    }
+    // T3 Code's window (Chromium) reads the system's trust store.
     if cfg!(target_os = "macos") {
         let keychain = dirs::home_dir().unwrap_or_default().join("Library/Keychains/login.keychain-db");
         println!("macOS asks for your password to trust the certificate …");
         run("security", &["add-trusted-cert", "-r", "trustRoot", "-p", "ssl", "-k", &keychain.to_string_lossy(), &path])?;
-        println!("\x1b[32m✓\x1b[0m Trusted in your login keychain: {name}");
+        println!("\x1b[32m✓\x1b[0m T3 Code's window: trusted in your login keychain ({name})");
     } else if cfg!(target_os = "linux") {
-        // Chromium and Electron (T3 Code) read the NSS database in the home directory.
-        if !has("certutil") {
-            println!("certutil is missing – install it (Debian/Ubuntu: sudo apt install libnss3-tools; Fedora: sudo dnf install nss-tools) and run this again.");
-            println!("The certificate is in {path}");
-            return Ok(());
+        if has("certutil") {
+            let db = dirs::home_dir().unwrap_or_default().join(".pki/nssdb");
+            let db_arg = format!("sql:{}", db.display());
+            if !db.join("cert9.db").exists() {
+                fs::create_dir_all(&db)?;
+                run("certutil", &["-d", &db_arg, "-N", "--empty-password"])?;
+            }
+            let _ = run("certutil", &["-d", &db_arg, "-D", "-n", &name]);
+            run("certutil", &["-d", &db_arg, "-A", "-t", "C,,", "-n", &name, "-i", &path])?;
+            println!("\x1b[32m✓\x1b[0m T3 Code's window: trusted in ~/.pki/nssdb ({name})");
+        } else {
+            println!("\x1b[33m!\x1b[0m T3 Code's window: certutil is missing – install it (Debian/Ubuntu: sudo apt install libnss3-tools; Fedora: sudo dnf install nss-tools) and run this again.");
         }
-        let db = dirs::home_dir().unwrap_or_default().join(".pki/nssdb");
-        let db_arg = format!("sql:{}", db.display());
-        if !db.join("cert9.db").exists() {
-            fs::create_dir_all(&db)?;
-            run("certutil", &["-d", &db_arg, "-N", "--empty-password"])?;
-        }
-        let _ = run("certutil", &["-d", &db_arg, "-D", "-n", &name]);
-        run("certutil", &["-d", &db_arg, "-A", "-t", "C,,", "-n", &name, "-i", &path])?;
-        println!("\x1b[32m✓\x1b[0m Trusted for Chromium/Electron apps (T3 Code): {name}");
-        println!("  \x1b[2mRestart T3 Code so it picks it up. For curl and other tools as well: sudo cp {path} /usr/local/share/ca-certificates/devcmd-t3-{}.crt && sudo update-ca-certificates\x1b[0m", peer.slug);
+        println!("  \x1b[2mFor curl and other tools as well: sudo cp {path} /usr/local/share/ca-certificates/devcmd-t3-{}.crt && sudo update-ca-certificates\x1b[0m", peer.slug);
     } else {
         println!("Add {path} to the trusted root certificates of this system.");
-        return Ok(());
     }
-    println!("  T3 Code of {} – add it in T3 Code here with https://<address of {}>:13773 (there: devcmd t3 proxy)", peer.name, peer.name);
+    println!("  Quit and reopen T3 Code. Then add {} with https://<its address>:13773 (there: devcmd t3 proxy) –", peer.name);
+    println!("  to link machines, use Link → another address with that https address; T3 Code itself only offers http://…:3773.");
     Ok(())
+}
+
+/// All trusted proxy CAs in one PEM file, for NODE_EXTRA_CA_CERTS.
+fn node_bundle() -> Result<PathBuf> {
+    let dir = Config::path().parent().map(PathBuf::from).unwrap_or_default();
+    let mut files: Vec<PathBuf> = fs::read_dir(&dir)?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("t3-ca-") && n.ends_with(".pem")))
+        .collect();
+    files.sort();
+    let mut out = String::new();
+    for f in files {
+        out.push_str(&fs::read_to_string(f)?);
+    }
+    let bundle = dir.join("t3-trusted.pem");
+    fs::write(&bundle, out)?;
+    Ok(bundle)
+}
+
+const BLOCK_START: &str = "# >>> devcmd t3 proxy >>>";
+const BLOCK_END: &str = "# <<< devcmd t3 proxy <<<";
+
+/// Puts our block into `file` (replacing an older one).
+fn set_block(file: &std::path::Path, body: &str) -> Result<bool> {
+    let old = fs::read_to_string(file).unwrap_or_default();
+    let mut kept = String::new();
+    let mut inside = false;
+    for line in old.lines() {
+        if line.trim() == BLOCK_START {
+            inside = true;
+        } else if line.trim() == BLOCK_END {
+            inside = false;
+        } else if !inside {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+    let new = format!("{}{}{BLOCK_START}\n{body}\n{BLOCK_END}\n", kept, if kept.is_empty() || kept.ends_with("\n\n") { "" } else { "\n" });
+    if new == old {
+        return Ok(false);
+    }
+    if let Some(d) = file.parent() {
+        fs::create_dir_all(d)?;
+    }
+    fs::write(file, new)?;
+    Ok(true)
+}
+
+/// Makes T3 Code's server trust the proxies: T3 Code takes NODE_EXTRA_CA_CERTS
+/// from your login shell (`$SHELL -ilc`), so it goes into the shell's startup file.
+fn node_trust() -> Result<String> {
+    let bundle = node_bundle()?;
+    let b = bundle.to_string_lossy();
+    if let Ok(cur) = std::env::var("NODE_EXTRA_CA_CERTS")
+        && !cur.is_empty()
+        && cur != b
+    {
+        bail!("NODE_EXTRA_CA_CERTS is already set to {cur} – add the certificates from {b} to that file");
+    }
+    let home = dirs::home_dir().ok_or_else(|| anyhow!("no home folder"))?;
+    let shell = std::env::var("SHELL").unwrap_or_default();
+    let shell = shell.rsplit('/').next().unwrap_or_default();
+    let posix = format!("[ -z \"$NODE_EXTRA_CA_CERTS\" ] && export NODE_EXTRA_CA_CERTS=\"{b}\"");
+    let files: Vec<(PathBuf, String)> = match shell {
+        "fish" => vec![(home.join(".config/fish/conf.d/devcmd-t3.fish"), format!("set -q NODE_EXTRA_CA_CERTS; or set -gx NODE_EXTRA_CA_CERTS \"{b}\""))],
+        "bash" => {
+            let login = [".bash_profile", ".bash_login"].iter().map(|f| home.join(f)).find(|p| p.exists()).unwrap_or_else(|| home.join(".profile"));
+            vec![(login, posix.clone()), (home.join(".bashrc"), posix)]
+        }
+        // zsh reads .zshenv for every shell, also `zsh -ilc`.
+        _ => vec![(home.join(".zshenv"), posix)],
+    };
+    let mut changed = Vec::new();
+    for (f, body) in &files {
+        if set_block(f, body)? {
+            changed.push(f.display().to_string());
+        }
+    }
+    Ok(if changed.is_empty() {
+        format!("T3 Code's server: trusts {b} (NODE_EXTRA_CA_CERTS)")
+    } else {
+        format!("T3 Code's server: NODE_EXTRA_CA_CERTS={b} set in {}", changed.join(", "))
+    })
 }
 
 #[cfg(test)]
@@ -779,6 +867,19 @@ mod tests {
         assert_eq!(rewrite_head("POST /a HTTP/1.1\r\nContent-Length: 12\r\n\r\n", ip).1, Body::Length(12));
         assert_eq!(rewrite_head("GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n", ip).1, Body::Raw);
         assert_eq!(rewrite_head("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", ip).1, Body::Raw);
+    }
+
+    #[test]
+    fn shell_block() {
+        let dir = std::env::temp_dir().join(format!("devcmd-t3-block-{}", std::process::id()));
+        let f = dir.join("rc");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&f, "export A=1\n").unwrap();
+        assert!(set_block(&f, "X=1").unwrap());
+        assert!(!set_block(&f, "X=1").unwrap());
+        assert!(set_block(&f, "X=2").unwrap());
+        assert_eq!(fs::read_to_string(&f).unwrap(), format!("export A=1\n\n{BLOCK_START}\nX=2\n{BLOCK_END}\n"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
