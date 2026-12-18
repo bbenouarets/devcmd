@@ -28,7 +28,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
 use rcgen::{
-    BasicConstraints, CertificateParams, CidrSubnet, DistinguishedName, DnType, ExtendedKeyUsagePurpose, GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose, NameConstraints, SanType, SerialNumber,
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose, NameConstraints, SanType, SerialNumber,
 };
 use rustls::ServerConfig;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -177,6 +177,9 @@ fn names(p: &T3Proxy, meta: &CaMeta) -> Names {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CaMeta {
+    /// Format: below [`CA_VERSION`] the CA is replaced.
+    #[serde(default)]
+    v: u32,
     /// Common name (the issuer name of every server certificate).
     cn: String,
     /// Permitted DNS subtrees.
@@ -223,6 +226,17 @@ fn random_serial() -> SerialNumber {
     SerialNumber::from_slice(&b)
 }
 
+/// Version 1 constrained IP addresses too, which BoringSSL (the Node in T3 Code's
+/// Electron) rejects with "unsupported name constraint type".
+const CA_VERSION: u32 = 2;
+
+/// The name constraints: DNS names only. BoringSSL does not support IP address
+/// constraints; IP addresses in server certificates are limited to private ones
+/// by [`names`] instead.
+fn constraints(dns: &[String]) -> NameConstraints {
+    NameConstraints { permitted_subtrees: dns.iter().map(|d| GeneralSubtree::DnsName(d.clone())).collect(), excluded_subtrees: vec![] }
+}
+
 /// The CA's parameters; the issuer of server certificates is rebuilt from them.
 fn ca_params(meta: &CaMeta) -> CertificateParams {
     let mut p = CertificateParams::default();
@@ -244,19 +258,11 @@ fn create_ca() -> Result<Ca> {
     dns.extend(cfg.t3.proxy.iter().flat_map(|p| p.names.iter()).map(|n| n.trim().trim_end_matches('.').to_ascii_lowercase()).filter(|n| valid_dns(n)));
     dns.sort();
     dns.dedup();
-    let meta = CaMeta { cn: format!("devcmd T3 Code proxy – {}", cfg.device_name()), dns };
+    let meta = CaMeta { v: CA_VERSION, cn: format!("devcmd T3 Code proxy – {}", cfg.device_name()), dns };
     let mut p = ca_params(&meta);
     p.serial_number = Some(random_serial());
     validity(&mut p, -2, 3650);
-    p.name_constraints = Some(NameConstraints {
-        permitted_subtrees: meta
-            .dns
-            .iter()
-            .map(|d| GeneralSubtree::DnsName(d.clone()))
-            .chain(local_ranges().into_iter().map(|(ip, bits)| GeneralSubtree::IpAddress(CidrSubnet::from_addr_prefix(ip, bits))))
-            .collect(),
-        excluded_subtrees: vec![],
-    });
+    p.name_constraints = Some(constraints(&meta.dns));
     let key = KeyPair::generate().context("creating the T3 proxy key")?;
     let cert = p.self_signed(&key).context("creating the T3 proxy CA")?.der().to_vec();
     let (cert_path, key_path, meta_path) = ca_paths();
@@ -276,6 +282,9 @@ fn ca() -> Result<Ca> {
         (Ok(cert), Ok(key), Ok(meta)) => {
             let key = KeyPair::try_from(key.as_slice()).context("reading the T3 proxy key")?;
             let meta: CaMeta = serde_json::from_str(&meta).context("reading t3-ca.json")?;
+            if meta.v < CA_VERSION {
+                return create_ca();
+            }
             Ok(Ca { cert, key, meta })
         }
         _ => create_ca(),
@@ -335,6 +344,8 @@ pub struct Proxy {
     pub port: u16,
     settings: T3Proxy,
     names: Names,
+    /// The CA that signed the current certificate.
+    ca_cert: Vec<u8>,
     cert: Arc<Current>,
     rt: Option<tokio::runtime::Runtime>,
 }
@@ -386,14 +397,14 @@ impl Proxy {
                 });
             }
         });
-        Ok(Proxy { port: settings.port, settings: settings.clone(), names, cert, rt: Some(rt) })
+        Ok(Proxy { port: settings.port, settings: settings.clone(), names, ca_cert: ca.cert, cert, rt: Some(rt) })
     }
 
-    /// Renews the certificate when this machine's names or addresses changed.
+    /// Renews the certificate when this machine's names or addresses, or the CA, changed.
     fn refresh(&mut self, log: fn(String)) {
         let Ok(ca) = ca() else { return };
         let names = names(&self.settings, &ca.meta);
-        if names == self.names {
+        if names == self.names && ca.cert == self.ca_cert {
             return;
         }
         match leaf(&ca, &names) {
@@ -401,6 +412,7 @@ impl Proxy {
                 *self.cert.0.lock().unwrap_or_else(|e| e.into_inner()) = k;
                 log(format!("t3 proxy: certificate renewed for {}", describe(&names)));
                 self.names = names;
+                self.ca_cert = ca.cert;
             }
             Err(e) => log(format!("t3 proxy: renewing the certificate: {e:#}")),
         }
@@ -724,6 +736,12 @@ pub fn trust(device: &str, print_only: bool) -> Result<()> {
     if cfg!(target_os = "macos") {
         let keychain = dirs::home_dir().unwrap_or_default().join("Library/Keychains/login.keychain-db");
         println!("macOS asks for your password to trust the certificate …");
+        // An older CA of that device (same name) goes first.
+        for _ in 0..5 {
+            if run("security", &["delete-certificate", "-t", "-c", &name, &keychain.to_string_lossy()]).is_err() {
+                break;
+            }
+        }
         run("security", &["add-trusted-cert", "-r", "trustRoot", "-p", "ssl", "-k", &keychain.to_string_lossy(), &path])?;
         println!("\x1b[32m✓\x1b[0m T3 Code's window: trusted in your login keychain ({name})");
     } else if cfg!(target_os = "linux") {
@@ -884,7 +902,7 @@ mod tests {
 
     #[test]
     fn certificates() {
-        let meta = CaMeta { cn: "test".into(), dns: vec!["localhost".into(), "local".into()] };
+        let meta = CaMeta { v: CA_VERSION, cn: "test".into(), dns: vec!["localhost".into(), "local".into()] };
         let mut p = ca_params(&meta);
         validity(&mut p, -2, 3650);
         let key = KeyPair::generate().unwrap();
@@ -892,5 +910,8 @@ mod tests {
         let ca = Ca { cert, key, meta };
         let k = leaf(&ca, &Names { dns: vec!["localhost".into(), "mac.local".into()], ips: vec!["192.168.1.2".parse().unwrap()] }).unwrap();
         assert_eq!(k.cert.len(), 2);
+        // BoringSSL (T3 Code's Node) rejects IP address constraints.
+        assert!(constraints(&["local".into()]).permitted_subtrees.iter().all(|t| matches!(t, GeneralSubtree::DnsName(_))));
+        assert_eq!(serde_json::from_str::<CaMeta>(r#"{"cn":"x","dns":[]}"#).unwrap().v, 0);
     }
 }
