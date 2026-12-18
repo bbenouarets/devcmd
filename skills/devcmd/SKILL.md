@@ -37,7 +37,7 @@ Full documentation: https://github.com/bbenouarets/devcmd/tree/main/docs
 - **`devcmd pair` without a code blocks for up to 5 minutes.** It waits for the other device. Start it in the background and read the code from its output. To join, run `devcmd pair <code>` on the other device.
 - **Running `devcmd vault resolve` without a flag is interactive.** Pass a flag: `devcmd vault resolve <id> --current|--other|--both`.
 - **The first `devcmd` command on a machine installs a user service** (systemd user unit `devcmd.service` on Linux, LaunchAgent `dev.devcmd` on macOS). That is intended on the user's own machines. In tests and sandboxes, set `DEVCMD_NO_SERVICE=1` to prevent it.
-- **Do not grant access without the user's say-so.** That covers `devcmd allow builds|docker|ports|logs|shell|clipboard`, `devcmd builder on` and `devcmd clip --sync on`. Builds let paired devices run code here. Docker access equals root. Ports expose services that are bound to localhost. A shell can do anything the user can. Prefer `--for <device>` when the user only wants one device to have access.
+- **Do not grant access without the user's say-so.** That covers `devcmd allow builds|docker|ports|logs|shell|clipboard|browse`, `devcmd builder on` and `devcmd clip --sync on`. Builds let paired devices run code here. Docker access equals root. Ports expose services that are bound to localhost. A shell can do anything the user can. Prefer `--for <device>` when the user only wants one device to have access.
 - **`devcmd shell` without a command is interactive.** Agents should pass a command: `devcmd shell --on <device> -- '<command>'` (or pipe commands in). The remote exit code becomes devcmd's exit code.
 - **`devcmd handoff --env` sends secrets** (ignored `.env` files) to the other device. Only use it when the user asked for it.
 - **`devcmd build|test --watch` runs until stopped.** Do not use it in agent runs.
@@ -83,7 +83,10 @@ devcmd shell [--on <device>] [-- '<command>']
 ```sh
 devcmd send <paths…> [--to <device>]    # into the device's Downloads (never overwrites: "name (2)")
 devcmd clip --to <device>               # this clipboard (or stdin) -> its clipboard; needs `allow clipboard` there
-devcmd clip --from <device>             # its clipboard -> here (stdout when piped)
+devcmd clip --from <device>             # its clipboard -> here (stdout when piped); text and PNG images
+devcmd clip --to <device> --file x.png  # a file (text or PNG) -> its clipboard; --from <d> --out x.png saves it; --text: text only
+devcmd ls <device>:<path>               # list a folder of its home directory; needs `allow browse` there
+devcmd fetch <device>:<path> [dest]     # copy a file or folder from there (default: Downloads; never overwrites)
 devcmd status [<device>]                # CPU load, memory, free disk, uptime
 devcmd top [--on <device>] [-n 15] [-w]  # processes with the highest CPU/memory there
 devcmd wake <device> [--no-wait]        # Wake-on-LAN (MAC learned while it was online)
@@ -167,8 +170,8 @@ devcmd rotate [--force]                                         # new certificat
 
 ### Remote Docker, compose and port forwarding
 ```sh
-devcmd allow [builds|docker|ports|logs|shell|files|clipboard] [--for <device>] [--project <name>]   # on the device that shares; no argument: show
-devcmd deny builds|docker|ports|logs|shell|files|clipboard [--for <device>]
+devcmd allow [builds|docker|ports|logs|shell|files|clipboard|browse] [--for <device>] [--project <name>]   # on the device that shares; no argument: show
+devcmd deny builds|docker|ports|logs|shell|files|clipboard|browse [--for <device>]
 devcmd docker connect [<device>]     # creates docker context "<device>" -> local socket -> devcmd -> its engine
 docker --context <device> ps         # then use docker as usual (or: docker context use <device>)
 devcmd docker status | disconnect <device> | proxy <device>
@@ -205,7 +208,7 @@ Logs:
 | Config (`config.toml`, mode 0600, contains tokens) | `~/.config/devcmd/` | `~/Library/Application Support/devcmd/` |
 | Data (repos, build workspaces, pairing state) | `~/.local/share/devcmd/` | `~/Library/Application Support/devcmd/` |
 
-Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] auto`, `[build]`/`[docker]`/`[ports]`/`[logs]`/`[shell]`/`[files]`/`[clipboard]` with `accept` and `devices` (peer ids; empty = all), `[docker] connect`, `[files] dir`, `[clipboard] sync`, `[clean] auto/paths/older_than_days/warn_free_gb`, `[sync] ...`, `[[peer]]`, `[[vault]]` and `[[mirror]]` entries.
+Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] auto`, `[build]`/`[docker]`/`[ports]`/`[logs]`/`[shell]`/`[files]`/`[clipboard]`/`[browse]` with `accept` and `devices` (peer ids; empty = all), `[docker] connect`, `[files] dir`, `[clipboard] sync`, `[browse] hidden/guarded`, `[clean] auto/paths/older_than_days/warn_free_gb`, `[sync] ...`, `[[peer]]`, `[[vault]]` and `[[mirror]]` entries.
 
 ## Troubleshooting
 
@@ -229,7 +232,8 @@ Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] aut
   - `build.rs`: remote builds
   - `tunnel.rs`: remote Docker, port forwarding and the remote shell (two-connection tunnel: `/api/tunnel/open` + `/api/tunnel/up`)
   - `handoff.rs`: handoff/pickup
-  - `transfer.rs`: `send`, `clip`, clipboard sync (`/api/send`, `/api/clip`)
+  - `transfer.rs`: `send`, `clip` (text and PNG images), clipboard sync (`/api/send`, `/api/clip`)
+  - `browse.rs`: `ls`, `fetch`, the TUI's file browser (`/api/files/list`, `/api/files/get`)
   - `sysinfo.rs`: stats, interfaces, MAC, Wake-on-LAN
   - `mirror.rs`: repository mirrors
   - `mcp.rs`: the MCP server

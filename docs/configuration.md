@@ -66,6 +66,11 @@ dir = "/home/me/Inbox"   # where they land (default: Downloads)
 [clipboard]
 accept = false     # paired devices may read/set the clipboard (devcmd allow clipboard)
 sync = false       # shared clipboard (devcmd clip --sync on)
+
+[browse]
+accept = false     # paired devices may list and fetch files of the home directory (devcmd allow browse)
+hidden = false     # also hidden files (dotfiles); keys and tokens are never handed out
+guarded = false    # macOS: also Desktop, Documents, Downloads … (macOS asks for permission)
 ```
 
 On top of that come `[[peer]]` entries (paired devices with address, tokens, certificate fingerprint `fp`, learned `mac` and `seen` addresses and `extra` addresses from `devcmd address`), `[[vault]]` entries and `[[mirror]]` entries. devcmd manages them through `pair`/`unpair`, `address`, `vault add`/`remove` and `mirror add`/`remove`.

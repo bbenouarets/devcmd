@@ -254,6 +254,8 @@ pub enum PickAction {
     LogSource { slug: Option<String>, device: String },
     /// Shares of this device for one paired device.
     Shares { peer_id: String },
+    /// A folder of another device (`path` relative to its home directory).
+    Browse { slug: String, device: String, path: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -294,6 +296,8 @@ pub enum JobResult {
     CleanScan(Vec<crate::clean::Entry>),
     CleanDone { freed: u64, errors: Vec<String> },
     LogSources { slug: Option<String>, device: String, result: Result<Vec<(String, String)>, String> },
+    /// A folder of another device for the file browser.
+    Listing { slug: String, device: String, result: Result<crate::browse::Listing, String> },
 }
 
 pub struct Hint {
@@ -1172,6 +1176,10 @@ impl App {
                     }
                     Err(e) => self.toast(Level::Error, e),
                 },
+                JobResult::Listing { slug, device, result } => match result {
+                    Ok(l) => self.show_listing(slug, device, l),
+                    Err(e) => self.toast(Level::Error, e),
+                },
                 JobResult::DevDone(msg, tab) => {
                     self.toast(Level::Success, msg);
                     self.dev_forced = true;
@@ -1689,13 +1697,18 @@ impl App {
                     self.input("Send files", &format!("Files or folders for {} (space separated, ~ works)", s.name), "", InputAction::SendFiles { to: s.slug.unwrap_or_default() });
                 }
             }
+            KeyCode::Char('b') => {
+                if let Some(d) = self.selected_paired() {
+                    self.browse(d.slug.unwrap_or_default(), d.name, String::new());
+                }
+            }
             KeyCode::Char('v' | 'V') => {
                 let Some(d) = self.selected_paired() else { return };
-                let (slug, name, dir) = (d.slug.unwrap_or_default(), d.name, self.cwd.clone());
+                let (slug, name) = (d.slug.unwrap_or_default(), d.name);
                 let to = key.code == KeyCode::Char('V');
-                self.spawn("clipboard", move || match clip_transfer(&dir, &slug, to) {
-                    Ok(n) if to => JobResult::Done { msg: format!("Clipboard ({n} characters) copied to {name}"), refresh: false },
-                    Ok(n) => JobResult::Done { msg: format!("Clipboard of {name} ({n} characters) copied here"), refresh: false },
+                self.spawn("clipboard", move || match clip_transfer(&slug, to) {
+                    Ok(what) if to => JobResult::Done { msg: format!("Clipboard ({what}) copied to {name}"), refresh: false },
+                    Ok(what) => JobResult::Done { msg: format!("Clipboard of {name} ({what}) copied here"), refresh: false },
                     Err(e) => JobResult::Failed(e.to_string()),
                 });
             }
@@ -1960,6 +1973,41 @@ impl App {
         });
     }
 
+    /// File browser: lists `path` (relative to the home directory) of `slug`.
+    fn browse(&mut self, slug: String, device: String, path: String) {
+        self.spawn("files", move || {
+            let result = crate::browse::list(&slug, &path).map_err(|e| format!("{e:#}"));
+            JobResult::Listing { slug, device, result }
+        });
+    }
+
+    fn show_listing(&mut self, slug: String, device: String, l: crate::browse::Listing) {
+        let mut items = Vec::new();
+        if !l.path.is_empty() {
+            items.push(PickItem::new("..", "up", ".."));
+        }
+        for e in &l.entries {
+            let label = if e.dir { format!("{}/", e.name) } else { e.name.clone() };
+            let detail = if e.dir { if e.link { "→".into() } else { String::new() } } else { crate::sysinfo::human_bytes(e.size) };
+            items.push(PickItem::new(label, detail, format!("{}:{}", if e.dir { "d" } else { "f" }, e.name)));
+        }
+        if l.entries.is_empty() {
+            items.push(PickItem::new("(empty)", "", ".."));
+        }
+        let title = format!("{device}: ~/{}", l.path);
+        self.modal = Some(Modal::Pick { title, items, selected: 0, action: PickAction::Browse { slug, device, path: l.path } });
+    }
+
+    /// Downloads a file or folder of `slug` into the download folder.
+    fn fetch_remote(&mut self, slug: String, device: String, path: String) {
+        let dest = crate::transfer::download_dir(&self.cfg);
+        self.toast(Level::Info, format!("Fetching {path} from {device} …"));
+        self.spawn("fetch", move || match crate::browse::fetch_into(&slug, &path, &dest, &mut |_, _| {}) {
+            Ok(saved) => JobResult::Done { msg: format!("Fetched {} from {device} → {}", path.rsplit('/').next().unwrap_or(&path), saved.first().cloned().unwrap_or_else(|| dest.display().to_string())), refresh: false },
+            Err(e) => JobResult::Failed(format!("{e:#}")),
+        });
+    }
+
     fn open_shares(&mut self, peer_id: &str, name: &str, selected: usize) {
         use crate::config::ShareKind as K;
         let notes = [
@@ -1970,6 +2018,7 @@ impl App {
             (K::Shell, "a shell as your user"),
             (K::Files, "send files into the download folder"),
             (K::Clipboard, "read and set the clipboard"),
+            (K::Browse, "list and fetch files of the home directory"),
         ];
         let items = notes
             .iter()
@@ -1998,6 +2047,19 @@ impl App {
                     args.extend(["--on".to_string(), s.clone()]);
                 }
                 self.add_proc(ProcKind::Logs, format!("{} · {}", device, value.trim_start_matches("docker:")), &args);
+            }
+            PickAction::Browse { slug, device, path } => {
+                // Keep browsing: the modal stays open while a download runs.
+                let (keep_items, keep_action) = (items.iter().map(|i| PickItem { label: i.label.clone(), detail: i.detail.clone(), value: i.value.clone(), on: i.on }).collect(), PickAction::Browse { slug: slug.clone(), device: device.clone(), path: path.clone() });
+                match value.split_once(':') {
+                    _ if value == ".." => self.browse(slug, device, parent_path(&path)),
+                    Some(("d", name)) => self.browse(slug, device, join_path(&path, name)),
+                    Some((_, name)) => {
+                        self.modal = Some(Modal::Pick { title, items: keep_items, selected, action: keep_action });
+                        self.fetch_remote(slug, device, join_path(&path, name));
+                    }
+                    None => {}
+                }
             }
             PickAction::Shares { peer_id } => {
                 let Some(kind) = crate::config::ShareKind::ALL.iter().copied().find(|k| k.name() == value) else { return };
@@ -2418,6 +2480,17 @@ impl App {
                 KeyCode::Up | KeyCode::Char('k') => *scroll = scroll.saturating_sub(1),
                 _ => self.modal = None,
             },
+            Modal::Pick { items, selected, action: PickAction::Browse { slug, device, path }, .. } if matches!(key.code, KeyCode::Backspace | KeyCode::Left | KeyCode::Char('h' | 'd')) => {
+                let (slug, device, path) = (slug.clone(), device.clone(), path.clone());
+                let value = items.get(*selected).map(|i| i.value.clone()).unwrap_or_default();
+                if key.code == KeyCode::Char('d') {
+                    if let Some((_, name)) = value.split_once(':') {
+                        self.fetch_remote(slug, device, join_path(&path, name));
+                    }
+                } else if !path.is_empty() {
+                    self.browse(slug, device, parent_path(&path));
+                }
+            }
             Modal::Pick { items, selected, .. } => match key.code {
                 KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(items.len().saturating_sub(1)),
                 KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
@@ -2898,6 +2971,7 @@ impl App {
                 hint("O", "pick up", KeyCode::Char('O')),
                 hint("s", "send files", KeyCode::Char('s')),
                 hint("v/V", "clipboard ←/→", KeyCode::Char('v')),
+                hint("b", "browse files", KeyCode::Char('b')),
                 hint("x", "shell", KeyCode::Char('x')),
                 hint("w", "wake", KeyCode::Char('w')),
                 hint("a", "access", KeyCode::Char('a')),
@@ -2912,33 +2986,32 @@ impl App {
     }
 }
 
-/// `devcmd clip --to/--from`: the clipboard goes through stdin/stdout
-/// (devcmd reads/writes those when they are not a terminal). Characters moved.
-fn clip_transfer(dir: &Path, slug: &str, to: bool) -> Result<usize> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    let mut cmd = Command::new(util::self_exe());
-    cmd.args(["clip", if to { "--to" } else { "--from" }, slug]).current_dir(dir).env("NO_COLOR", "1").stdout(Stdio::piped()).stderr(Stdio::piped());
-    let text = if to { crate::transfer::get_clipboard()? } else { String::new() };
-    if to && text.is_empty() {
-        anyhow::bail!("the clipboard is empty");
-    }
-    cmd.stdin(if to { Stdio::piped() } else { Stdio::null() });
-    let mut child = cmd.spawn()?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(text.as_bytes())?;
-    }
-    let out = child.wait_with_output()?;
-    if !out.status.success() {
-        let err = util::strip_ansi(&String::from_utf8_lossy(&out.stderr));
-        anyhow::bail!("{}", err.trim().trim_start_matches("error:").trim());
-    }
-    if to {
-        return Ok(text.chars().count());
-    }
-    let got = String::from_utf8_lossy(&out.stdout).to_string();
-    crate::transfer::set_clipboard(&got)?;
-    Ok(got.chars().count())
+fn join_path(dir: &str, name: &str) -> String {
+    if dir.is_empty() { name.to_string() } else { format!("{}/{name}", dir.trim_end_matches('/')) }
+}
+
+fn parent_path(p: &str) -> String {
+    p.trim_end_matches('/').rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default()
+}
+
+/// Clipboard (text or an image) to or from the paired device `slug`; what moved.
+fn clip_transfer(slug: &str, to: bool) -> Result<String> {
+    use crate::transfer;
+    let mut cfg = Config::load()?;
+    let peer = transfer::pick_peer(&cfg, Some(slug))?;
+    let clip = if to {
+        let c = transfer::read_clip()?;
+        if matches!(&c, transfer::Clip::Text(t) if t.is_empty()) {
+            anyhow::bail!("the clipboard is empty");
+        }
+        transfer::send_clip(&mut cfg, &peer, &c)?;
+        c
+    } else {
+        let c = transfer::fetch_clip(&mut cfg, &peer, true)?;
+        transfer::write_clip(&c)?;
+        c
+    };
+    Ok(clip.describe())
 }
 
 /// A line of command output, coloured by what it says.

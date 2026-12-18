@@ -992,14 +992,20 @@ fn draw_modal(f: &mut Frame, app: &mut App) {
             button(app, &mut spans, &mut x, y, "esc", "Cancel", KeyCode::Esc, KeyModifiers::NONE, SUBTLE);
             f.render_widget(Paragraph::new(Line::from(spans)), Rect::new(inner.x, y, inner.width, 1));
         }
-        Modal::Pick { title, items, selected, .. } => {
+        Modal::Pick { title, items, selected, action } => {
             let lw = items.iter().map(|i| i.label.chars().count().min(40)).max().unwrap_or(0);
             let dw = items.iter().map(|i| i.detail.chars().count()).max().unwrap_or(0);
             let w = (lw + dw + 10).clamp(40, 100) as u16;
             let area = centered(screen, w + 4, (items.len() as u16 + 4).min(screen.height.saturating_sub(4)).max(6));
             f.render_widget(Clear, area);
             let switches = items.iter().any(|i| i.on.is_some());
-            let foot = if switches { " ⏎/␣ toggle · esc done " } else { " ⏎ choose · esc cancel " };
+            let foot = if matches!(action, crate::tui::app::PickAction::Browse { .. }) {
+                " ⏎ open/fetch · ⌫ up · d fetch · esc close "
+            } else if switches {
+                " ⏎/␣ toggle · esc done "
+            } else {
+                " ⏎ choose · esc cancel "
+            };
             let block = modal_block(title, ACCENT).title_bottom(Line::styled(foot, subtle()).right_aligned());
             let inner = block.inner(area);
             f.render_widget(block, area);

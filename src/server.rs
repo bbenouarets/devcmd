@@ -351,6 +351,10 @@ fn handle(ctx: &Ctx, mut req: Request) {
             let password = basic_password(&req);
             crate::ports::serve(req, ctx.opts.token.as_deref(), password)
         }
+        (Method::Get, "/api/files/list" | "/api/files/get") if ctx.opts.peers => {
+            let password = basic_password(&req);
+            crate::browse::serve(req, &path, &query, ctx.opts.token.as_deref(), password, &|m| ctx.logger.log(m))
+        }
         (_, "/api/send" | "/api/clip") if ctx.opts.peers => {
             let password = basic_password(&req);
             crate::transfer::serve(req, &path, &query, ctx.opts.token.as_deref(), password, &|m| ctx.logger.log(m))
@@ -658,7 +662,7 @@ fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

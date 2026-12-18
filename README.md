@@ -34,7 +34,7 @@ devcmd connects your machines – say a MacBook and a Linux workstation – dire
 | 🔀 **Handoff** | Continue on another device mid-change: branch, staged and unstaged changes, new files and optionally `.env` files – no WIP commit. [More](docs/handoff.md) |
 | 💻 **Remote shell** | A terminal on another device without SSH – colours, `vim`, window size. [More](docs/shell.md) |
 | 🔌 **Port forwarding** | Reach services of another device as `localhost` – `--auto` follows its dev servers. [More](docs/remote-docker.md#port-forwarding) |
-| 📤 **Files & clipboard** | `devcmd send` like AirDrop between macOS and Linux, `devcmd clip` and an optional shared clipboard. [More](docs/files-clipboard.md) |
+| 📤 **Files & clipboard** | `devcmd send` like AirDrop between macOS and Linux, browse and fetch another device's files (`devcmd ls`/`fetch`, TUI), `devcmd clip` with text and images and an optional shared clipboard. [More](docs/files-clipboard.md) |
 | 🌍 **Beyond the LAN** | Reach devices over Tailscale or a VPN, wake them with Wake-on-LAN, see CPU/RAM/disk with `devcmd status`. [More](docs/network.md) |
 | 🗄️ **Mirrors** | Backup copies of another device's repositories, kept up to date in the background. [More](docs/mirror.md) |
 | 🧹 **Cleaning up** | `devcmd clean` frees the disk from `target/`, `node_modules`, venvs, tool caches and old build workspaces – also automatically, with a warning when the disk runs full. [More](docs/clean.md) |
@@ -114,7 +114,7 @@ Or as an MCP server: `claude mcp add devcmd -- devcmd mcp`. [More](docs/mcp.md)
 | [Git](docs/git.md) · [Vault sync](docs/vault-sync.md) | Repositories and folders across devices |
 | [Remote builds](docs/remote-builds.md) · [Remote Docker](docs/remote-docker.md) | Use the compute and Docker engine of other devices |
 | [Handoff](docs/handoff.md) · [Remote shell](docs/shell.md) | Move work between devices, work on another device |
-| [Files & clipboard](docs/files-clipboard.md) · [Network](docs/network.md) | `send`, `clip`, Tailscale/VPN, Wake-on-LAN, `status` |
+| [Files & clipboard](docs/files-clipboard.md) · [Network](docs/network.md) | `send`, `ls`/`fetch`, `clip`, Tailscale/VPN, Wake-on-LAN, `status` |
 | [Mirrors](docs/mirror.md) · [MCP server](docs/mcp.md) | Backups of other devices' repositories, devices as AI tools |
 | [Development tools](docs/dev-tools.md) · [Data & services](docs/data-services.md) · [Overview](docs/overview.md) | Tests, benchmarks, releases, profiling, dev containers, images, databases, dashboard, schedules |
 | [Cleaning up](docs/clean.md) · [Dev servers & ports](docs/ports.md) | Free disk space, see running dev servers |
