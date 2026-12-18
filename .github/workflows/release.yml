@@ -78,6 +78,7 @@ jobs:
           name: SHA256SUMS
       - name: Update the formula
         run: |
+          mkdir -p Formula
           scripts/homebrew-formula.sh "$GITHUB_REF_NAME" SHA256SUMS > Formula/devcmd.rb
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
