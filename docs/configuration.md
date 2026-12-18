@@ -66,6 +66,12 @@ dir = "/home/me/Inbox"   # where they land (default: Downloads)
 [clipboard]
 accept = false     # paired devices may read/set the clipboard (devcmd allow clipboard)
 sync = false       # shared clipboard (devcmd clip --sync on)
+
+[env]
+accept = false     # paired devices may read/write .env files of projects (devcmd allow env)
+[[env.project]]    # projects whose .env files are synced (devcmd env sync on)
+path = "/home/me/code/app"
+devices = []       # peer ids; empty = all paired devices
 ```
 
 On top of that come `[[peer]]` entries (paired devices with address, tokens, certificate fingerprint `fp`, learned `mac` and `seen` addresses and `extra` addresses from `devcmd address`), `[[vault]]` entries and `[[mirror]]` entries. devcmd manages them through `pair`/`unpair`, `address`, `vault add`/`remove` and `mirror add`/`remove`.

@@ -28,7 +28,10 @@ DEVCMD_SNAPSHOT=/path/to/repo DEVCMD_KEYS="2,3,?" cargo test render_tabs -- --ig
 | `src/handoff.rs` | `handoff` / `pickup`: snapshot commits, `handoff/<repo>.git`, restore, cleanup (`/api/handoff/done`) |
 | `src/transfer.rs` | `send` (`/api/send`, archive stream into Downloads), `clip` and clipboard sync (`/api/clip`) |
 | `src/sysinfo.rs` | Load, memory, disk, interfaces, MAC address, Wake-on-LAN packets |
-| `src/mirror.rs` | Repository mirrors and their background refresh |
+| `src/mirror.rs` | Repository mirrors and their background refresh; `mirror push` (`/api/mirror/request`) |
+| `src/envsync.rs` | `.env` sync: project identity by portable remote URLs, file selection, newest-wins sync with conflict copies (`/api/env/files`, `/api/env/put`) |
+| `src/stash.rs` | `stash --to/--from`: stash commits like `git stash -u`, sent as git bundles (`/api/stash/have`, `/put`, `/get`) |
+| `src/presets.rs` | `vault add --preset`: paths per OS, whitelist `.gitignore`, shell snippet |
 | `src/clean.rs` | `devcmd clean`: finding build output, tool caches, remote workspaces; `--auto` in the service |
 | `src/ports.rs` | `devcmd ports` and `/api/ports`: listening sockets, processes, containers |
 | `src/logs.rs` | `devcmd logs` and `/api/logs`: service, container and user service logs, streamed with a keepalive |
@@ -66,6 +69,8 @@ Device B ──TLS──▶ :9420  TLS front (tokio-rustls) ──▶ 127.0.0.1:
 - **Git:** smart HTTP under `/<repo>.git/…`; locally under `/~peer/<slug>/…`, forwarded to the device.
 - **Builds:** `/api/build/{sync,upload,run,artifacts}`. Sync via an FNV manifest, output as a frame stream (`u8 kind, u32 length, data`) with heartbeat.
 - **Handoff:** `POST /api/handoff` (snapshot metadata); the snapshot itself is fetched with git from `handoff/<repo>.git` on the sender.
+- **Stash:** `POST /api/stash/have` (which of these commits exist there), `/api/stash/put` (base64 git bundle → `git stash store`), `/api/stash/get` (newest `devcmd:` entry as a bundle without the commits the requester has). Paired devices only; the repository is found by `envsync::find_project`.
+- **`.env` sync:** `POST /api/env/files` (list with contents), `/api/env/put` (files with the base hash the sender last synced; a different current version becomes a conflict copy). Needs the `env` share.
 - **Updates:** `POST /api/update` – the device updates itself to the latest release and exits; the service manager restarts it.
 - **Shell:** tunnel kind `shell`; the upload stream carries frames (`0, u32 length, input` and `1, u16 cols, u16 rows`).
 - **Tunnels:** two connections – `POST /api/tunnel/open?kind=docker|tcp&port=N` (down) and `POST /api/tunnel/up?id=…` (up, `Connection: Upgrade`), with half-close.

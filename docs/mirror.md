@@ -16,6 +16,18 @@ devcmd mirror remove workstation --delete  # stop and delete the copy
 - Mirrors are not shared on: they do not show up in `devcmd repos` for other devices.
 - Vaults are repositories as well – mirroring a device also backs up its synced vaults.
 
+## Mirroring to all devices
+
+The other way round – from the device that has the repository:
+
+```sh
+devcmd mirror push                 # the current repository, to every paired device
+devcmd mirror push app --to mac    # a named one, to some devices (comma-separated)
+devcmd mirror push --all           # all repositories of this device
+```
+
+Each device then mirrors it like after `devcmd mirror add <this device> <repo>` and keeps it updated. The repository has to be published on this device (`devcmd share`), and the other devices accept it if they accept files from this one (`files` share, on by default).
+
 ## Restoring
 
 ```sh

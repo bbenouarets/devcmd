@@ -145,6 +145,109 @@ pub fn watch(log: fn(String)) {
     });
 }
 
+/// Adds a mirror of `device`'s repositories (one or all); false: it was there already.
+fn add_mirror(cfg: &mut Config, device: &str, repo: Option<String>) -> Result<bool> {
+    if cfg.mirrors.iter().any(|x| x.device == device && (x.repo.is_none() || x.repo == repo)) {
+        return Ok(false);
+    }
+    if repo.is_none() {
+        cfg.mirrors.retain(|x| x.device != device);
+    }
+    cfg.mirrors.push(MirrorConfig { device: device.to_string(), repo });
+    cfg.save()?;
+    Ok(true)
+}
+
+/// `POST /api/mirror/request` from paired device `peer_id`: keep a backup copy
+/// of its repositories (one or all) here. Allowed when it may send files here.
+pub fn handle_request(body: &str, peer_id: &str, log: &dyn Fn(String)) -> (u16, String) {
+    #[derive(Deserialize)]
+    struct Req {
+        repo: Option<String>,
+    }
+    let Ok(req) = serde_json::from_str::<Req>(body) else { return (400, "invalid request\n".into()) };
+    let mut cfg = Config::load().unwrap_or_default();
+    if !cfg.allows(crate::config::ShareKind::Files, peer_id) {
+        return (403, format!("{} does not accept data from this device – `devcmd allow files` there\n", cfg.device_name()));
+    }
+    let Some(p) = cfg.peers.iter().find(|p| p.id == peer_id).cloned() else { return (403, "not paired\n".into()) };
+    let repo = req.repo.map(|r| repo_name(&r));
+    if repo.as_deref().is_some_and(|r| !valid_repo(r)) {
+        return (400, "invalid repository name\n".into());
+    }
+    let added = match add_mirror(&mut cfg, &p.id, repo.clone()) {
+        Ok(a) => a,
+        Err(e) => return (500, format!("{e:#}\n")),
+    };
+    let what = repo.clone().unwrap_or_else(|| "all repositories".into());
+    if added {
+        log(format!("mirror: now keeping a copy of {what} of {}", p.name));
+    }
+    // The first copy right away, in the background.
+    let only = Config { mirrors: vec![MirrorConfig { device: p.id.clone(), repo }], ..cfg.clone() };
+    std::thread::spawn(move || {
+        update_all(&only, &|_| {});
+    });
+    (200, serde_json::json!({ "added": added, "path": mirror_dir(&cfg, &p.slug) }).to_string())
+}
+
+/// `devcmd mirror push [repo] --to all|<devices>`: every chosen paired device
+/// keeps a backup copy of this device's repository (or all of them).
+pub fn push(repo: Option<String>, all: bool, to: &str) -> Result<()> {
+    let mut cfg = Config::load()?;
+    let repo = match repo {
+        Some(r) => Some(repo_name(&r)),
+        None if all => None,
+        None => own_repo_here(&cfg),
+    };
+    let ours = server::list_repos(&cfg.repo_root());
+    match &repo {
+        Some(r) if !valid_repo(r) => bail!("invalid repository name {r:?}"),
+        Some(r) if !ours.iter().any(|x| &x.name == r) => bail!("this device has no repository {r} – `devcmd share` publishes the current one, `devcmd repos` lists them"),
+        None if ours.iter().all(|x| x.name.starts_with("vaults/") || x.name.starts_with("handoff/")) => bail!("this device has no repositories yet – `devcmd share` publishes the current one"),
+        _ => {}
+    }
+    peers::refresh(&mut cfg);
+    let targets: Vec<Peer> = if to == "all" {
+        cfg.peers.iter().filter(|p| !p.fp.is_empty()).cloned().collect()
+    } else {
+        to.split(',').map(|d| cfg.peer(d.trim()).cloned().ok_or_else(|| anyhow!("'{}' is not paired – see `devcmd devices`", d.trim()))).collect::<Result<_>>()?
+    };
+    if targets.is_empty() {
+        bail!("no paired devices yet – devcmd pair");
+    }
+    let what = repo.clone().unwrap_or_else(|| "all repositories".into());
+    println!("Mirroring {what} of this device to {} device(s):", targets.len());
+    let body = serde_json::json!({ "repo": repo }).to_string();
+    let mut ok = 0;
+    for p in &targets {
+        match server::http("POST", &peers::endpoint(&cfg, Some(p)), "/api/mirror/request", Some(&body), Duration::from_secs(15)) {
+            Ok((200, text)) => {
+                ok += 1;
+                let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+                let path = v["path"].as_str().unwrap_or("");
+                let new = if v["added"].as_bool() == Some(true) { "" } else { " (already mirrored, updating)" };
+                println!("  \x1b[32m✓\x1b[0m {:<16} \x1b[2m→ {path}\x1b[0m{new}", p.name);
+            }
+            Ok((404, _)) => println!("  \x1b[33m!\x1b[0m {:<16} runs an older devcmd – update it (devcmd update --all)", p.name),
+            Ok((_, text)) => println!("  \x1b[31m✗\x1b[0m {:<16} {}", p.name, text.trim()),
+            Err(_) => println!("  \x1b[33m!\x1b[0m {:<16} not reachable – run this again when it is online", p.name),
+        }
+    }
+    if ok > 0 {
+        println!("\x1b[2mThey fetch it now and keep it updated every 15 minutes (devcmd mirror list there).\x1b[0m");
+    }
+    Ok(())
+}
+
+/// The repository of this device's server the current folder belongs to.
+fn own_repo_here(cfg: &Config) -> Option<String> {
+    let dir = crate::git::repo_root(&std::env::current_dir().ok()?).ok()?;
+    let raw = crate::git::run(&dir, &["config", "--get-regexp", r"^remote\..*\.url$"]).ok()?;
+    let own = format!("{}/", cfg.self_url());
+    raw.lines().filter_map(|l| l.split_whitespace().nth(1)).find_map(|u| u.strip_prefix(&own).filter(|r| !r.starts_with("~peer/")).map(repo_name))
+}
+
 pub enum Action {
     Add { device: String, repo: Option<String> },
     Remove { device: String, repo: Option<String>, delete: bool },
@@ -163,16 +266,9 @@ pub fn run(a: Action) -> Result<()> {
             {
                 bail!("invalid repository name {r:?}");
             }
-            let m = MirrorConfig { device: p.id.clone(), repo: repo.clone() };
             // "All" covers the single ones.
-            if cfg.mirrors.iter().any(|x| x.device == p.id && (x.repo.is_none() || x.repo == repo)) {
+            if !add_mirror(&mut cfg, &p.id, repo.clone())? {
                 println!("Already mirrored.");
-            } else {
-                if repo.is_none() {
-                    cfg.mirrors.retain(|x| x.device != p.id);
-                }
-                cfg.mirrors.push(m);
-                cfg.save()?;
             }
             let what = repo.clone().unwrap_or_else(|| "all repositories".into());
             println!("Mirroring {what} of {} → {}", p.name, mirror_dir(&cfg, &p.slug).display());

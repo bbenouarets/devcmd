@@ -8,6 +8,7 @@ mod debug;
 mod devcontainer;
 mod discovery;
 mod dockerx;
+mod envsync;
 mod expose;
 mod git;
 mod latency;
@@ -29,7 +30,9 @@ mod sync;
 mod sysinfo;
 mod testsplit;
 mod tls;
+mod presets;
 mod space;
+mod stash;
 mod top;
 mod transfer;
 mod tui;
@@ -311,6 +314,28 @@ enum Cmd {
         #[arg(long, value_name = "PATH")]
         include: Vec<PathBuf>,
     },
+    /// Park the uncommitted changes in the same repository on another device
+    /// as a git stash entry (its working tree stays untouched), or fetch the
+    /// newest one parked there
+    #[command(group(clap::ArgGroup::new("dir").args(["to", "from"]).required(true)))]
+    Stash {
+        /// Device to park the changes on
+        #[arg(long)]
+        to: Option<String>,
+        /// Device to fetch the newest parked changes from
+        #[arg(long)]
+        from: Option<String>,
+        /// Message of the stash entry
+        #[arg(short, long)]
+        message: Option<String>,
+        /// Remove the changes here after sending (kept as a local stash entry)
+        #[arg(long = "move", requires = "to")]
+        moved: bool,
+    },
+    /// Keep a project's .env files in sync with the same project on paired
+    /// devices (encrypted, never through git)
+    #[command(subcommand)]
+    Env(EnvCmd),
     /// Take over a handoff from another device (inside the repository, or
     /// anywhere to clone it)
     Pickup {
@@ -699,6 +724,8 @@ enum Share {
     Clipboard,
     /// the devcmd log, container and service logs (devcmd logs)
     Logs,
+    /// project .env files (devcmd env) – they hold secrets
+    Env,
 }
 
 #[derive(Subcommand)]
@@ -715,6 +742,30 @@ enum DockerCmd {
 }
 
 #[derive(Subcommand)]
+enum EnvCmd {
+    /// Sync the .env files of this project with paired devices (all, or --with)
+    Sync {
+        #[arg(value_enum)]
+        state: OnOff,
+        /// Only with this device (repeatable)
+        #[arg(long, value_name = "DEVICE")]
+        with: Vec<String>,
+    },
+    /// Send this project's .env files to a device once (its versions are kept as conflict copies)
+    Push {
+        #[arg(long)]
+        to: String,
+    },
+    /// Fetch the .env files of this project from a device once (yours are kept as conflict copies)
+    Pull {
+        #[arg(long)]
+        from: String,
+    },
+    /// Which .env files are synced, with whom and when
+    Status,
+}
+
+#[derive(Subcommand)]
 enum MirrorCmd {
     /// Mirror all repositories of a device, or one: devcmd mirror add <device> [repo]
     Add { device: String, repo: Option<String> },
@@ -724,6 +775,17 @@ enum MirrorCmd {
         repo: Option<String>,
         #[arg(long)]
         delete: bool,
+    },
+    /// Let paired devices keep a backup copy of this device's repository
+    /// (the current one, the named one, or all of them)
+    Push {
+        repo: Option<String>,
+        /// All repositories of this device (also inside a repository)
+        #[arg(long, conflicts_with = "repo")]
+        all: bool,
+        /// all, or devices separated by commas
+        #[arg(long, default_value = "all")]
+        to: String,
     },
     /// Show mirrors and when they were updated
     List,
@@ -766,13 +828,21 @@ enum VaultCmd {
     /// Start syncing a folder. Joins the vault of the same name on a paired
     /// device if there is one, otherwise this device hosts it.
     Add {
-        path: PathBuf,
+        #[arg(required_unless_present = "preset")]
+        path: Option<PathBuf>,
         /// Device that holds the vault (default: found automatically)
         #[arg(short, long, alias = "server")]
         from: Option<String>,
         /// Name of the vault (default: folder name)
         #[arg(short, long)]
         name: Option<String>,
+        /// Settings instead of a folder: vscode, zed or shell (the right path
+        /// on every device, only the settings files)
+        #[arg(long, value_enum, conflicts_with_all = ["path", "name"])]
+        preset: Option<presets::Preset>,
+        /// shell preset: also source it from ~/.zshrc / ~/.bashrc
+        #[arg(long, requires = "preset")]
+        install: bool,
     },
     /// List synced vaults and their state
     List,
@@ -970,14 +1040,29 @@ fn real_main() -> Result<()> {
             Ok(())
         }
         Some(Cmd::Handoff { device, env, include }) => handoff::send(handoff::SendOpts { device, env, include }),
+        Some(Cmd::Stash { to, from, message, moved }) => stash::run(stash::Opts { to, from, message, moved }),
+        Some(Cmd::Env(cmd)) => envsync::run(match cmd {
+            EnvCmd::Sync { state, with } => envsync::Action::Sync { on: matches!(state, OnOff::On), with },
+            EnvCmd::Push { to } => envsync::Action::Push { to },
+            EnvCmd::Pull { from } => envsync::Action::Pull { from },
+            EnvCmd::Status => envsync::Action::Status,
+        }),
         Some(Cmd::Pickup { list: true, .. }) => handoff::list(),
         Some(Cmd::Pickup { name, dir, as_branch, list: false }) => {
             // The handoff is fetched through this device's server.
             let _srv = local_server(&mut Config::load()?, None, false)?;
             handoff::pickup(handoff::PickupOpts { name, dir, as_branch })
         }
+        Some(Cmd::Mirror(MirrorCmd::Push { repo, all, to })) => {
+            mirror::push(repo, all, &to)?;
+            if !sync::service::installed() {
+                println!("  \x1b[33m!\x1b[0m They fetch from this device's server – keep devcmd running here (devcmd service install).");
+            }
+            Ok(())
+        }
         Some(Cmd::Mirror(cmd)) => {
             let action = match cmd {
+                MirrorCmd::Push { .. } => unreachable!(),
                 MirrorCmd::Add { device, repo } => mirror::Action::Add { device, repo },
                 MirrorCmd::Remove { device, repo, delete } => mirror::Action::Remove { device, repo, delete },
                 MirrorCmd::List => mirror::Action::List,
@@ -1382,6 +1467,7 @@ impl Share {
             Share::Files => config::ShareKind::Files,
             Share::Clipboard => config::ShareKind::Clipboard,
             Share::Logs => config::ShareKind::Logs,
+            Share::Env => config::ShareKind::Env,
         }
     }
 }
@@ -1498,7 +1584,23 @@ fn builder(cmd: BuilderCmd) -> Result<()> {
 fn vault(cmd: VaultCmd) -> Result<()> {
     use sync::conflicts::{self, Choice};
     match cmd {
-        VaultCmd::Add { path, from, name } => vault_add(path, from, name),
+        VaultCmd::Add { path, from, name, preset: None, .. } => vault_add(path.unwrap_or_default(), from, name),
+        VaultCmd::Add { from, preset: Some(p), install, .. } => {
+            let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home directory"))?;
+            let dir = p.path(&home, cfg!(target_os = "macos"));
+            presets::prepare(p, &dir)?;
+            vault_add(dir.clone(), from, Some(p.name().to_string()))?;
+            if p == presets::Preset::Shell {
+                if install {
+                    for f in presets::install_rc(&home, &dir)? {
+                        println!("✓ {} reads it now", f.display());
+                    }
+                } else {
+                    println!("Put aliases and exports into {}; to load it, add to ~/.zshrc or ~/.bashrc:\n  {}\n  (or run this again with --install)", dir.join("rc.sh").display(), presets::rc_line(&dir));
+                }
+            }
+            Ok(())
+        }
         VaultCmd::List => {
             let cfg = Config::load()?;
             if cfg.vaults.is_empty() {

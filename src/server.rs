@@ -335,6 +335,27 @@ fn handle(ctx: &Ctx, mut req: Request) {
                 }
             }
         }
+        (Method::Post, p) if ctx.opts.peers && (p.starts_with("/api/env/") || p.starts_with("/api/stash/") || p == "/api/mirror/request") => {
+            let password = basic_password(&req);
+            match crate::build::requester(ctx.opts.token.as_deref(), password.as_deref()).filter(|c| c != "local") {
+                None => req.respond(Response::from_string("only for paired devices\n").with_status_code(403)).map_err(Into::into),
+                Some(peer) => {
+                    // Stash bundles are base64 in JSON.
+                    let limit = if p.starts_with("/api/stash/") { (crate::stash::MAX_BUNDLE as u64) * 4 / 3 + 64 * 1024 } else { 16 * 1024 * 1024 };
+                    let mut body = String::new();
+                    let _ = req.as_reader().take(limit).read_to_string(&mut body);
+                    let log = |m| ctx.logger.log(m);
+                    let (code, text) = if p.starts_with("/api/env/") {
+                        crate::envsync::handle(p, &body, &peer, &log)
+                    } else if p.starts_with("/api/stash/") {
+                        crate::stash::handle(p, &body, &peer, &log)
+                    } else {
+                        crate::mirror::handle_request(&body, &peer, &log)
+                    };
+                    req.respond(Response::from_string(text).with_status_code(code)).map_err(Into::into)
+                }
+            }
+        }
         (Method::Get, "/api/logs" | "/api/logs/sources") if ctx.opts.peers => {
             let password = basic_password(&req);
             crate::logs::serve(req, &path, &query, ctx.opts.token.as_deref(), password, &|m| ctx.logger.log(m))

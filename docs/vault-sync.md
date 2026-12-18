@@ -59,12 +59,37 @@ devcmd vault resolve <id> --current | --other | --both
 | Command | Purpose |
 | --- | --- |
 | `devcmd vault add <path> [--from D] [--name N]` | Sync a folder |
+| `devcmd vault add --preset vscode\|zed\|shell [--install]` | Sync settings ([below](#settings-and-dotfiles)) |
 | `devcmd vault list` | Vaults, last sync, errors, open conflicts |
 | `devcmd vault sync [name]` | Sync now |
 | `devcmd vault remove <name>` | Stop syncing (files and history stay) |
 | `devcmd vault conflicts` / `diff` / `resolve` | View and resolve conflicts |
 
 Intervals and notifications are under `[sync]` in the [configuration](configuration.md).
+
+## Settings and dotfiles
+
+Ready-made folder syncs for settings – the same vault name on every device, the right folder on each:
+
+```sh
+devcmd vault add --preset vscode           # VS Code: settings.json, keybindings.json, snippets/
+devcmd vault add --preset zed              # Zed: settings.json, keymap.json, themes/, snippets/
+devcmd vault add --preset shell --install  # ~/.config/devcmd/shell/rc.sh, sourced from ~/.zshrc / ~/.bashrc
+```
+
+| Preset | Folder on macOS | Folder on Linux |
+| --- | --- | --- |
+| `vscode` | `~/Library/Application Support/Code/User` | `~/.config/Code/User` |
+| `zed` | `~/.config/zed` | `~/.config/zed` |
+| `shell` | `~/.config/devcmd/shell` | `~/.config/devcmd/shell` |
+
+Run the same command on every device: the first one hosts the vault, the others join it. Only the listed files are synced – a `.gitignore` in the folder lets nothing else through, so workspace state, history, caches and extensions stay on each device. For `shell`, put aliases, functions and exports into `rc.sh`; `--install` appends one line to the existing `~/.zshrc` and `~/.bashrc` (without it, devcmd prints the line):
+
+```sh
+[ -f "$HOME/.config/devcmd/shell/rc.sh" ] && . "$HOME/.config/devcmd/shell/rc.sh"  # devcmd shell preset
+```
+
+Conflicts are handled like in any vault – settings files are JSON, edited on two devices at once the newer version of a line wins or devcmd asks.
 
 ## Trying it out safely
 

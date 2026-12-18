@@ -60,6 +60,7 @@ An active attacker gets at most 5 attempts per code (a 5 in 1,000,000 chance); t
 | `shell` | Open a shell as your user ([`devcmd shell`](shell.md)) | `devcmd allow shell` |
 | `files` | Put files into the download folder ([`devcmd send`](files-clipboard.md)) – **on** by default, nothing is overwritten | `devcmd allow files` |
 | `clipboard` | Read and set the clipboard ([`devcmd clip`](files-clipboard.md)) | `devcmd allow clipboard` |
+| `env` | Read and write the `.env` files of projects here ([`devcmd env`](env-sync.md)) – they hold secrets | `devcmd allow env` |
 
 `devcmd allow` without an argument shows what is shared; `devcmd deny <share>` takes it back.
 

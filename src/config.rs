@@ -36,6 +36,8 @@ pub struct Config {
     pub logs: LogsConfig,
     /// Automatic cleanup of build output (`devcmd clean`).
     pub clean: CleanConfig,
+    /// `.env` files of projects kept in sync with paired devices (`devcmd env`).
+    pub env: EnvConfig,
     /// Devices linked with `devcmd pair`.
     #[serde(rename = "peer")]
     pub peers: Vec<Peer>,
@@ -228,6 +230,30 @@ pub struct CleanConfig {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
+pub struct EnvConfig {
+    /// Paired devices may read and write `.env` files of projects here
+    /// (`devcmd allow env`). Off by default: they hold secrets.
+    pub accept: bool,
+    /// Only these paired devices (ids); empty: all paired devices.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
+    /// Projects whose `.env` files the service keeps in sync (`devcmd env sync on`).
+    #[serde(rename = "project", skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<EnvProject>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct EnvProject {
+    /// Root of the git repository.
+    pub path: PathBuf,
+    /// Sync with these paired devices (ids); empty: all paired devices.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ShellConfig {
     /// Paired devices may open a shell here (`devcmd allow shell`).
     pub accept: bool,
@@ -289,10 +315,11 @@ pub enum ShareKind {
     Files,
     Clipboard,
     Logs,
+    Env,
 }
 
 impl ShareKind {
-    pub const ALL: [ShareKind; 7] = [ShareKind::Builds, ShareKind::Docker, ShareKind::Ports, ShareKind::Shell, ShareKind::Files, ShareKind::Clipboard, ShareKind::Logs];
+    pub const ALL: [ShareKind; 8] = [ShareKind::Builds, ShareKind::Docker, ShareKind::Ports, ShareKind::Shell, ShareKind::Files, ShareKind::Clipboard, ShareKind::Logs, ShareKind::Env];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -303,6 +330,7 @@ impl ShareKind {
             ShareKind::Files => "files",
             ShareKind::Clipboard => "clipboard",
             ShareKind::Logs => "logs",
+            ShareKind::Env => "env",
         }
     }
 }
@@ -370,6 +398,7 @@ impl Config {
             ShareKind::Files => (&mut self.files.accept, &mut self.files.devices),
             ShareKind::Clipboard => (&mut self.clipboard.accept, &mut self.clipboard.devices),
             ShareKind::Logs => (&mut self.logs.accept, &mut self.logs.devices),
+            ShareKind::Env => (&mut self.env.accept, &mut self.env.devices),
         }
     }
 

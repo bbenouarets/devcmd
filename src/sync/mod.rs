@@ -549,6 +549,7 @@ pub fn daemon(serve: bool) -> Result<()> {
     update_server(&mut cfg, &mut server, &mut server_retry);
     crate::transfer::sync_loop(log);
     crate::mirror::watch(log);
+    crate::envsync::watch(log);
     crate::build::prune_loop(log);
     crate::clean::auto_loop(log);
     crate::health::watch(log);
