@@ -572,7 +572,18 @@ fn draw_server(f: &mut Frame, app: &mut App, area: Rect) {
         (None, _) if app.selected_server().is_some_and(|s| !s.local && !s.paired() && !s.id.is_empty()) => "Not paired yet – press p here and enter the code there (or j for a code shown there)".to_string(),
         (None, _) => "No repositories yet – press S to share the current one".to_string(),
     };
-    let title = app.selected_server().map(|s| format!("Repositories · {}", s.name)).unwrap_or_else(|| "Repositories".into());
+    let mut title = app.selected_server().map(|s| format!("Repositories · {}", s.name)).unwrap_or_else(|| "Repositories".into());
+    if let Some(st) = &app.remote_stats {
+        use crate::sysinfo::human_bytes;
+        title.push_str(&format!(
+            "  ·  CPU {:.0}%  ·  RAM {} / {}  ·  {} free  ·  up {}",
+            st.cpu_share() * 100.0,
+            human_bytes(st.mem_used()),
+            human_bytes(st.mem_total),
+            human_bytes(st.disk_free),
+            crate::sysinfo::human_uptime(st.uptime)
+        ));
+    }
     let block = pane_block(title_line(&title, Some("⏎/c clone".into()), rfocused), rfocused);
     render_list(f, app, ListId::Repos, repos_area, block, items, rfocused, &empty);
 
@@ -854,7 +865,7 @@ fn draw_help(f: &mut Frame, app: &mut App) {
         Tab::Status => &[("X", ""), ("D", "discard everything"), ("", ""), ("Commit dialog", ""), ("ctrl+s", "commit"), ("alt+⏎", "commit"), ("ctrl+a", "toggle amend"), ("esc", "close (keeps draft)")],
         Tab::Branches => &[("X", "force delete")],
         Tab::Worktrees => &[("X", "force remove"), ("", ""), ("exit", "leave shell → back here")],
-        Tab::Server => &[("⏎", "show repos / clone"), ("", ""), ("Pairing", ""), ("p", "show a code here"), ("j", "enter a code from there"), ("u", "unpair")],
+        Tab::Server => &[("⏎", "show repos / clone"), ("H", "hand off this repo to the device"), ("K", "pick up a handoff here"), ("", ""), ("Pairing", ""), ("p", "show a code here"), ("j", "enter a code from there"), ("u", "unpair")],
         Tab::Sync => &[("⏎", "merge in editor"), ("J/K", "scroll diff"), ("", ""), ("Versions", ""), ("current", "version in the vault now"), ("other", "version set aside"), ("both", "other saved next to the note")],
         _ => &[],
     };

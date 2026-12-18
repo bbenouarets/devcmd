@@ -7,7 +7,9 @@ mod notify;
 mod peers;
 mod server;
 mod sync;
+mod sysinfo;
 mod tls;
+mod transfer;
 mod tui;
 mod tunnel;
 mod update;
@@ -124,6 +126,49 @@ enum Cmd {
         /// Only list waiting handoffs
         #[arg(long)]
         list: bool,
+    },
+    /// Send files or folders to the download folder of a paired device
+    Send {
+        /// Files and folders to send
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Device to send to (default: the only paired one)
+        #[arg(long)]
+        to: Option<String>,
+    },
+    /// Copy the clipboard to or from a paired device: devcmd clip --to <device>
+    Clip {
+        /// Send this clipboard (or stdin) to the device
+        #[arg(long, conflicts_with = "from")]
+        to: Option<String>,
+        /// Copy the device's clipboard here (to stdout when piped)
+        #[arg(long)]
+        from: Option<String>,
+        /// Keep the clipboard in sync with paired devices that do the same
+        #[arg(long, value_name = "on|off", conflicts_with_all = ["to", "from"])]
+        sync: Option<OnOff>,
+    },
+    /// Wake a sleeping paired device (Wake-on-LAN)
+    Wake {
+        device: String,
+        /// Return right away instead of waiting until it is online
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// Load, memory, disk and uptime of this and the paired devices
+    Status {
+        /// Only this device
+        device: Option<String>,
+    },
+    /// Extra addresses for reaching a paired device outside the local network
+    /// (Tailscale name or IP, VPN, fixed IP): devcmd address <device> <host[:port]>
+    Address {
+        device: String,
+        /// `host` or `host:port`; without: list the addresses
+        addr: Option<String>,
+        /// Remove this address (or with no address: all extra addresses)
+        #[arg(long)]
+        remove: bool,
     },
     /// Update devcmd to the latest release (and with --all the paired devices too)
     Update {
@@ -262,6 +307,12 @@ enum DockerCmd {
     Status,
     /// Serve the socket in the foreground (when the background service is off)
     Proxy { device: String },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum OnOff {
+    On,
+    Off,
 }
 
 #[derive(Subcommand)]
@@ -443,6 +494,12 @@ fn real_main() -> Result<()> {
             let _srv = local_server(&mut Config::load()?, None, false)?;
             handoff::pickup(handoff::PickupOpts { name, dir, as_branch })
         }
+        Some(Cmd::Send { paths, to }) => transfer::send(paths, to),
+        Some(Cmd::Clip { sync: Some(on), .. }) => clip_sync(matches!(on, OnOff::On)),
+        Some(Cmd::Clip { to, from, sync: None }) => transfer::clip(to, from),
+        Some(Cmd::Wake { device, no_wait }) => wake(&device, !no_wait),
+        Some(Cmd::Status { device }) => status(device),
+        Some(Cmd::Address { device, addr, remove }) => address(&device, addr, remove),
         Some(Cmd::Update { check, all }) => update::run(update::Opts { check, all }),
         Some(Cmd::Docker(cmd)) => match cmd {
             DockerCmd::Connect { device } => tunnel::docker_connect(device),
@@ -532,6 +589,152 @@ pub fn own_server_options(cfg: &Config, token: String) -> server::ServerOptions 
     }
 }
 
+fn clip_sync(on: bool) -> Result<()> {
+    let mut cfg = Config::load()?;
+    cfg.clipboard.sync = on;
+    if on {
+        // Syncing means the other devices may set this clipboard.
+        cfg.clipboard.accept = true;
+    }
+    cfg.save()?;
+    if on {
+        println!("\x1b[32m✓\x1b[0m Clipboard sync on: copied text goes to paired devices with sync on, and theirs comes here.");
+        println!("  Turn it on on the other devices too: devcmd clip --sync on");
+        if !sync::service::installed() {
+            println!("  \x1b[33m!\x1b[0m Sync runs in the background service: devcmd service install");
+        }
+    } else {
+        println!("Clipboard sync off. (`devcmd deny clipboard` also stops `devcmd clip` from other devices.)");
+    }
+    Ok(())
+}
+
+fn wake(device: &str, wait: bool) -> Result<()> {
+    let mut cfg = Config::load()?;
+    let p = cfg.peer(device).cloned().ok_or_else(|| anyhow!("'{device}' is not paired – see `devcmd devices`"))?;
+    if p.mac.is_empty() {
+        bail!("the MAC address of {} is not known yet – it is learned while the device is online (devcmd devices); update devcmd there if needed", p.name);
+    }
+    let last_ip = p.addr.rsplit_once(':').and_then(|(h, _)| h.parse().ok());
+    sysinfo::send_magic(&p.mac, last_ip)?;
+    println!("Wake-up packet sent to {} ({}).", p.name, p.mac);
+    if !wait {
+        return Ok(());
+    }
+    if peers::wait_online(&mut cfg, &p.id, Duration::from_secs(90)) {
+        println!("\x1b[32m●\x1b[0m {} is online.", p.name);
+        Ok(())
+    } else {
+        bail!("{} did not come online – is Wake-on-LAN enabled there (BIOS/UEFI; macOS: Energy → Wake for network access)?", p.name)
+    }
+}
+
+fn status(only: Option<String>) -> Result<()> {
+    let mut cfg = Config::load()?;
+    let mut rows: Vec<(String, Option<sysinfo::Stats>, String)> = Vec::new();
+    let me = cfg.device_name();
+    let wanted = |name: &str, slug: &str| only.as_deref().is_none_or(|o| o.eq_ignore_ascii_case(name) || o.eq_ignore_ascii_case(slug));
+    if wanted(&me, &util::slug(&me)) || only.as_deref().is_some_and(|o| ["self", "this", "local"].contains(&o)) {
+        rows.push((format!("{me} (this)"), Some(sysinfo::stats()), String::new()));
+    }
+    if let Some(o) = &only
+        && rows.is_empty()
+        && cfg.peer(o).is_none()
+    {
+        bail!("'{o}' is not paired – see `devcmd devices`");
+    }
+    let ids: Vec<(String, String, String)> = cfg.peers.iter().filter(|p| wanted(&p.name, &p.slug) || only.as_deref().is_some_and(|o| cfg.peer(o).is_some_and(|q| q.id == p.id))).map(|p| (p.id.clone(), p.name.clone(), p.addr.clone())).collect();
+    let mut infos: Vec<(String, String, Option<server::ServerInfo>)> = std::thread::scope(|s| {
+        let cfg = &cfg;
+        let hs: Vec<_> = ids
+            .iter()
+            .map(|(id, name, addr)| {
+                (id.clone(), name.clone(), s.spawn(move || cfg.peer(id).and_then(|p| peers::info_at(cfg, p, addr, Duration::from_secs(3)).ok())))
+            })
+            .collect();
+        hs.into_iter().map(|(id, n, h)| (id, n, h.join().ok().flatten())).collect()
+    });
+    // Not at its last address: look for it elsewhere.
+    let mut learned = false;
+    for (id, _, info) in infos.iter_mut().filter(|i| i.2.is_none()) {
+        *info = peers::locate(&mut cfg, id, Duration::from_secs(3));
+        learned |= info.is_some();
+    }
+    for (id, name, info) in infos {
+        match info {
+            Some(i) => {
+                learned |= peers::learn(&mut cfg, &id, &i);
+                let note = if i.stats.is_none() { "update devcmd there for status".to_string() } else { String::new() };
+                rows.push((name, i.stats, note));
+            }
+            None => rows.push((name, None, "offline".into())),
+        }
+    }
+    if learned {
+        let _ = cfg.save();
+        let _ = peers::write_gitconfig(&cfg);
+    }
+    println!("\x1b[1m{:<24} {:>10} {:>22} {:>22} {:>8}\x1b[0m", "DEVICE", "CPU", "MEMORY", "DISK", "UP");
+    for (name, st, note) in rows {
+        match st {
+            Some(st) => println!(
+                "{:<24} {:>10} {:>22} {:>22} {:>8}",
+                name,
+                format!("{:.0}% ×{}", st.cpu_share() * 100.0, st.cpus),
+                format!("{} / {}", sysinfo::human_bytes(st.mem_used()), sysinfo::human_bytes(st.mem_total)),
+                format!("{} free", sysinfo::human_bytes(st.disk_free)),
+                sysinfo::human_uptime(st.uptime)
+            ),
+            None => println!("\x1b[2m{name:<24} {note}\x1b[0m"),
+        }
+    }
+    Ok(())
+}
+
+fn address(device: &str, addr: Option<String>, remove: bool) -> Result<()> {
+    let mut cfg = Config::load()?;
+    let id = cfg.peer(device).map(|p| p.id.clone()).ok_or_else(|| anyhow!("'{device}' is not paired – see `devcmd devices`"))?;
+    let p = cfg.peers.iter_mut().find(|p| p.id == id).expect("peer");
+    match (addr, remove) {
+        (None, false) => {
+            println!("\x1b[1m{}\x1b[0m", p.name);
+            println!("  current   {}", if p.addr.is_empty() { "unknown" } else { &p.addr });
+            for a in &p.extra {
+                println!("  extra     {a}");
+            }
+            for a in &p.seen {
+                println!("  \x1b[2mreported  {a}\x1b[0m");
+            }
+            if !p.mac.is_empty() {
+                println!("  \x1b[2mMAC       {}\x1b[0m", p.mac);
+            }
+            return Ok(());
+        }
+        (None, true) => p.extra.clear(),
+        (Some(a), true) => p.extra.retain(|x| x != &a),
+        (Some(a), false) => {
+            if a.contains('/') || a.contains(char::is_whitespace) {
+                bail!("expected host or host:port, e.g. macbook.tail1234.ts.net or 100.101.102.103:9420");
+            }
+            if !p.extra.contains(&a) {
+                p.extra.push(a.clone());
+            }
+            let name = p.name.clone();
+            let found = peers::locate(&mut cfg, &id, Duration::from_secs(3));
+            cfg.save()?;
+            peers::write_gitconfig(&cfg)?;
+            match found {
+                Some(_) => println!("\x1b[32m✓\x1b[0m {name} reachable at {}.", cfg.peer(&id).map(|p| p.addr.clone()).unwrap_or_default()),
+                None => println!("Saved. {name} does not answer right now; devcmd tries {a} whenever it looks for it."),
+            }
+            return Ok(());
+        }
+    }
+    cfg.save()?;
+    println!("Extra addresses of {device} updated.");
+    Ok(())
+}
+
 fn devices() -> Result<()> {
     let mut cfg = Config::load()?;
     let my_id = cfg.ensure_device_id()?;
@@ -551,6 +754,7 @@ fn devices() -> Result<()> {
     } else {
         println!("Paired devices:");
     }
+    let mut learned: Vec<(String, server::ServerInfo)> = Vec::new();
     for p in &cfg.peers {
         if p.fp.is_empty() {
             println!("  \x1b[33m●\x1b[0m {:<20} {:<22} paired before encryption – pair again (devcmd pair)", p.name, p.addr);
@@ -559,6 +763,9 @@ fn devices() -> Result<()> {
         match server::http("GET", &peers::endpoint(&cfg, Some(p)), "/api/info", None, Duration::from_secs(2)) {
             Ok((200, body)) => {
                 let info = serde_json::from_str::<server::ServerInfo>(&body).ok();
+                if let Some(i) = &info {
+                    learned.push((p.id.clone(), i.clone()));
+                }
                 let n = info.as_ref().map(|i| i.repos.len()).unwrap_or(0);
                 let version = info.as_ref().map(|i| i.version.clone());
                 let mut builds = match info.as_ref().and_then(|i| i.build.clone()) {
@@ -575,6 +782,9 @@ fn devices() -> Result<()> {
                     if a.shell {
                         builds.push_str(" · shell");
                     }
+                    if a.clipboard {
+                        builds.push_str(" · clipboard");
+                    }
                 }
                 if let Some(v) = version.filter(|v| update::newer(update::VERSION, v)) {
                     builds.push_str(&format!(" · \x1b[33mdevcmd {v} (update: devcmd update --all)\x1b[0m"));
@@ -584,6 +794,13 @@ fn devices() -> Result<()> {
             Ok((401, _)) => println!("  \x1b[31m●\x1b[0m {:<20} {:<22} refuses access – pair again", p.name, p.addr),
             _ => println!("  \x1b[2m○ {:<20} {:<22} offline\x1b[0m", p.name, p.addr),
         }
+    }
+    let mut changed = false;
+    for (id, info) in &learned {
+        changed |= peers::learn(&mut cfg, id, info);
+    }
+    if changed {
+        let _ = cfg.save();
     }
     let nearby: Vec<_> = found.iter().filter(|d| !d.id.is_empty() && d.id != my_id && cfg.peers.iter().all(|p| p.id != d.id)).collect();
     if !nearby.is_empty() {

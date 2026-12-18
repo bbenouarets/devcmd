@@ -237,7 +237,7 @@ pub fn handle_pair_finish(body: &str, peer_ip: Option<IpAddr>) -> (u16, String) 
         let ip = peer_ip.ok_or_else(|| anyhow!("unknown peer address"))?;
         let grant = util::random_token();
         let addr = SocketAddr::new(ip, req.port).to_string();
-        upsert(&mut cfg, Peer { id: req.id, name: req.name, slug: String::new(), token: req.token, grant: grant.clone(), addr, fp: req.fp });
+        upsert(&mut cfg, Peer { id: req.id, name: req.name, slug: String::new(), token: req.token, grant: grant.clone(), addr, fp: req.fp, ..Default::default() });
         cfg.save()?;
         let _ = write_gitconfig(&cfg);
         Ok(PairResponse { id: my_id, name: cfg.device_name(), token: grant })
@@ -257,7 +257,7 @@ fn error_of(text: &str) -> String {
 }
 
 enum Attempt {
-    Paired(Peer),
+    Paired(Box<Peer>),
     WrongCode,
     NotWaiting,
     Old,
@@ -305,10 +305,10 @@ fn try_pair(cfg: &mut Config, addr: &str, code: &str, my_id: &str, my_fp: &str) 
     match status {
         200 => {
             let r: PairResponse = serde_json::from_str(&text).context("unexpected pairing answer")?;
-            let peer = upsert(cfg, Peer { id: r.id, name: r.name, slug: String::new(), token: r.token, grant, addr: addr.to_string(), fp: server_fp });
+            let peer = upsert(cfg, Peer { id: r.id, name: r.name, slug: String::new(), token: r.token, grant, addr: addr.to_string(), fp: server_fp, ..Default::default() });
             cfg.save()?;
             write_gitconfig(cfg)?;
-            Ok(Attempt::Paired(peer))
+            Ok(Attempt::Paired(Box::new(peer)))
         }
         403 => Ok(Attempt::WrongCode),
         s => Ok(Attempt::Failed(format!("HTTP {s}: {}", error_of(&text)))),
@@ -342,7 +342,7 @@ pub fn join(code: &str, host: Option<&str>) -> Result<Peer> {
     let (mut wrong, mut old, mut errors) = (false, false, Vec::new());
     for addr in &candidates {
         match try_pair(&mut cfg, addr, &code, &my_id, &my_fp)? {
-            Attempt::Paired(p) => return Ok(p),
+            Attempt::Paired(p) => return Ok(*p),
             Attempt::WrongCode => wrong = true,
             Attempt::NotWaiting => {}
             Attempt::Old => old = true,
@@ -365,6 +365,10 @@ pub fn join(code: &str, host: Option<&str>) -> Result<Peer> {
 fn upsert(cfg: &mut Config, mut peer: Peer) -> Peer {
     if let Some(old) = cfg.peers.iter().find(|p| p.id == peer.id) {
         peer.slug = old.slug.clone();
+        // Re-pairing keeps what is known about the device's network.
+        peer.mac = old.mac.clone();
+        peer.seen = old.seen.clone();
+        peer.extra = old.extra.clone();
     }
     if peer.slug.is_empty() {
         let base = match util::slug(&peer.name) {
@@ -452,7 +456,133 @@ pub fn refresh(cfg: &mut Config) -> Vec<Discovered> {
         let _ = cfg.save();
         let _ = write_gitconfig(cfg);
     }
+    // Not announced (other network, VPN, mDNS blocked): try the other addresses.
+    let seen: Vec<String> = found.iter().map(|d| d.id.clone()).collect();
+    probe_all(cfg, &seen);
     found
+}
+
+/// Addresses to try for a peer: the last known one, then those set with
+/// `devcmd address`, then the other addresses it reported.
+pub fn candidates(p: &Peer) -> Vec<String> {
+    let port = p.addr.rsplit_once(':').and_then(|(_, port)| port.parse::<u16>().ok()).unwrap_or(crate::config::DEFAULT_PORT);
+    let with_port = |a: &str| -> String {
+        let has_port = a.rsplit_once(':').is_some_and(|(h, port)| !h.is_empty() && !h.ends_with(':') && port.parse::<u16>().is_ok());
+        if has_port { a.to_string() } else { format!("{a}:{port}") }
+    };
+    let mut out: Vec<String> = Vec::new();
+    for a in std::iter::once(p.addr.as_str()).chain(p.extra.iter().map(String::as_str)).chain(p.seen.iter().map(String::as_str)) {
+        if a.is_empty() {
+            continue;
+        }
+        let a = with_port(a);
+        if !out.contains(&a) {
+            out.push(a);
+        }
+    }
+    out
+}
+
+/// `/api/info` of a peer at a given address (its certificate stays pinned).
+pub fn info_at(cfg: &Config, p: &Peer, addr: &str, timeout: Duration) -> Result<crate::server::ServerInfo> {
+    let mut ep = endpoint(cfg, Some(p));
+    ep.addr = addr.to_string();
+    let (status, body) = crate::server::http("GET", &ep, "/api/info", None, timeout)?;
+    if status != 200 {
+        bail!("HTTP {status}");
+    }
+    let info: crate::server::ServerInfo = serde_json::from_str(&body)?;
+    if !info.id.is_empty() && info.id != p.id {
+        bail!("another device answers at {addr}");
+    }
+    Ok(info)
+}
+
+/// Remembers what a peer reported about its network (MAC, other addresses).
+pub fn learn(cfg: &mut Config, id: &str, info: &crate::server::ServerInfo) -> bool {
+    let Some(net) = &info.net else { return false };
+    let Some(p) = cfg.peers.iter_mut().find(|p| p.id == id) else { return false };
+    let mut changed = false;
+    if let Some(mac) = &net.mac
+        && &p.mac != mac
+    {
+        p.mac = mac.clone();
+        changed = true;
+    }
+    if !net.addrs.is_empty() && p.seen != net.addrs {
+        p.seen = net.addrs.clone();
+        changed = true;
+    }
+    changed
+}
+
+/// Finds a peer at any of its known addresses (all tried at once). Updates
+/// its address and what it reported; the caller saves the config.
+pub fn locate(cfg: &mut Config, id: &str, timeout: Duration) -> Option<crate::server::ServerInfo> {
+    let p = cfg.peers.iter().find(|p| p.id == id)?.clone();
+    let cands = candidates(&p);
+    let found = std::thread::scope(|s| {
+        let cfg = &*cfg;
+        let handles: Vec<_> = cands.iter().map(|a| (a.clone(), s.spawn(|| info_at(cfg, &p, a, timeout)))).collect();
+        // In order of preference: the first candidate that answered.
+        handles.into_iter().find_map(|(a, h)| h.join().ok().and_then(|r| r.ok()).map(|i| (a, i)))
+    });
+    let (addr, info) = found?;
+    let peer = cfg.peers.iter_mut().find(|p| p.id == id)?;
+    peer.addr = addr;
+    learn(cfg, id, &info);
+    Some(info)
+}
+
+/// Looks for every peer at its other addresses (devices outside the local
+/// network, without mDNS). Saves the config if anything changed.
+pub fn probe_all(cfg: &mut Config, skip: &[String]) {
+    let before = serde_json::to_string(&cfg.peers).unwrap_or_default();
+    let ids: Vec<String> = cfg.peers.iter().map(|p| p.id.clone()).filter(|id| !skip.contains(id)).collect();
+    for id in ids {
+        locate(cfg, &id, Duration::from_secs(3));
+    }
+    if serde_json::to_string(&cfg.peers).unwrap_or_default() != before {
+        let _ = cfg.save();
+        let _ = write_gitconfig(cfg);
+    }
+}
+
+/// Waits until a peer answers (after a wake-up packet).
+pub fn wait_online(cfg: &mut Config, id: &str, max: Duration) -> bool {
+    let start = std::time::Instant::now();
+    while start.elapsed() < max {
+        if locate(cfg, id, Duration::from_secs(2)).is_some() {
+            let _ = cfg.save();
+            let _ = write_gitconfig(cfg);
+            return true;
+        }
+        if start.elapsed() > Duration::from_secs(10) {
+            let found = crate::discovery::discover(Duration::from_millis(1500)).unwrap_or_default();
+            if apply_discovered(cfg, &found) && found.iter().any(|d| d.id == id) {
+                let _ = cfg.save();
+                let _ = write_gitconfig(cfg);
+                return true;
+            }
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    false
+}
+
+/// Wakes a sleeping peer with a known MAC address and waits for it (builds,
+/// shell, … on a device that is not reachable). False if it cannot be woken.
+pub fn wake(cfg: &mut Config, id: &str) -> bool {
+    let Some(p) = cfg.peers.iter().find(|p| p.id == id).cloned() else { return false };
+    if p.mac.is_empty() {
+        return false;
+    }
+    let last_ip = p.addr.rsplit_once(':').and_then(|(h, _)| h.parse().ok());
+    if crate::sysinfo::send_magic(&p.mac, last_ip).is_err() {
+        return false;
+    }
+    eprintln!("\x1b[2m{} is not reachable – waking it up …\x1b[0m", p.name);
+    wait_online(cfg, id, Duration::from_secs(60))
 }
 
 pub fn gitconfig_path() -> PathBuf {

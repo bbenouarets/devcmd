@@ -261,7 +261,7 @@ fn safe_rel(p: &str) -> Option<PathBuf> {
     ok.then(|| path.to_path_buf())
 }
 
-fn is_exec(meta: &fs::Metadata) -> bool {
+pub(crate) fn is_exec(meta: &fs::Metadata) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -285,11 +285,11 @@ fn set_exec(path: &Path, exec: bool) {
     let _ = (path, exec);
 }
 
-fn entry_len(name: &str, size: u64) -> u64 {
+pub(crate) fn entry_len(name: &str, size: u64) -> u64 {
     4 + name.len() as u64 + 1 + 8 + size
 }
 
-fn write_entry(w: &mut impl Write, name: &str, exec: bool, size: u64, mut data: impl Read) -> Result<()> {
+pub(crate) fn write_entry(w: &mut impl Write, name: &str, exec: bool, size: u64, mut data: impl Read) -> Result<()> {
     w.write_all(&(name.len() as u32).to_be_bytes())?;
     w.write_all(name.as_bytes())?;
     w.write_all(&[exec as u8])?;
@@ -302,7 +302,7 @@ fn write_entry(w: &mut impl Write, name: &str, exec: bool, size: u64, mut data: 
 }
 
 /// Reads the next archive entry header; `None` at the end of the archive.
-fn read_entry_header(r: &mut impl Read) -> Result<Option<(String, bool, u64)>> {
+pub(crate) fn read_entry_header(r: &mut impl Read) -> Result<Option<(String, bool, u64)>> {
     let mut len = [0u8; 4];
     let mut got = 0;
     while got < 4 {
@@ -329,7 +329,7 @@ fn read_entry_header(r: &mut impl Read) -> Result<Option<(String, bool, u64)>> {
 }
 
 /// Writes one archive entry below `dir`; returns the content hash.
-fn extract_entry(r: &mut impl Read, dir: &Path, name: &str, exec: bool, size: u64) -> Result<u64> {
+pub(crate) fn extract_entry(r: &mut impl Read, dir: &Path, name: &str, exec: bool, size: u64) -> Result<u64> {
     let rel = safe_rel(name).ok_or_else(|| anyhow!("invalid path {name:?}"))?;
     let path = dir.join(rel);
     if let Some(parent) = path.parent() {
@@ -372,7 +372,7 @@ impl<W: Write> Write for HashWriter<'_, W> {
     }
 }
 
-fn walk_files(dir: &Path, skip_dir: &dyn Fn(&str) -> bool, out: &mut Vec<PathBuf>) {
+pub(crate) fn walk_files(dir: &Path, skip_dir: &dyn Fn(&str) -> bool, out: &mut Vec<PathBuf>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let Ok(ft) = e.file_type() else { continue };
@@ -387,7 +387,7 @@ fn walk_files(dir: &Path, skip_dir: &dyn Fn(&str) -> bool, out: &mut Vec<PathBuf
     }
 }
 
-fn rel_name(base: &Path, path: &Path) -> Option<String> {
+pub(crate) fn rel_name(base: &Path, path: &Path) -> Option<String> {
     let rel = path.strip_prefix(base).ok()?;
     let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
     (!parts.is_empty()).then(|| parts.join("/"))
@@ -1269,11 +1269,11 @@ fn dir_size(dir: &Path) -> u64 {
 
 /// Minimal HTTP/1.1 client with streaming bodies (requests carry a known
 /// length; responses may be chunked).
-struct Http {
-    ep: crate::tls::Endpoint,
+pub(crate) struct Http {
+    pub(crate) ep: crate::tls::Endpoint,
 }
 
-enum Body {
+pub(crate) enum Body {
     Chunked { r: BufReader<Stream>, left: u64, done: bool },
     Length(io::Take<BufReader<Stream>>),
     Eof(BufReader<Stream>),
@@ -1323,7 +1323,7 @@ impl Read for Body {
 
 impl Http {
     /// Sends the request head; the caller writes `len` body bytes.
-    fn send(&self, method: &str, path: &str, ctype: &str, len: u64) -> Result<Stream> {
+    pub(crate) fn send(&self, method: &str, path: &str, ctype: &str, len: u64) -> Result<Stream> {
         let host_port = &self.ep.addr;
         let (mut stream, _) = crate::tls::connect(&self.ep, Duration::from_secs(300))?;
         stream.tcp().set_write_timeout(None)?;
@@ -1337,7 +1337,7 @@ impl Http {
         Ok(stream)
     }
 
-    fn receive(mut stream: Stream, timeout: Duration) -> Result<(u16, Body)> {
+    pub(crate) fn receive(mut stream: Stream, timeout: Duration) -> Result<(u16, Body)> {
         stream.flush()?;
         stream.tcp().set_read_timeout(Some(timeout))?;
         let mut r = BufReader::with_capacity(64 * 1024, stream);
@@ -1369,7 +1369,7 @@ impl Http {
         Ok((status, body))
     }
 
-    fn json<T: for<'de> Deserialize<'de>>(&self, method: &str, path: &str, body: &[u8]) -> Result<T> {
+    pub(crate) fn json<T: for<'de> Deserialize<'de>>(&self, method: &str, path: &str, body: &[u8]) -> Result<T> {
         let mut s = self.send(method, path, "application/json", body.len() as u64)?;
         s.write_all(body)?;
         let (status, mut resp) = Self::receive(s, Duration::from_secs(120))?;
@@ -1382,7 +1382,7 @@ impl Http {
     }
 }
 
-fn error_text(status: u16, body: &[u8]) -> String {
+pub(crate) fn error_text(status: u16, body: &[u8]) -> String {
     let t = String::from_utf8_lossy(body).trim().to_string();
     match status {
         401 => "not paired with this device any more – pair again".into(),
@@ -1561,7 +1561,11 @@ fn choose_target(cfg: &mut Config, on: Option<&str>, lang: Option<Lang>) -> Resu
     }
     let fits = |i: &BuildInfo| i.accept && lang.is_none_or(|l| l.available(&i.tools));
     if on.is_some() {
-        let (p, r) = results.pop().expect("one candidate");
+        let (p, mut r) = results.pop().expect("one candidate");
+        // Asleep? Wake it up (Wake-on-LAN) and try once more.
+        if r.is_err() && peers::wake(cfg, &p.id) {
+            r = probe(cfg, &p);
+        }
         let (http, info) = r.with_context(|| format!("{} is not reachable", p.name))?;
         if !info.accept {
             bail!("{} does not accept builds – run `devcmd builder on` there", p.name);

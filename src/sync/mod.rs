@@ -547,6 +547,8 @@ pub fn daemon(serve: bool) -> Result<()> {
         }
     };
     update_server(&mut cfg, &mut server, &mut server_retry);
+    crate::transfer::sync_loop(log);
+    watch_peers();
 
     let device = cfg.device_name();
     log(format!("devcmd sync running as '{device}' for {} vault(s)", cfg.vaults.len()));
@@ -686,6 +688,49 @@ pub fn daemon(serve: bool) -> Result<()> {
         }
         std::thread::sleep(Duration::from_secs(s.check_secs.max(1)));
     }
+}
+
+/// Every few minutes: asks the paired devices for their network facts (MAC for
+/// Wake-on-LAN, other addresses) and looks for those that do not answer at
+/// their last address (other network, VPN, no mDNS).
+fn watch_peers() {
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(20));
+        loop {
+            if let Ok(mut cfg) = Config::load() {
+                let before = serde_json::to_string(&cfg.peers).unwrap_or_default();
+                let ids: Vec<String> = cfg.peers.iter().filter(|p| !p.fp.is_empty()).map(|p| p.id.clone()).collect();
+                for id in ids {
+                    let Some(p) = cfg.peers.iter().find(|p| p.id == id).cloned() else { continue };
+                    match crate::peers::info_at(&cfg, &p, &p.addr, Duration::from_secs(4)) {
+                        Ok(info) => {
+                            crate::peers::learn(&mut cfg, &id, &info);
+                        }
+                        Err(_) => {
+                            if crate::peers::locate(&mut cfg, &id, Duration::from_secs(4)).is_some() {
+                                log(format!("device {} at {}", p.name, cfg.peers.iter().find(|q| q.id == id).map(|q| q.addr.as_str()).unwrap_or("")));
+                            }
+                        }
+                    }
+                }
+                if serde_json::to_string(&cfg.peers).unwrap_or_default() != before {
+                    // Merge into the current file: only the peers' network facts.
+                    if let Ok(mut fresh) = Config::load() {
+                        for p in &cfg.peers {
+                            if let Some(f) = fresh.peers.iter_mut().find(|f| f.id == p.id) {
+                                f.addr = p.addr.clone();
+                                f.mac = p.mac.clone();
+                                f.seen = p.seen.clone();
+                            }
+                        }
+                        let _ = fresh.save();
+                        let _ = crate::peers::write_gitconfig(&fresh);
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(180));
+        }
+    });
 }
 
 /// Current `host:port` of the paired device behind a `devcmd://` remote.

@@ -230,6 +230,17 @@ pub struct Peer {
     /// SHA-256 of the peer's TLS certificate, pinned at pairing. Empty for
     /// devices paired before encryption (they have to pair again).
     pub fp: String,
+    /// MAC address it reported (`devcmd wake`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub mac: String,
+    /// Other addresses it reported (VPN, Tailscale, other networks): tried
+    /// when the last known address does not answer.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub seen: Vec<String>,
+    /// Addresses set with `devcmd address` (`host` or `host:port`), e.g. a
+    /// Tailscale name or a fixed IP outside the local network.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub extra: Vec<String>,
 }
 
 impl Default for ServerConfig {

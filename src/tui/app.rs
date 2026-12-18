@@ -230,7 +230,7 @@ pub enum JobResult {
     Done { msg: String, refresh: bool },
     Failed(String),
     Discovered(Vec<Discovered>),
-    RemoteRepos { url: String, result: Result<Vec<RepoInfo>, String> },
+    RemoteRepos { url: String, result: Result<(Vec<RepoInfo>, Option<crate::sysinfo::Stats>), String> },
     Paired(Result<String, String>),
 }
 
@@ -278,6 +278,8 @@ pub struct App {
     discovered: Vec<Discovered>,
     pub server_pane: Pane,
     pub remote_repos: Vec<RepoInfo>,
+    /// Load, memory and disk of the selected device.
+    pub remote_stats: Option<crate::sysinfo::Stats>,
     pub remote_repos_url: Option<String>,
     pub remote_error: Option<String>,
     pub repo_pane: Pane,
@@ -344,6 +346,7 @@ impl App {
             discovered: Vec::new(),
             server_pane: Pane::default(),
             remote_repos: Vec::new(),
+            remote_stats: None,
             remote_repos_url: None,
             remote_error: None,
             repo_pane: Pane::default(),
@@ -839,10 +842,33 @@ impl App {
         });
     }
 
+    /// `devcmd handoff <device>` for the open repository.
+    fn handoff_selected(&mut self) {
+        let Some(s) = self.selected_server().filter(|s| s.paired()).cloned() else {
+            return self.toast(Level::Error, "Select a paired device to hand the repository off to");
+        };
+        if self.repo.is_none() {
+            return self.toast(Level::Error, "Open devcmd inside a git repository to hand it off");
+        }
+        let slug = s.slug.unwrap_or_default();
+        self.toast(Level::Info, format!("Handing off to {} …", s.name));
+        self.spawn_git("handoff", "Handed off", move |dir| run_self(dir, &["handoff", &slug]));
+    }
+
+    /// `devcmd pickup` in the open repository (or list what is waiting).
+    fn pickup_here(&mut self) {
+        if self.repo.is_none() {
+            return self.toast(Level::Error, "Open devcmd inside the repository to pick up a handoff (or run devcmd pickup)");
+        }
+        self.toast(Level::Info, "Picking up …");
+        self.spawn_git("pickup", "Picked up", |dir| run_self(dir, &["pickup"]));
+    }
+
     fn load_repos_for_selection(&mut self) {
         let Some(s) = self.selected_server().cloned() else { return };
         if s.local {
             self.remote_repos = server::list_repos(&self.cfg.repo_root());
+            self.remote_stats = Some(crate::sysinfo::stats());
             self.remote_repos_url = Some(s.url);
             self.remote_error = None;
             self.repo_pane.set_len(self.remote_repos.len());
@@ -852,11 +878,12 @@ impl App {
         let url = s.url.clone();
         self.remote_repos_url = Some(url.clone());
         self.remote_repos.clear();
+        self.remote_stats = None;
         self.repo_pane.set_len(0);
         self.remote_error = None;
         self.spawn("repos", move || {
             let result = match ep {
-                Some(ep) => server::fetch_info(&ep).map(|i| i.repos).map_err(|e| format!("{e:#}")),
+                Some(ep) => server::fetch_info(&ep).map(|i| (i.repos, i.stats)).map_err(|e| format!("{e:#}")),
                 None => Err(format!("invalid address {url}")),
             };
             JobResult::RemoteRepos { url, result }
@@ -951,8 +978,9 @@ impl App {
                 JobResult::RemoteRepos { url, result } => {
                     if self.remote_repos_url.as_deref() == Some(&url) {
                         match result {
-                            Ok(r) => {
+                            Ok((r, stats)) => {
                                 self.remote_repos = r;
+                                self.remote_stats = stats;
                                 self.remote_error = None;
                             }
                             Err(e) => self.remote_error = Some(e),
@@ -1410,6 +1438,8 @@ impl App {
                 }
             }
             KeyCode::Char('c') => self.clone_selected(),
+            KeyCode::Char('H') => self.handoff_selected(),
+            KeyCode::Char('K') => self.pickup_here(),
             KeyCode::Char('L') => {
                 if let Some(s) = self.selected_server().filter(|s| !s.local).cloned() {
                     self.input("Login", &format!("Token for {}", s.name), "", InputAction::Login { url: s.url });
@@ -1879,6 +1909,8 @@ impl App {
                 hint("j", "enter code", KeyCode::Char('j')),
                 hint("S", "share repo", KeyCode::Char('S')),
                 hint("c", "clone", KeyCode::Char('c')),
+                hint("H", "hand off", KeyCode::Char('H')),
+                hint("K", "pick up", KeyCode::Char('K')),
                 hint("u", "unpair", KeyCode::Char('u')),
                 hint("r", "rescan", KeyCode::Char('r')),
             ],
@@ -1888,6 +1920,40 @@ impl App {
         }
         h
     }
+}
+
+/// Runs this devcmd binary in `dir`; output without colors.
+fn run_self(dir: &Path, args: &[&str]) -> Result<String> {
+    let exe = std::env::current_exe()?;
+    let out = std::process::Command::new(exe).args(args).current_dir(dir).env("NO_COLOR", "1").stdin(std::process::Stdio::null()).output()?;
+    let strip = |b: &[u8]| strip_ansi(&String::from_utf8_lossy(b));
+    if out.status.success() {
+        // The first line says what happened ("✓ Handed off …").
+        Ok(strip(&out.stdout).lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim_start_matches('✓').trim().to_string())
+    } else {
+        let err = strip(&out.stderr);
+        Err(anyhow::anyhow!("{}", err.trim().trim_start_matches("error:").trim()))
+    }
+}
+
+pub fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for c in chars.by_ref() {
+                    if c.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
 }
 
 fn last_line(s: &str) -> Option<String> {
