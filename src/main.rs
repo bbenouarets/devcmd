@@ -1,4 +1,5 @@
 mod appjson;
+mod audit;
 mod bench;
 mod build;
 mod clean;
@@ -254,7 +255,7 @@ enum Cmd {
     },
     /// JSON for front ends such as the macOS app: state, overview, containers,
     /// ports, log-sources [device], repos [device], clean [path], project [path],
-    /// update, top [device], space [deep|device]
+    /// update, top [device], space [deep|device], audit
     #[command(hide = true)]
     App {
         query: String,
@@ -497,6 +498,25 @@ enum Cmd {
         /// builds: only this project (repository folder name; repeatable)
         #[arg(long = "project", value_name = "NAME")]
         projects: Vec<String>,
+        /// End the share by itself after this time: 30m, 1h, 2h30m, 1d
+        #[arg(long, value_name = "TIME")]
+        for_time: Option<String>,
+    },
+    /// Which paired device used the shell, Docker, builds, ports, logs, files
+    /// or the clipboard of this device, and when
+    Audit {
+        /// Only the last …: 1h, 1d, 1w
+        #[arg(long, value_name = "TIME")]
+        since: Option<String>,
+        /// Only this paired device
+        #[arg(long)]
+        device: Option<String>,
+        /// Only this kind: shell, docker, builds, ports, logs, files, clipboard
+        #[arg(long)]
+        what: Option<String>,
+        /// As JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Stop sharing builds, Docker, ports or the shell with paired devices
     Deny {
@@ -1011,8 +1031,9 @@ fn real_main() -> Result<()> {
             DockerCmd::Proxy { device } => tunnel::docker_proxy(&device),
         },
         Some(Cmd::Compose { on, args }) => compose(on, args),
-        Some(Cmd::Allow { what, devices, projects }) => share_access(what, true, devices, projects),
-        Some(Cmd::Deny { what, devices, projects }) => share_access(Some(what), false, devices, projects),
+        Some(Cmd::Allow { what, devices, projects, for_time }) => share_access(what, true, devices, projects, for_time.as_deref().map(config::parse_for_time).transpose()?),
+        Some(Cmd::Audit { since, device, what, json }) => audit::run(since, device, what, json),
+        Some(Cmd::Deny { what, devices, projects }) => share_access(Some(what), false, devices, projects, None),
         Some(Cmd::Vault(cmd)) => {
             // Vaults of paired devices sync through this device's server.
             let _srv = match cmd {
@@ -1386,8 +1407,14 @@ impl Share {
     }
 }
 
-fn share_access(what: Option<Share>, on: bool, only: Vec<String>, projects: Vec<String>) -> Result<()> {
+fn share_access(what: Option<Share>, on: bool, only: Vec<String>, projects: Vec<String>, for_time: Option<u64>) -> Result<()> {
     let mut cfg = Config::load()?;
+    if for_time.is_some() && what.is_none() {
+        bail!("name what to share: devcmd allow <builds|docker|ports|shell|files|clipboard|logs> --for-time 1h");
+    }
+    if for_time.is_some() && !projects.is_empty() {
+        bail!("--for-time limits devices, not projects: devcmd allow builds --for <device> --for-time 1h");
+    }
     if !projects.is_empty() {
         if !matches!(what, Some(Share::Builds)) {
             bail!("--project is for builds: devcmd allow builds --project <name>");
@@ -1421,12 +1448,25 @@ fn share_access(what: Option<Share>, on: bool, only: Vec<String>, projects: Vec<
             .iter()
             .map(|d| cfg.peer(d).map(|p| p.id.clone()).ok_or_else(|| anyhow!("'{d}' is not paired – see `devcmd devices`")))
             .collect::<Result<Vec<_>>>()?;
-        let (was_on, was_devices) = cfg.share(w.kind());
-        cfg.set_share(w.kind(), on, &ids);
-        cfg.save()?;
-        if on && !ids.is_empty() && was_on && was_devices.is_empty() {
-            println!("\x1b[2m{} was already shared with all paired devices. To limit it: devcmd deny {} --for <device>\x1b[0m\n", w.kind().name(), w.kind().name());
+        let k = w.kind();
+        let (was_on, was_devices) = cfg.share(k);
+        match for_time {
+            Some(secs) => {
+                let until = config::unix_now() + secs;
+                if let Some(note) = grant_for_time(&mut cfg, k, &ids, until, was_on, &was_devices) {
+                    println!("\x1b[2m{note}\x1b[0m\n");
+                }
+            }
+            None => {
+                // A plain allow or deny replaces time limits of the same devices.
+                cfg.timed.retain(|t| t.what != k.name() || !(ids.is_empty() || ids.contains(&t.peer)));
+                cfg.set_share(k, on, &ids);
+                if on && !ids.is_empty() && was_on && was_devices.is_empty() {
+                    println!("\x1b[2m{} was already shared with all paired devices. To limit it: devcmd deny {} --for <device>\x1b[0m\n", k.name(), k.name());
+                }
+            }
         }
+        cfg.save()?;
     } else if !only.is_empty() {
         bail!("name what to share: devcmd allow <builds|docker|ports|shell|files|clipboard|logs> --for <device>");
     }
@@ -1438,7 +1478,12 @@ fn share_access(what: Option<Share>, on: bool, only: Vec<String>, projects: Vec<
             (true, true) => "\x1b[32m● all devices\x1b[0m".to_string(),
             (true, false) => format!("\x1b[32m● {}\x1b[0m", names(&devices)),
         };
-        let only = if k == config::ShareKind::Builds && shared && !cfg.build.projects.is_empty() { format!(" · only {}", cfg.build.projects.join(", ")) } else { String::new() };
+        let mut only = if k == config::ShareKind::Builds && shared && !cfg.build.projects.is_empty() { format!(" · only {}", cfg.build.projects.join(", ")) } else { String::new() };
+        let now = config::unix_now();
+        for t in cfg.timed_shares(k) {
+            let who = if t.peer.is_empty() { "all".to_string() } else { names(std::slice::from_ref(&t.peer)) };
+            only += &format!(" \x1b[33m⏱ {who} ends {}\x1b[0m", config::remaining(t.until.saturating_sub(now)));
+        }
         println!("  {:<10} {mark}{only}\n  {:<10} \x1b[2m{note}\x1b[0m", k.name(), "");
     };
     use config::ShareKind as K;
@@ -1461,6 +1506,41 @@ fn share_access(what: Option<Share>, on: bool, only: Vec<String>, projects: Vec<
         _ => {}
     }
     Ok(())
+}
+
+/// `devcmd allow <what> [--for …] --for-time …`: shares `k` until `until`.
+/// Returns a note when nothing had to change (already shared for good).
+fn grant_for_time(cfg: &mut Config, k: config::ShareKind, ids: &[String], until: u64, was_on: bool, was_devices: &[String]) -> Option<String> {
+    let name = k.name().to_string();
+    if ids.is_empty() {
+        let existing = cfg.timed.iter().position(|t| t.what == name && t.peer.is_empty());
+        if existing.is_none() && was_on && was_devices.is_empty() {
+            return Some(format!("{name} is already shared with all paired devices without a time limit – to limit it: devcmd deny {name}, then allow it with --for-time"));
+        }
+        // Extending a timed grant keeps what it restores at the end.
+        let before = match existing {
+            Some(i) => cfg.timed.remove(i).before,
+            None => was_on.then(|| was_devices.to_vec()),
+        };
+        cfg.timed.push(config::TimedShare { what: name, peer: String::new(), until, before });
+        cfg.set_share(k, true, &[]);
+        return None;
+    }
+    let mut skipped = Vec::new();
+    for id in ids {
+        let existing = cfg.timed.iter().position(|t| t.what == name && t.peer == *id);
+        let for_good = was_on && (was_devices.is_empty() || was_devices.contains(id)) && existing.is_none() && !cfg.timed.iter().any(|t| t.what == name && t.peer.is_empty());
+        if for_good {
+            skipped.push(cfg.peers.iter().find(|p| p.id == *id).map(|p| p.name.clone()).unwrap_or_else(|| id.clone()));
+            continue;
+        }
+        if let Some(i) = existing {
+            cfg.timed.remove(i);
+        }
+        cfg.timed.push(config::TimedShare { what: name.clone(), peer: id.clone(), until, before: None });
+        cfg.set_share(k, true, std::slice::from_ref(id));
+    }
+    (!skipped.is_empty()).then(|| format!("{name} is already shared with {} without a time limit – to limit it: devcmd deny {name} --for <device>, then allow it with --for-time", skipped.join(", ")))
 }
 
 fn builder(cmd: BuilderCmd) -> Result<()> {

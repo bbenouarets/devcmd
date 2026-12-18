@@ -29,6 +29,8 @@ fn state() -> Result<Value> {
                 "on": on,
                 "devices": devices.iter().map(|d| json!({"id": d, "name": peer_name(&cfg, d)})).collect::<Vec<_>>(),
                 "projects": if *k == ShareKind::Builds { cfg.build.projects.clone() } else { Vec::new() },
+                // Time limits: device id (empty: all devices), end as unix time.
+                "until": cfg.timed_shares(*k).iter().map(|t| json!({"id": t.peer, "name": if t.peer.is_empty() { "all devices".to_string() } else { peer_name(&cfg, &t.peer) }, "until": t.until})).collect::<Vec<_>>(),
             })
         })
         .collect();
@@ -195,12 +197,13 @@ pub fn run(query: &str, arg: Option<String>, caches: bool) -> Result<()> {
         "project" => project(arg.map(PathBuf::from).unwrap_or(std::env::current_dir()?)),
         "update" => crate::update::status_json(),
         "top" => serde_json::to_value(crate::top::fetch(arg.as_deref(), 25)?)?,
+        "audit" => crate::audit::json(),
         // `space` (this device), `space deep`, or `space <device>`.
         "space" => match arg.as_deref() {
             Some("deep") => serde_json::to_value(crate::space::scan(true))?,
             other => serde_json::to_value(crate::space::fetch(other, false)?)?,
         },
-        q => bail!("unknown query '{q}': state, overview, containers, ports, log-sources [device], repos [device], clean [path], project [path], update, top [device], space [deep|device]"),
+        q => bail!("unknown query '{q}': state, overview, containers, ports, log-sources [device], repos [device], clean [path], project [path], update, top [device], space [deep|device], audit"),
     };
     println!("{}", serde_json::to_string(&v)?);
     Ok(())

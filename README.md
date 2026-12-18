@@ -90,7 +90,7 @@ devcmd pickup                           # … there, inside the repository
 devcmd                                  # git TUI in the current repository
 ```
 
-A device shares builds, Docker, ports, its shell and clipboard only after you explicitly allow it (`devcmd allow builds|docker|ports|shell|clipboard`), for all paired devices or only some (`--for macbook`).
+A device shares builds, Docker, ports, its shell and clipboard only after you explicitly allow it (`devcmd allow builds|docker|ports|shell|clipboard`), for all paired devices or only some (`--for macbook`), optionally for a limited time (`--for-time 1h`). `devcmd audit` shows which device used what, and when.
 
 ## Skill for AI agents
 

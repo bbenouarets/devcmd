@@ -37,7 +37,7 @@ Full documentation: https://github.com/bbenouarets/devcmd/tree/main/docs
 - **`devcmd pair` without a code blocks for up to 5 minutes.** It waits for the other device. Start it in the background and read the code from its output. To join, run `devcmd pair <code>` on the other device.
 - **Running `devcmd vault resolve` without a flag is interactive.** Pass a flag: `devcmd vault resolve <id> --current|--other|--both`.
 - **The first `devcmd` command on a machine installs a user service** (systemd user unit `devcmd.service` on Linux, LaunchAgent `dev.devcmd` on macOS). That is intended on the user's own machines. In tests and sandboxes, set `DEVCMD_NO_SERVICE=1` to prevent it.
-- **Do not grant access without the user's say-so.** That covers `devcmd allow builds|docker|ports|logs|shell|clipboard`, `devcmd builder on` and `devcmd clip --sync on`. Builds let paired devices run code here. Docker access equals root. Ports expose services that are bound to localhost. A shell can do anything the user can. Prefer `--for <device>` when the user only wants one device to have access.
+- **Do not grant access without the user's say-so.** That covers `devcmd allow builds|docker|ports|logs|shell|clipboard`, `devcmd builder on` and `devcmd clip --sync on`. Builds let paired devices run code here. Docker access equals root. Ports expose services that are bound to localhost. A shell can do anything the user can. Prefer `--for <device>` when the user only wants one device to have access, and `--for-time 1h` when it is only needed for a while.
 - **`devcmd shell` without a command is interactive.** Agents should pass a command: `devcmd shell --on <device> -- '<command>'` (or pipe commands in). The remote exit code becomes devcmd's exit code.
 - **`devcmd handoff --env` sends secrets** (ignored `.env` files) to the other device. Only use it when the user asked for it.
 - **`devcmd build|test --watch` runs until stopped.** Do not use it in agent runs.
@@ -167,8 +167,9 @@ devcmd rotate [--force]                                         # new certificat
 
 ### Remote Docker, compose and port forwarding
 ```sh
-devcmd allow [builds|docker|ports|logs|shell|files|clipboard] [--for <device>] [--project <name>]   # on the device that shares; no argument: show
+devcmd allow [builds|docker|ports|logs|shell|files|clipboard] [--for <device>] [--project <name>] [--for-time 1h]   # on the device that shares; no argument: show; --for-time: ends by itself
 devcmd deny builds|docker|ports|logs|shell|files|clipboard [--for <device>]
+devcmd audit [--since 1d] [--device <name>] [--what shell] [--json]   # which paired device used what here, and when
 devcmd docker connect [<device>]     # creates docker context "<device>" -> local socket -> devcmd -> its engine
 docker --context <device> ps         # then use docker as usual (or: docker context use <device>)
 devcmd docker status | disconnect <device> | proxy <device>
