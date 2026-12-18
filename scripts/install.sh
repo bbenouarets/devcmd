@@ -154,7 +154,7 @@ fi
 
 # ---------------------------------------------------------------- AI agent skill
 if [ "$SKILL" = 1 ]; then
-    SRC_SKILL=$REPO/.claude/skills/devcmd/SKILL.md
+    SRC_SKILL=$REPO/skills/devcmd/SKILL.md
     for base in "$HOME/.claude" "$HOME/.codex"; do
         if [ -d "$base" ] && [ -f "$SRC_SKILL" ]; then
             mkdir -p "$base/skills/devcmd"

@@ -1,6 +1,6 @@
 ---
 name: devcmd
-description: Use devcmd, the user's own CLI, to move git repositories between their devices, sync Obsidian vaults or folders, pair devices, build, test or run Go, Rust and C# projects on another paired device (remote builds), use the Docker engine of another device (remote Docker, compose) and forward its ports. Use it when the user mentions devcmd, pairing a laptop/MacBook/PC, sharing or cloning a repo to or from another of their machines, vault sync or sync conflicts, building on the Linux box or Mac, remote Docker or docker contexts that point to another device, reaching a service of another device as localhost, or devcmd:// git remotes. Also use it when changing or testing devcmd itself.
+description: Use devcmd (github.com/bbenouarets/devcmd), a single-binary CLI, to move git repositories between their devices, sync Obsidian vaults or folders, pair devices, build, test or run Go, Rust and C# projects on another paired device (remote builds), use the Docker engine of another device (remote Docker, compose) and forward its ports. Use it when the user mentions devcmd, pairing a laptop/MacBook/PC, sharing or cloning a repo to or from another of their machines, vault sync or sync conflicts, building on the Linux box or Mac, remote Docker or docker contexts that point to another device, reaching a service of another device as localhost, or devcmd:// git remotes. Also use it when changing or testing devcmd itself.
 ---
 
 # devcmd
@@ -15,6 +15,14 @@ description: Use devcmd, the user's own CLI, to move git repositories between th
 - It includes a git TUI.
 
 A background service is set up automatically the first time a command runs. That service runs the server, keeps the vaults in sync, and finds paired devices again after an IP change.
+
+If `devcmd` is not installed (`command -v devcmd` fails), ask the user before installing it. The installer builds it from source on macOS and Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/bbenouarets/devcmd/main/scripts/install.sh | bash
+```
+
+Full documentation: https://github.com/bbenouarets/devcmd/tree/main/docs
 
 ## Rules for agents
 
