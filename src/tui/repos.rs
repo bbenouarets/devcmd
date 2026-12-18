@@ -120,11 +120,11 @@ fn parallel<T: Send>(paths: &[PathBuf], f: impl Fn(&Path) -> T + Sync) -> Vec<T>
 
 fn scan(roots: Vec<PathBuf>, extra: Option<PathBuf>) -> Vec<RepoRow> {
     let mut paths = find(&roots);
-    if let Some(e) = extra
-        && !paths.contains(&e)
-    {
-        paths.push(e);
-    }
+    paths.extend(extra);
+    // One entry per repository, also when roots reach it through a symlink
+    // (macOS: /var/folders → /private/var/folders).
+    let mut seen = std::collections::HashSet::new();
+    paths.retain(|p| seen.insert(std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())));
     let mut rows = parallel(&paths, inspect);
     rows.sort_by(|a, b| b.last_commit.cmp(&a.last_commit).then(a.name.cmp(&b.name)));
     rows
