@@ -523,6 +523,7 @@ pub fn daemon(serve: bool) -> Result<()> {
                     log_fetches: false,
                     peers: true,
                     device_id: Some(device_id.clone()),
+                    tls: true,
                 },
                 crate::server::Logger::Stdout,
             )

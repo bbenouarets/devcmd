@@ -753,6 +753,7 @@ impl App {
             log_fetches: true,
             peers: true,
             device_id: self.cfg.device.id.clone(),
+            tls: true,
         };
         match server::start(opts, Logger::Buffer(self.server_log.clone())) {
             Ok(h) => {
@@ -847,14 +848,17 @@ impl App {
             self.repo_pane.set_len(self.remote_repos.len());
             return;
         }
-        let token = util::host_port(&s.url).and_then(|hp| self.cfg.token_for(&hp));
+        let ep = crate::peers::endpoint_for_url(&self.cfg, &s.url);
         let url = s.url.clone();
         self.remote_repos_url = Some(url.clone());
         self.remote_repos.clear();
         self.repo_pane.set_len(0);
         self.remote_error = None;
         self.spawn("repos", move || {
-            let result = server::fetch_info(&url, token.as_deref()).map(|i| i.repos).map_err(|e| e.to_string());
+            let result = match ep {
+                Some(ep) => server::fetch_info(&ep).map(|i| i.repos).map_err(|e| format!("{e:#}")),
+                None => Err(format!("invalid address {url}")),
+            };
             JobResult::RemoteRepos { url, result }
         });
     }
@@ -1619,7 +1623,8 @@ impl App {
                 if value.is_empty() {
                     return;
                 }
-                match server::fetch_info(&url, Some(&value)) {
+                let ep = crate::tls::Endpoint::plain(util::host_port(&url).unwrap_or_default(), Some(value.clone()));
+                match server::fetch_info(&ep) {
                     Ok(info) => {
                         if let Some(hp) = util::host_port(&url) {
                             self.cfg.servers.insert(hp, crate::config::KnownServer { token: value, name: Some(info.name.clone()) });

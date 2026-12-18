@@ -16,7 +16,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Mutex, OnceLock, mpsc};
@@ -28,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use tiny_http::{Method, Request, Response};
 
 use crate::config::Config;
+use crate::tls::Stream;
 use crate::{peers, util};
 
 // ---------------------------------------------------------------- shared types
@@ -1002,14 +1002,13 @@ fn dir_size(dir: &Path) -> u64 {
 /// Minimal HTTP/1.1 client with streaming bodies (requests carry a known
 /// length; responses may be chunked).
 struct Http {
-    base: String,
-    token: Option<String>,
+    ep: crate::tls::Endpoint,
 }
 
 enum Body {
-    Chunked { r: BufReader<TcpStream>, left: u64, done: bool },
-    Length(io::Take<BufReader<TcpStream>>),
-    Eof(BufReader<TcpStream>),
+    Chunked { r: BufReader<Stream>, left: u64, done: bool },
+    Length(io::Take<BufReader<Stream>>),
+    Eof(BufReader<Stream>),
 }
 
 impl Read for Body {
@@ -1056,13 +1055,12 @@ impl Read for Body {
 
 impl Http {
     /// Sends the request head; the caller writes `len` body bytes.
-    fn send(&self, method: &str, path: &str, ctype: &str, len: u64) -> Result<TcpStream> {
-        let host_port = util::host_port(&self.base).ok_or_else(|| anyhow!("invalid address {}", self.base))?;
-        let addr = host_port.to_socket_addrs()?.next().ok_or_else(|| anyhow!("cannot resolve {host_port}"))?;
-        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).with_context(|| format!("cannot reach {host_port}"))?;
-        stream.set_nodelay(true).ok();
+    fn send(&self, method: &str, path: &str, ctype: &str, len: u64) -> Result<Stream> {
+        let host_port = &self.ep.addr;
+        let (mut stream, _) = crate::tls::connect(&self.ep, Duration::from_secs(300))?;
+        stream.tcp().set_write_timeout(None)?;
         let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {host_port}\r\nUser-Agent: devcmd\r\nConnection: close\r\nContent-Type: {ctype}\r\nContent-Length: {len}\r\n");
-        if let Some(t) = &self.token {
+        if let Some(t) = &self.ep.token {
             let cred = base64::engine::general_purpose::STANDARD.encode(format!("devcmd:{t}"));
             head.push_str(&format!("Authorization: Basic {cred}\r\n"));
         }
@@ -1071,8 +1069,9 @@ impl Http {
         Ok(stream)
     }
 
-    fn receive(stream: TcpStream, timeout: Duration) -> Result<(u16, Body)> {
-        stream.set_read_timeout(Some(timeout))?;
+    fn receive(mut stream: Stream, timeout: Duration) -> Result<(u16, Body)> {
+        stream.flush()?;
+        stream.tcp().set_read_timeout(Some(timeout))?;
         let mut r = BufReader::with_capacity(64 * 1024, stream);
         let mut line = String::new();
         r.read_line(&mut line)?;
@@ -1195,7 +1194,7 @@ fn human(bytes: u64) -> String {
 }
 
 fn fetch_build_info(http: &Http) -> Result<BuildInfo> {
-    let info = crate::server::fetch_info(&http.base, http.token.as_deref())?;
+    let info = crate::server::fetch_info(&http.ep)?;
     info.build.ok_or_else(|| anyhow!("{} runs an older devcmd without remote builds – update it", info.name))
 }
 
@@ -1204,8 +1203,8 @@ fn choose_target(cfg: &mut Config, on: Option<&str>, lang: Option<Lang>) -> Resu
     if let Some(s) = on
         && is_self(s)
     {
-        let token = cfg.ensure_token()?;
-        let http = Http { base: cfg.self_url(), token: Some(token) };
+        cfg.ensure_token()?;
+        let http = Http { ep: peers::endpoint(cfg, None) };
         let info = fetch_build_info(&http).context("the devcmd server of this device is not running – devcmd service install")?;
         return Ok(Target { name: cfg.device_name(), slug: util::slug(&cfg.device_name()), http, info });
     }
@@ -1219,8 +1218,7 @@ fn choose_target(cfg: &mut Config, on: Option<&str>, lang: Option<Lang>) -> Resu
         if p.addr.is_empty() {
             bail!("address unknown");
         }
-        let (base, token) = peers::api(cfg, Some(p));
-        let http = Http { base, token };
+        let http = Http { ep: peers::endpoint(cfg, Some(p)) };
         let info = fetch_build_info(&http)?;
         Ok((http, info))
     };
@@ -1497,7 +1495,7 @@ mod tests {
             let (mut s, _) = l.accept().unwrap();
             s.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6;x=y\r\n world\r\n0\r\n\r\n").unwrap();
         });
-        let s = TcpStream::connect(addr).unwrap();
+        let s = Stream::Plain(std::net::TcpStream::connect(addr).unwrap());
         let (status, mut body) = Http::receive(s, Duration::from_secs(5)).unwrap();
         let mut text = String::new();
         body.read_to_string(&mut text).unwrap();

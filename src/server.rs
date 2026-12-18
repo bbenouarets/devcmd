@@ -45,6 +45,9 @@ pub struct ServerOptions {
     pub peers: bool,
     /// Device id announced via mDNS (lets peers find us after IP changes).
     pub device_id: Option<String>,
+    /// Encrypt connections from other devices (TLS front on the public port,
+    /// HTTP only on loopback). Off only for the legacy `devcmd serve`.
+    pub tls: bool,
 }
 
 /// Where access logs go: stdout for `devcmd serve`, a ring buffer for the TUI.
@@ -126,6 +129,7 @@ pub struct ServerHandle {
     server: Arc<tiny_http::Server>,
     thread: Option<JoinHandle<()>>,
     mdns: Option<mdns_sd::ServiceDaemon>,
+    front: Option<crate::tls::Front>,
     pub options: ServerOptions,
 }
 
@@ -134,13 +138,14 @@ impl ServerHandle {
         let mut urls = Vec::new();
         if self.options.bind.is_unspecified() {
             if let Some(ip) = util::primary_ip() {
-                urls.push(format!("http://{ip}:{}", self.options.port));
+                urls.push(format!("{ip}:{}", self.options.port));
             }
-            urls.push(format!("http://{}.local:{}", util::hostname(), self.options.port));
+            urls.push(format!("{}.local:{}", util::hostname(), self.options.port));
         } else {
-            urls.push(format!("http://{}:{}", self.options.bind, self.options.port));
+            urls.push(format!("{}:{}", self.options.bind, self.options.port));
         }
-        urls
+        let scheme = if self.options.tls { "https://" } else { "http://" };
+        urls.into_iter().map(|u| format!("{scheme}{u}")).collect()
     }
 
     pub fn stop(mut self) {
@@ -150,6 +155,9 @@ impl ServerHandle {
     fn shutdown(&mut self) {
         if let Some(m) = self.mdns.take() {
             let _ = m.shutdown();
+        }
+        if let Some(mut f) = self.front.take() {
+            f.stop();
         }
         self.server.unblock();
         if let Some(t) = self.thread.take() {
@@ -175,7 +183,18 @@ pub fn start(options: ServerOptions, logger: Logger) -> Result<ServerHandle> {
     check_git_http_backend()?;
     fs::create_dir_all(&options.root).with_context(|| format!("creating {}", options.root.display()))?;
     let addr = SocketAddr::new(options.bind, options.port);
-    let server = tiny_http::Server::http(addr).map_err(|e| anyhow!("cannot listen on {addr}: {e}"))?;
+    // With TLS the public port belongs to the TLS front; the HTTP server only
+    // listens on loopback behind it.
+    let (server, front) = if options.tls {
+        let public = std::net::TcpListener::bind(addr).map_err(|e| anyhow!("cannot listen on {addr}: {e}"))?;
+        let inner = tiny_http::Server::http("127.0.0.1:0").map_err(|e| anyhow!("cannot start the HTTP server: {e}"))?;
+        let inner_addr = inner.server_addr().to_ip().ok_or_else(|| anyhow!("no inner address"))?;
+        let log = logger.clone();
+        let front = crate::tls::start_front(public, inner_addr, Arc::new(move |m| log.log(m)))?;
+        (inner, Some(front))
+    } else {
+        (tiny_http::Server::http(addr).map_err(|e| anyhow!("cannot listen on {addr}: {e}"))?, None)
+    };
     let server = Arc::new(server);
 
     let mdns = if options.announce {
@@ -199,7 +218,7 @@ pub fn start(options: ServerOptions, logger: Logger) -> Result<ServerHandle> {
         }
     })?;
 
-    Ok(ServerHandle { server, thread: Some(thread), mdns, options })
+    Ok(ServerHandle { server, thread: Some(thread), mdns, front, options })
 }
 
 fn check_git_http_backend() -> Result<()> {
@@ -224,7 +243,9 @@ fn get_header<'a>(req: &'a Request, name: &'static str) -> Option<&'a str> {
 }
 
 fn handle(ctx: &Ctx, mut req: Request) {
-    let remote = req.remote_addr().map(|a| a.ip().to_string()).unwrap_or_else(|| "?".into());
+    let (origin, _encrypted) = crate::tls::origin(req.remote_addr().copied());
+    let remote = origin.map(|ip| ip.to_string()).unwrap_or_else(|| "?".into());
+    let from_here = origin.is_some_and(|ip| ip.is_loopback());
     let (path, query) = match req.url().split_once('?') {
         Some((p, q)) => (p.to_string(), q.to_string()),
         None => (req.url().to_string(), String::new()),
@@ -232,12 +253,15 @@ fn handle(ctx: &Ctx, mut req: Request) {
     let path = percent_decode(&path);
 
     // Pairing happens before the devices share a token; the code proves it.
-    if ctx.opts.peers && *req.method() == Method::Post && path == "/api/pair" {
-        let peer_ip = req.remote_addr().map(|a| a.ip());
+    if ctx.opts.peers && *req.method() == Method::Post && path.starts_with("/api/pair") {
         let mut body = String::new();
         let _ = req.as_reader().take(64 * 1024).read_to_string(&mut body);
-        let (code, text) = crate::peers::handle_pair_request(&body, peer_ip);
-        if code == 200 {
+        let (code, text) = match path.as_str() {
+            "/api/pair/start" if ctx.opts.tls => crate::peers::handle_pair_start(&body),
+            "/api/pair/finish" if ctx.opts.tls => crate::peers::handle_pair_finish(&body, origin),
+            _ => (410, "{\"error\":\"this device needs encrypted pairing – update devcmd\"}".to_string()),
+        };
+        if code == 200 && path == "/api/pair/finish" {
             ctx.logger.log(format!("{remote} paired"));
         }
         let _ = req.respond(Response::from_string(text).with_status_code(code).with_header(header("Content-Type", "application/json")));
@@ -249,6 +273,20 @@ fn handle(ctx: &Ctx, mut req: Request) {
             .with_status_code(401)
             .with_header(header("WWW-Authenticate", "Basic realm=\"devcmd\""));
         let _ = req.respond(resp);
+        return;
+    }
+
+    // Git on this device reaches paired devices through here (encrypted).
+    if ctx.opts.peers && path.starts_with("/~peer/") {
+        let own = ctx.opts.token.as_deref().is_some_and(|t| basic_password(&req).is_some_and(|p| util::secure_eq(&p, t)));
+        let result = if from_here && own {
+            proxy_to_peer(ctx, req)
+        } else {
+            req.respond(Response::from_string("only for this device\n").with_status_code(403)).map_err(Into::into)
+        };
+        if let Err(e) = result {
+            ctx.logger.log(format!("proxy: {e:#}"));
+        }
         return;
     }
 
@@ -580,21 +618,98 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// `/~peer/<slug>/<path>`: forwards a request of this device's git to the
+/// paired device, encrypted and with its token, and streams the answer back.
+fn proxy_to_peer(ctx: &Ctx, mut req: Request) -> Result<()> {
+    let url = req.url().to_string();
+    let rest = url.strip_prefix("/~peer/").unwrap_or_default();
+    let (slug, path) = rest.split_once('/').map(|(s, p)| (s.to_string(), format!("/{p}"))).unwrap_or((rest.to_string(), "/".into()));
+    let cfg = crate::config::Config::load()?;
+    let fail = |req: Request, code: u16, msg: String| -> Result<()> {
+        ctx.logger.log(format!("proxy {slug}: {msg}"));
+        req.respond(Response::from_string(format!("devcmd: {msg}\n")).with_status_code(code)).map_err(Into::into)
+    };
+    let Some(peer) = cfg.peer(&slug).cloned() else { return fail(req, 404, format!("'{slug}' is not paired")) };
+    if peer.fp.is_empty() {
+        return fail(req, 502, format!("{} was paired before encryption – pair again: devcmd pair", peer.name));
+    }
+    if peer.addr.is_empty() {
+        return fail(req, 502, format!("address of {} unknown – is it online?", peer.name));
+    }
+    let body = spool_body(&mut req)?;
+    let ep = crate::peers::endpoint(&cfg, Some(&peer));
+    let (mut conn, _) = match crate::tls::connect(&ep, std::time::Duration::from_secs(600)) {
+        Ok(c) => c,
+        Err(e) => {
+            if let Body::File(p, _) = &body {
+                let _ = fs::remove_file(p);
+            }
+            return fail(req, 502, format!("{e:#}"));
+        }
+    };
+    let len = match &body {
+        Body::Empty => 0,
+        Body::Memory(b) => b.len() as u64,
+        Body::File(_, n) => *n,
+    };
+    let mut head = format!("{} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nContent-Length: {len}\r\n", req.method(), ep.addr);
+    if let Some(t) = &ep.token {
+        head.push_str(&format!("Authorization: Basic {}\r\n", base64::engine::general_purpose::STANDARD.encode(format!("devcmd:{t}"))));
+    }
+    for h in req.headers() {
+        let name = h.field.as_str().as_str();
+        if ["content-type", "content-encoding", "accept", "accept-encoding", "git-protocol", "user-agent", "pragma"].contains(&name.to_ascii_lowercase().as_str()) {
+            head.push_str(&format!("{name}: {}\r\n", h.value.as_str()));
+        }
+    }
+    head.push_str("\r\n");
+    let sent = (|| -> io::Result<()> {
+        conn.write_all(head.as_bytes())?;
+        match &body {
+            Body::Empty => {}
+            Body::Memory(b) => conn.write_all(b)?,
+            Body::File(p, _) => {
+                io::copy(&mut File::open(p)?, &mut conn)?;
+            }
+        }
+        conn.flush()
+    })();
+    if let Body::File(p, _) = &body {
+        let _ = fs::remove_file(p);
+    }
+    if let Err(e) = sent {
+        return fail(req, 502, format!("sending to {} failed: {e}", peer.name));
+    }
+    // Pass the answer through as it is (status, headers, body); the peer
+    // closes the connection at the end.
+    let mut out = req.into_writer();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = match conn.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
+        };
+        out.write_all(&buf[..n])?;
+        out.flush()?;
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------- client side
 
 /// Minimal HTTP/1.0 client for the devcmd API (no extra crates).
-pub fn http(method: &str, base_url: &str, path: &str, token: Option<&str>, body: Option<&str>, timeout: std::time::Duration) -> Result<(u16, String)> {
-    use std::net::{TcpStream, ToSocketAddrs};
+pub fn http(method: &str, ep: &crate::tls::Endpoint, path: &str, body: Option<&str>, timeout: std::time::Duration) -> Result<(u16, String)> {
+    http_fp(method, ep, path, body, timeout).map(|(s, b, _)| (s, b))
+}
 
-    let host_port = util::host_port(base_url).ok_or_else(|| anyhow!("invalid server url {base_url}"))?;
-    if base_url.starts_with("https://") {
-        return Err(anyhow!("https is not supported for the devcmd API"));
-    }
-    let addr = host_port.to_socket_addrs()?.next().ok_or_else(|| anyhow!("cannot resolve {host_port}"))?;
-    let mut stream = TcpStream::connect_timeout(&addr, timeout.min(std::time::Duration::from_secs(3)))?;
-    stream.set_read_timeout(Some(timeout))?;
+/// Like `http`, also returns the certificate fingerprint the server presented.
+pub fn http_fp(method: &str, ep: &crate::tls::Endpoint, path: &str, body: Option<&str>, timeout: std::time::Duration) -> Result<(u16, String, Option<String>)> {
+    let host_port = &ep.addr;
+    let (mut stream, fp) = crate::tls::connect(ep, timeout)?;
     let mut request = format!("{method} {path} HTTP/1.0\r\nHost: {host_port}\r\nUser-Agent: devcmd\r\n");
-    if let Some(t) = token {
+    if let Some(t) = &ep.token {
         let cred = base64::engine::general_purpose::STANDARD.encode(format!("devcmd:{t}"));
         request.push_str(&format!("Authorization: Basic {cred}\r\n"));
     }
@@ -606,17 +721,21 @@ pub fn http(method: &str, base_url: &str, path: &str, token: Option<&str>, body:
         request.push_str(b);
     }
     stream.write_all(request.as_bytes())?;
+    stream.flush()?;
     let mut raw = Vec::new();
     stream.read_to_end(&mut raw)?;
     let text = String::from_utf8_lossy(&raw);
     let (head, body) = text.split_once("\r\n\r\n").ok_or_else(|| anyhow!("invalid response"))?;
     let status: u16 = head.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
-    Ok((status, body.to_string()))
+    if status == 426 {
+        return Err(anyhow!("{host_port} only accepts encrypted connections – pair with it: devcmd pair"));
+    }
+    Ok((status, body.to_string(), fp))
 }
 
 /// Fetches `/api/info` from a devcmd server.
-pub fn fetch_info(base_url: &str, token: Option<&str>) -> Result<ServerInfo> {
-    let (status, body) = http("GET", base_url, "/api/info", token, None, std::time::Duration::from_secs(10))?;
+pub fn fetch_info(ep: &crate::tls::Endpoint) -> Result<ServerInfo> {
+    let (status, body) = http("GET", ep, "/api/info", None, std::time::Duration::from_secs(10))?;
     match status {
         200 => Ok(serde_json::from_str(&body).context("unexpected response (not a devcmd server?)")?),
         401 => Err(anyhow!("not paired – run `devcmd pair` on that device and enter the code here")),

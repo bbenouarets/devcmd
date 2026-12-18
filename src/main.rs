@@ -6,6 +6,7 @@ mod notify;
 mod peers;
 mod server;
 mod sync;
+mod tls;
 mod tui;
 mod tunnel;
 mod util;
@@ -336,7 +337,7 @@ fn real_main() -> Result<()> {
         Some(Cmd::Login { server, token }) => {
             let url = resolve_server(&server)?;
             let hp = util::host_port(&url).ok_or_else(|| anyhow!("invalid server {server}"))?;
-            let info = server::fetch_info(&url, Some(&token))?;
+            let info = server::fetch_info(&tls::Endpoint::plain(hp.clone(), Some(token.clone())))?;
             let mut cfg = Config::load()?;
             cfg.servers.insert(hp.clone(), KnownServer { token, name: Some(info.name.clone()) });
             cfg.save()?;
@@ -352,8 +353,14 @@ fn real_main() -> Result<()> {
             println!("{token}");
             Ok(())
         }
-        Some(Cmd::Share { to, remote, name, server }) => share(to, server, &remote, name),
-        Some(Cmd::Clone { source, dir }) => clone(&source, dir),
+        Some(Cmd::Share { to, remote, name, server }) => {
+            let _srv = local_server(&mut Config::load()?, None, false)?;
+            share(to, server, &remote, name)
+        }
+        Some(Cmd::Clone { source, dir }) => {
+            let _srv = local_server(&mut Config::load()?, None, false)?;
+            clone(&source, dir)
+        }
         Some(Cmd::Build(a)) => remote_build(build::Action::Build, a),
         Some(Cmd::Test(a)) => remote_build(build::Action::Test, a),
         Some(Cmd::Run(a)) => remote_build(build::Action::Run, a),
@@ -371,7 +378,14 @@ fn real_main() -> Result<()> {
         Some(Cmd::Compose { on, args }) => compose(on, args),
         Some(Cmd::Allow { what }) => share_access(what, true),
         Some(Cmd::Deny { what }) => share_access(Some(what), false),
-        Some(Cmd::Vault(cmd)) => vault(cmd),
+        Some(Cmd::Vault(cmd)) => {
+            // Vaults of paired devices sync through this device's server.
+            let _srv = match cmd {
+                VaultCmd::Add { .. } | VaultCmd::Sync { .. } => local_server(&mut Config::load()?, None, false)?,
+                _ => None,
+            };
+            vault(cmd)
+        }
         Some(Cmd::Service(cmd)) => match cmd {
             ServiceCmd::Install => sync::service::install(),
             ServiceCmd::Uninstall => sync::service::uninstall(),
@@ -389,8 +403,7 @@ fn pair_wait() -> Result<()> {
     let token = cfg.ensure_token()?;
     let known: Vec<String> = cfg.peers.iter().map(|p| p.id.clone()).collect();
     // Normally the background service answers; otherwise serve for the moment.
-    let up = std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], cfg.server.port)), Duration::from_millis(300)).is_ok();
-    let _temp = if up { None } else { Some(server::start(own_server_options(&cfg, token), server::Logger::Buffer(Default::default()))?) };
+    let _temp = local_server(&mut cfg, Some(token), true)?;
     let code = peers::start_pairing()?;
     println!("Pairing code for \x1b[1m{}\x1b[0m:\n", cfg.device_name());
     println!("      \x1b[1;34m{}\x1b[0m\n", peers::format_code(&code));
@@ -410,6 +423,23 @@ fn pair_wait() -> Result<()> {
     }
 }
 
+/// Makes sure this device's server runs (normally the background service):
+/// pairing answers through it, and git reaches paired devices through it.
+/// Returns a temporary server to keep alive while the command runs.
+fn local_server(cfg: &mut Config, token: Option<String>, announce: bool) -> Result<Option<server::ServerHandle>> {
+    let up = std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], cfg.server.port)), Duration::from_millis(300)).is_ok();
+    if up {
+        return Ok(None);
+    }
+    cfg.ensure_device_id()?;
+    let token = match token {
+        Some(t) => t,
+        None => cfg.ensure_token()?,
+    };
+    let opts = server::ServerOptions { announce, ..own_server_options(cfg, token) };
+    Ok(Some(server::start(opts, server::Logger::Buffer(Default::default())).context("starting this device's server")?))
+}
+
 /// Server settings of this installation (service, TUI fallback, pairing).
 pub fn own_server_options(cfg: &Config, token: String) -> server::ServerOptions {
     server::ServerOptions {
@@ -423,6 +453,7 @@ pub fn own_server_options(cfg: &Config, token: String) -> server::ServerOptions 
         log_fetches: true,
         peers: true,
         device_id: cfg.device.id.clone(),
+        tls: true,
     }
 }
 
@@ -435,6 +466,9 @@ fn devices() -> Result<()> {
         cfg.device_name(),
         if up { format!("\x1b[32m● online\x1b[0m  port {}", cfg.server.port) } else { "\x1b[33m○ server not running\x1b[0m – devcmd service install".into() }
     );
+    if let Ok(id) = tls::identity() {
+        println!("  \x1b[2mcertificate {} (encrypted connections)\x1b[0m", tls::short_fp(&id.fp));
+    }
     let found = peers::refresh(&mut cfg);
     println!();
     if cfg.peers.is_empty() {
@@ -443,8 +477,11 @@ fn devices() -> Result<()> {
         println!("Paired devices:");
     }
     for p in &cfg.peers {
-        let (url, token) = peers::api(&cfg, Some(p));
-        match server::http("GET", &url, "/api/info", token.as_deref(), None, Duration::from_secs(2)) {
+        if p.fp.is_empty() {
+            println!("  \x1b[33m●\x1b[0m {:<20} {:<22} paired before encryption – pair again (devcmd pair)", p.name, p.addr);
+            continue;
+        }
+        match server::http("GET", &peers::endpoint(&cfg, Some(p)), "/api/info", None, Duration::from_secs(2)) {
             Ok((200, body)) => {
                 let info = serde_json::from_str::<server::ServerInfo>(&body).ok();
                 let n = info.as_ref().map(|i| i.repos.len()).unwrap_or(0);
@@ -694,8 +731,7 @@ fn find_vault_host(cfg: &mut Config, repo: &str) -> Result<Option<config::Peer>>
     peers::refresh(cfg);
     let mut hosts = Vec::new();
     for p in &cfg.peers {
-        let (url, token) = peers::api(cfg, Some(p));
-        if let Ok(info) = server::fetch_info(&url, token.as_deref())
+        if let Ok(info) = server::fetch_info(&peers::endpoint(cfg, Some(p)))
             && info.repos.iter().any(|r| r.name == repo)
         {
             hosts.push(p.clone());
@@ -733,6 +769,7 @@ fn serve(
         log_fetches: true,
         peers: false,
         device_id: None,
+        tls: false,
     };
     let handle = server::start(opts, server::Logger::Stdout)?;
     let o = &handle.options;
@@ -774,13 +811,12 @@ fn repos(device: Option<String>) -> Result<()> {
             Some(p) => {
                 peers::refresh(&mut cfg);
                 let p = cfg.peer(&p.id).cloned().unwrap_or(p);
-                let (url, token) = peers::api(&cfg, Some(&p));
-                (server::fetch_info(&url, token.as_deref()).with_context(|| format!("{} is not reachable", p.name))?.repos, p.slug.clone())
+                (server::fetch_info(&peers::endpoint(&cfg, Some(&p))).with_context(|| format!("{} is not reachable", p.name))?.repos, p.slug.clone())
             }
             None => {
                 let url = resolve_server(&d)?;
-                let token = util::host_port(&url).and_then(|hp| cfg.token_for(&hp));
-                (server::fetch_info(&url, token.as_deref())?.repos, url)
+                let ep = peers::endpoint_for_url(&cfg, &url).ok_or_else(|| anyhow!("invalid server {url}"))?;
+                (server::fetch_info(&ep)?.repos, url)
             }
         },
     };

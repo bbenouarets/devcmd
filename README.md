@@ -79,7 +79,15 @@ Danach ist es ganz normales git: `git pull`, `git push`, Branches, Tags … `dev
 - Die Repos eines Geräts liegen unter `~/.local/share/devcmd/repos`.
 - Falls Geräte sich nicht finden: UDP 5353 (mDNS) und TCP 9420 in der Firewall freigeben, oder beim Pairing `--host <ip>` angeben.
 
-> Hinweis: Der Datenverkehr ist unverschlüsselt (HTTP) – gedacht für vertrauenswürdige lokale Netze.
+### Verschlüsselung
+
+Alle Verbindungen zwischen Geräten laufen über TLS, auf demselben Port 9420.
+- **Eigenes Zertifikat:** Jedes Gerät erzeugt beim ersten Start ein eigenes Zertifikat (`tls-cert.der`/`tls-key.der` im Config-Ordner). `devcmd devices` zeigt dessen Fingerabdruck.
+- **Pinning:** Beim Pairing merkt sich jedes Gerät den Fingerabdruck des anderen. Danach wird nur noch genau dieses Zertifikat akzeptiert. Zeigt ein Gerät ein anderes Zertifikat, bricht devcmd mit einer Warnung ab: Dann hört jemand mit, oder devcmd wurde dort neu installiert (dann neu pairen).
+- **Pairing per PAKE:** Der 6-stellige Code geht nie über das Netz. Beide Seiten beweisen per SPAKE2, dass sie denselben Code kennen, und binden dabei die Zertifikate beider Geräte ein. Ein Angreifer im Netz kann den Code nicht mitlesen und nicht offline erraten. Er hat höchstens 5 Versuche.
+- **Git:** `git pull`/`git push` mit `devcmd://`-Remotes laufen über den lokalen devcmd-Dienst (`127.0.0.1`), der verschlüsselt zum anderen Gerät weiterleitet.
+- **Unverschlüsselt** nimmt devcmd nur Verbindungen vom eigenen Rechner an. Alle anderen bekommen `426 Upgrade Required`.
+- **Ältere Versionen:** Geräte, die vor der Verschlüsselung gepaart wurden, zeigt `devcmd devices` als „pair again" an. Beide Geräte brauchen die neue Version, dann einmal neu pairen.
 
 ## Obsidian-Sync (Vaults auf allen Geräten synchron)
 
@@ -218,7 +226,7 @@ devcmd forward --on nb-unix001 5432 8080:80   # localhost:5432 → Port 5432 dor
 - **`devcmd forward`** reicht nur an Dienste auf `localhost` des anderen Geräts weiter, nie weiter ins Netz. Container-Ports kannst du daher auf `127.0.0.1:…` veröffentlichen und trotzdem vom Mac aus nutzen.
 - **Ohne Hintergrunddienst:** `devcmd docker proxy <gerät>` stellt den Socket im Vordergrund bereit.
 
-> Achtung: Die Verbindung ist noch unverschlüsselt (HTTP im LAN). Gib Docker und Ports nur in vertrauenswürdigen Netzen frei.
+> Die Tunnel laufen verschlüsselt (TLS mit gepinntem Zertifikat, siehe [Verschlüsselung](#verschlüsselung)). Docker-Zugriff entspricht trotzdem Root-Rechten auf dem Gerät: Gib ihn nur für eigene Geräte frei.
 
 ## TUI
 
@@ -254,4 +262,4 @@ cargo clippy --all-targets
 DEVCMD_SNAPSHOT=/pfad/zum/repo DEVCMD_KEYS="2,3,?" cargo test render_tabs -- --ignored --nocapture
 ```
 
-Aufbau: `src/server.rs` (HTTP/CGI-Server), `src/discovery.rs` (mDNS), `src/peers.rs` (Pairing, gepaarte Geräte, `devcmd://`-Remotes), `src/build.rs` (Remote Builds), `src/tunnel.rs` (Remote Docker, Port-Forwarding), `src/sync/` (Vault-Sync: `mod.rs` Engine & Dienst, `merge.rs` automatische Konfliktlösung, `conflicts.rs` Konflikt-CLI, `service.rs` Hintergrunddienst), `src/notify.rs`, `src/git.rs` (git-CLI-Wrapper), `src/config.rs`, `src/tui/` (`app.rs` Zustand & Eingaben, `ui.rs` Rendering, `editor.rs`, `highlight.rs`, `theme.rs`).
+Aufbau: `src/server.rs` (HTTP/CGI-Server), `src/discovery.rs` (mDNS), `src/tls.rs` (Zertifikat, TLS-Front, Pinning), `src/peers.rs` (Pairing per SPAKE2, gepaarte Geräte, `devcmd://`-Remotes), `src/build.rs` (Remote Builds), `src/tunnel.rs` (Remote Docker, Port-Forwarding), `src/sync/` (Vault-Sync: `mod.rs` Engine & Dienst, `merge.rs` automatische Konfliktlösung, `conflicts.rs` Konflikt-CLI, `service.rs` Hintergrunddienst), `src/notify.rs`, `src/git.rs` (git-CLI-Wrapper), `src/config.rs`, `src/tui/` (`app.rs` Zustand & Eingaben, `ui.rs` Rendering, `editor.rs`, `highlight.rs`, `theme.rs`).

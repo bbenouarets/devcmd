@@ -18,7 +18,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use tiny_http::{Method, Request, Response};
 
 use crate::config::{Config, Peer};
+use crate::tls::{Endpoint, Stream};
 use crate::{peers, server, util};
 
 /// What a device lets its paired devices reach (part of `/api/info`).
@@ -245,32 +246,26 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
 
 /// An open tunnel: read what the target sends from `down`, write to `up`.
 pub struct Tunnel {
-    down: BufReader<TcpStream>,
-    up: TcpStream,
+    down: BufReader<Stream>,
+    up: Stream,
 }
 
-fn connect(host_port: &str) -> Result<TcpStream> {
-    let addr = host_port.to_socket_addrs()?.next().ok_or_else(|| anyhow!("cannot resolve {host_port}"))?;
-    let s = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).with_context(|| format!("cannot reach {host_port}"))?;
-    s.set_nodelay(true).ok();
-    Ok(s)
+fn auth_header(token: Option<&str>) -> String {
+    token.map(|t| format!("Authorization: Basic {}\r\n", base64::engine::general_purpose::STANDARD.encode(format!("devcmd:{t}")))).unwrap_or_default()
 }
 
-fn auth_header(token: &str) -> String {
-    format!("Authorization: Basic {}\r\n", base64::engine::general_purpose::STANDARD.encode(format!("devcmd:{token}")))
-}
-
-/// Opens a tunnel to `kind` (`docker`, `tcp&port=N`) on the device at `host_port`.
-pub fn open(host_port: &str, token: &str, query: &str) -> Result<Tunnel> {
-    let mut a = connect(host_port)?;
-    a.set_read_timeout(Some(Duration::from_secs(15)))?;
+/// Opens a tunnel to `kind` (`docker`, `tcp&port=N`) on the device at `ep`.
+pub fn open(ep: &Endpoint, query: &str) -> Result<Tunnel> {
+    let host_port = &ep.addr;
+    let (mut a, _) = crate::tls::connect(ep, Duration::from_secs(15))?;
     a.write_all(
         format!(
             "POST /api/tunnel/open?{query} HTTP/1.1\r\nHost: {host_port}\r\nUser-Agent: devcmd\r\n{}Content-Length: 0\r\nConnection: close\r\n\r\n",
-            auth_header(token)
+            auth_header(ep.token.as_deref())
         )
         .as_bytes(),
     )?;
+    a.flush()?;
     let mut down = BufReader::new(a);
     let mut line = String::new();
     down.read_line(&mut line)?;
@@ -301,27 +296,29 @@ pub fn open(host_port: &str, token: &str, query: &str) -> Result<Tunnel> {
     if id.is_empty() {
         bail!("invalid tunnel answer");
     }
-    down.get_ref().set_read_timeout(None)?;
+    down.get_ref().tcp().set_read_timeout(None)?;
 
-    let mut up = connect(host_port)?;
+    let (mut up, _) = crate::tls::connect(ep, Duration::from_secs(15))?;
+    up.tcp().set_write_timeout(None)?;
     up.write_all(
         format!(
             "POST /api/tunnel/up?id={id} HTTP/1.1\r\nHost: {host_port}\r\nUser-Agent: devcmd\r\n{}Connection: Upgrade\r\nUpgrade: devcmd-tunnel\r\n\r\n",
-            auth_header(token)
+            auth_header(ep.token.as_deref())
         )
         .as_bytes(),
     )?;
+    up.flush()?;
     Ok(Tunnel { down, up })
 }
 
 /// Joins a local connection with a tunnel until both sides are done.
 fn relay(local_read: Box<dyn Read + Send>, local_write: Box<dyn Write + Send>, shut_local: Box<dyn Fn(Shutdown) + Send>, t: Tunnel) {
     let Tunnel { down, up } = t;
-    let up_closer = up.try_clone().ok();
+    let up_closer = up.tcp().try_clone().ok();
     let upload = std::thread::spawn(move || {
         let mut up = up;
         let _ = pump(local_read, &mut up);
-        let _ = up.shutdown(Shutdown::Write);
+        up.close_write();
     });
     let _ = pump(down, local_write);
     // The remote side is done: end the local connection, which ends the upload.
@@ -350,13 +347,13 @@ fn relay_unix(local: std::os::unix::net::UnixStream, t: Tunnel) -> io::Result<()
 
 /// Current address and token of a paired device (read fresh: the service
 /// keeps addresses up to date).
-fn endpoint(slug: &str) -> Result<(String, String, String)> {
+fn endpoint(slug: &str) -> Result<Endpoint> {
     let cfg = Config::load()?;
     let p = cfg.peer(slug).ok_or_else(|| anyhow!("'{slug}' is not paired"))?;
     if p.addr.is_empty() {
         bail!("address of {} unknown – is it online?", p.name);
     }
-    Ok((p.addr.clone(), p.token.clone(), p.name.clone()))
+    Ok(peers::endpoint(&cfg, Some(p)))
 }
 
 /// The paired device to use: `on`, or the only online one that offers `what`.
@@ -365,8 +362,7 @@ fn pick(cfg: &mut Config, on: Option<&str>, what: &str, offers: fn(&Access) -> R
         if p.addr.is_empty() {
             bail!("address of {} unknown", p.name);
         }
-        let (url, token) = peers::api(cfg, Some(p));
-        let (status, body) = server::http("GET", &url, "/api/info", token.as_deref(), None, Duration::from_secs(3))?;
+        let (status, body) = server::http("GET", &peers::endpoint(cfg, Some(p)), "/api/info", None, Duration::from_secs(3))?;
         match status {
             200 => {
                 let info: server::ServerInfo = serde_json::from_str(&body)?;
@@ -454,7 +450,7 @@ pub fn forward(on: Option<String>, specs: Vec<String>) -> Result<()> {
             for conn in l.incoming().flatten() {
                 let slug = slug.clone();
                 std::thread::spawn(move || {
-                    let res = endpoint(&slug).and_then(|(addr, token, _)| open(&addr, &token, &format!("kind=tcp&port={remote}")));
+                    let res = endpoint(&slug).and_then(|ep| open(&ep, &format!("kind=tcp&port={remote}")));
                     match res {
                         Ok(t) => {
                             let _ = relay_tcp(conn, t);
@@ -534,7 +530,7 @@ impl DockerProxy {
                 let Ok(conn) = conn else { continue };
                 let slug = slug.clone();
                 std::thread::spawn(move || {
-                    match endpoint(&slug).and_then(|(addr, token, _)| open(&addr, &token, "kind=docker")) {
+                    match endpoint(&slug).and_then(|ep| open(&ep, "kind=docker")) {
                         Ok(t) => {
                             let _ = relay_unix(conn, t);
                         }

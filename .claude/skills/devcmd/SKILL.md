@@ -43,7 +43,7 @@ devcmd share [--to <device>] [--remote lan] [--name NAME]   # publish the curren
 devcmd repos [<device>]                                      # list repos of a device
 devcmd clone <device>/<repo> [dir]
 ```
-Remotes use `devcmd://<device>/<repo>.git`, not an IP. Linked repos include `peers.gitconfig` in the devcmd config dir, which maps those URLs to the device's current address and adds a credential helper. Because of that, plain `git pull` and `git push` work. Do not replace these remote URLs with IP addresses.
+Remotes use `devcmd://<device>/<repo>.git`, not an IP. Linked repos include `peers.gitconfig` in the devcmd config dir, which maps those URLs to `http://127.0.0.1:<port>/~peer/<device>/` and adds a credential helper. The local devcmd server forwards those requests over TLS to the device; commands like `clone`/`share --to` start a temporary server when the service is not running. Because of that, plain `git pull` and `git push` work. Do not replace these remote URLs with IP addresses.
 
 ### Vault and folder sync
 ```sh
@@ -88,7 +88,7 @@ devcmd forward [--on <device>] 5432 8080:80   # localhost:LOCAL -> that device's
 - **Bind mounts with plain `docker -v $(pwd):…`** refer to paths on the other device. For project files, use `devcmd compose`: it syncs the folder first, so relative bind mounts work. It needs `allow builds` on the other device. Ctrl-C on `compose up` stops the containers cleanly.
 - **Port forwarding** only reaches services on the other device's localhost, never further into the network. Publish container ports on `127.0.0.1:…` there and forward them here.
 - **Tunnel errors:** they show up as Docker errors that start with `devcmd:`, for example "does not share Docker", "no Docker engine is running there" or "not paired".
-- **Encryption:** traffic is not encrypted yet (HTTP on the LAN). Do not share Docker or ports on untrusted networks.
+- **Encryption:** all traffic between devices uses TLS on port 9420. Each device pins the certificate fingerprint of its peers at pairing; the pairing code is checked with SPAKE2 and never sent. A "presented a different certificate" error means interception or a reinstall on the other side: ask the user before pairing again. Devices shown as "paired before encryption – pair again" need the new version on both sides and a new `devcmd pair`.
 
 ### Service
 ```sh
@@ -126,7 +126,8 @@ Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] aut
 - **Simulating two devices:** give each its own `[server] port`, start each with `devcmd service run &`, then pair them with `--host 127.0.0.1:<port>`. `scripts/demo-sync.sh` does this for vault sync.
 - **Module map:**
   - `server.rs`: HTTP, git http-backend, `/api/*`
-  - `peers.rs`: pairing, `devcmd://`
+  - `tls.rs`: certificate, TLS front, pinned client connections
+  - `peers.rs`: SPAKE2 pairing, `devcmd://`
   - `build.rs`: remote builds
   - `tunnel.rs`: remote Docker and port forwarding (two-connection tunnel: `/api/tunnel/open` + `/api/tunnel/up`)
   - `discovery.rs`: mDNS

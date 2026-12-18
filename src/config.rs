@@ -144,6 +144,9 @@ pub struct Peer {
     pub grant: String,
     /// Last known `host:port`, kept up to date via mDNS.
     pub addr: String,
+    /// SHA-256 of the peer's TLS certificate, pinned at pairing. Empty for
+    /// devices paired before encryption (they have to pair again).
+    pub fp: String,
 }
 
 impl Default for ServerConfig {
