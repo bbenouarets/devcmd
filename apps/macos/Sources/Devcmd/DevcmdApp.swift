@@ -138,6 +138,7 @@ enum Snapshot {
         await store.refresh()
         let pages: [(String, Page)] = [("dashboard", .dashboard), ("device", .device("local")), ("build", .build), ("docker", .docker), ("sharing", .sharing), ("security", .security), ("schedules", .schedules), ("ports", .ports), ("vaults", .vaults)]
         for (name, page) in pages {
+            if name == "docker" { store.run("version", ["--version"], icon: "info.circle") }
             store.open(page)
             try? await Task.sleep(nanoseconds: 900_000_000)
             for appearance in [NSAppearance.Name.darkAqua, .aqua] {

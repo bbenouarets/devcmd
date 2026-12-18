@@ -83,6 +83,45 @@ struct StatusDot: View {
     }
 }
 
+/// A background for grouped content that works in light and dark mode.
+struct Surface: ViewModifier {
+    var hover = false
+    func body(content: Content) -> some View {
+        content
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: hover ? .tertiarySystemFill : .quaternarySystemFill)))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.5))
+    }
+}
+
+extension View {
+    func surface(hover: Bool = false) -> some View { modifier(Surface(hover: hover)) }
+}
+
+/// A circular capacity gauge with a label underneath, as in Activity Monitor widgets.
+struct RingGauge: View {
+    let label: String
+    let value: Double
+    let detail: String
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Gauge(value: min(1, max(0, value))) {
+                EmptyView()
+            } currentValueLabel: {
+                Text("\(Int((value * 100).rounded()))").font(.system(.callout, design: .rounded).weight(.semibold).monospacedDigit())
+            }
+            .gaugeStyle(.accessoryCircularCapacity)
+            .tint(value > 0.9 ? .red : value > 0.7 ? .orange : .accentColor)
+            .scaleEffect(0.9)
+            Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(detail).font(.caption.monospacedDigit()).foregroundStyle(.tertiary).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
 /// A compact linear meter.
 struct Meter: View {
     let label: String

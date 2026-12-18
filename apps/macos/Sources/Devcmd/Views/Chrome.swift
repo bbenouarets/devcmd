@@ -120,7 +120,7 @@ struct TerminalPanel: View {
                 .help("Open a shell in Terminal")
                 IconButton(symbol: "rectangle.bottomthird.inset.filled", help: "Hide (⇧⌘Y)") { withAnimation { store.panelOpen = false } }
             }
-            .font(.system(size: 12))
+            .font(.callout)
             .controlSize(.small)
             .padding(.horizontal, 10)
             .frame(height: 30)
@@ -166,7 +166,7 @@ struct SessionOutput: View {
                         } icon: {
                             Image(systemName: code == 0 ? "checkmark.circle.fill" : "xmark.octagon.fill")
                         }
-                        .font(.system(size: 11))
+                        .font(.subheadline)
                         .foregroundStyle(code == 0 ? .green : .red)
                         .padding(.top, 4)
                         .id(-1)

@@ -23,8 +23,8 @@ struct SharingView: View {
                     HStack(spacing: 10) {
                         Image(systemName: notes[share.kind]?.0 ?? "circle").foregroundStyle(share.on ? Theme.green : Theme.textFaint).frame(width: 20)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(share.kind.capitalized).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text)
-                            Text(notes[share.kind]?.1 ?? "").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                            Text(share.kind.capitalized).font(.headline).foregroundStyle(Theme.text)
+                            Text(notes[share.kind]?.1 ?? "").font(.callout).foregroundStyle(Theme.textDim)
                         }
                         Spacer()
                         Toggle("", isOn: Binding(get: { share.on }, set: { on in toggle(share.kind, on) }))
@@ -32,7 +32,7 @@ struct SharingView: View {
                     }
                     if share.on {
                         HStack(spacing: 6) {
-                            Text("Devices:").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                            Text("Devices:").font(.callout).foregroundStyle(Theme.textDim)
                             ForEach(store.peers) { p in
                                 let all = share.devices.isEmpty
                                 let on = all || share.devices.contains { $0.id == p.id }
@@ -43,25 +43,25 @@ struct SharingView: View {
                                         Image(systemName: on ? "checkmark.circle.fill" : "circle")
                                         Text(p.name)
                                     }
-                                    .font(.system(size: 11.5))
+                                    .font(.callout)
                                     .foregroundStyle(on ? Theme.text : Theme.textFaint)
                                     .padding(.horizontal, 8).padding(.vertical, 4)
                                     .background(Capsule().fill(on ? Theme.selection : Theme.chip))
                                 }
                                 .buttonStyle(.plain)
                             }
-                            if share.devices.isEmpty { Text("(all)").font(.system(size: 11)).foregroundStyle(Theme.textFaint) }
+                            if share.devices.isEmpty { Text("(all)").font(.subheadline).foregroundStyle(Theme.textFaint) }
                         }
                         if share.kind == "builds" {
                             HStack(spacing: 6) {
-                                Text("Projects:").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
-                                if share.projects.isEmpty { Text("all").font(.system(size: 11.5)).foregroundStyle(Theme.textFaint) }
+                                Text("Projects:").font(.callout).foregroundStyle(Theme.textDim)
+                                if share.projects.isEmpty { Text("all").font(.callout).foregroundStyle(Theme.textFaint) }
                                 ForEach(share.projects, id: \.self) { pr in
                                     HStack(spacing: 4) {
                                         Text(pr)
                                         Button { Task { await store.quick(["deny", "builds", "--project", pr]) } } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }.buttonStyle(.plain)
                                     }
-                                    .font(.system(size: 11.5)).foregroundStyle(Theme.text)
+                                    .font(.callout).foregroundStyle(Theme.text)
                                     .padding(.horizontal, 8).padding(.vertical, 4)
                                     .background(Capsule().fill(Theme.chip))
                                 }
@@ -119,7 +119,7 @@ struct SecurityView: View {
                 SectionHeader(title: "Pair a new device")
                 HStack(alignment: .top, spacing: 24) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Show a code here").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text)
+                        Text("Show a code here").font(.body.weight(.medium)).foregroundStyle(Theme.text)
                         if let c = shownCode, pairSession?.running == true {
                             Text(c).font(.system(size: 34, weight: .bold, design: .monospaced)).foregroundStyle(Theme.accent).textSelection(.enabled)
                             Text("On the other device: devcmd pair \(c.replacingOccurrences(of: " ", with: ""))").font(Theme.monoSmall).foregroundStyle(Theme.textDim)
@@ -129,13 +129,13 @@ struct SecurityView: View {
                         } else {
                             PillButton(title: "Show code", symbol: "number", prominent: true) { showCode() }
                             if let s = pairSession, let code = s.exitCode {
-                                Text(code == 0 ? (s.plain.last { $0.contains("Paired") } ?? "Paired") : (s.plain.last ?? "failed")).font(.system(size: 12)).foregroundStyle(code == 0 ? Theme.green : Theme.red)
+                                Text(code == 0 ? (s.plain.last { $0.contains("Paired") } ?? "Paired") : (s.plain.last ?? "failed")).font(.body).foregroundStyle(code == 0 ? Theme.green : Theme.red)
                             }
                         }
                     }
                     Divider().frame(height: 90)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Enter the code of the other device").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text)
+                        Text("Enter the code of the other device").font(.body.weight(.medium)).foregroundStyle(Theme.text)
                         HStack(spacing: 8) {
                             Field(placeholder: "483 120", text: $code, mono: true, width: 120)
                             Field(placeholder: "address (optional)", text: $host, mono: true, width: 180)
@@ -152,9 +152,9 @@ struct SecurityView: View {
                 HStack(spacing: 10) {
                     StatusDot(color: store.online(p.slug) ? Theme.green : Theme.textFaint)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(p.name).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
+                        Text(p.name).font(.body.weight(.medium)).foregroundStyle(Theme.text)
                         Text("\(p.addr.isEmpty ? "no address" : p.addr) · \(p.encrypted ? "certificate \(p.shortFingerprint)" : "paired before encryption")")
-                            .font(.system(size: 11)).foregroundStyle(p.encrypted ? Theme.textDim : Theme.yellow)
+                            .font(.subheadline).foregroundStyle(p.encrypted ? Theme.textDim : Theme.yellow)
                     }
                     Spacer()
                     PillButton(title: "Unpair", symbol: "minus.circle") {
@@ -169,7 +169,7 @@ struct SecurityView: View {
                     }
                 }
                 .padding(10)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.035)))
+                .surface()
             }
             Card {
                 SectionHeader(title: "This device's keys")
@@ -182,7 +182,7 @@ struct SecurityView: View {
                             store.run("rotate", ["rotate"], icon: "key.horizontal", refreshAfter: true)
                         }
                     }
-                    Text("Use it after revoking a device that may have had a copy of this device's config folder.").font(.system(size: 11.5)).foregroundStyle(Theme.textFaint)
+                    Text("Use it after revoking a device that may have had a copy of this device's config folder.").font(.callout).foregroundStyle(Theme.textFaint)
                 }
             }
             if let revoked = store.state?.revoked, !revoked.isEmpty {
@@ -190,8 +190,8 @@ struct SecurityView: View {
                 ForEach(revoked) { r in
                     HStack(spacing: 8) {
                         Image(systemName: "xmark.shield.fill").foregroundStyle(Theme.red)
-                        Text(r.name).font(.system(size: 12.5)).foregroundStyle(Theme.text)
-                        Text(relativeTime(r.at)).font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                        Text(r.name).font(.body).foregroundStyle(Theme.text)
+                        Text(relativeTime(r.at)).font(.subheadline).foregroundStyle(Theme.textFaint)
                         if !r.pending.isEmpty { Chip(text: "still to tell: \(r.pending.joined(separator: ", "))", color: Theme.yellow) }
                     }
                 }

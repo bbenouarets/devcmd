@@ -19,11 +19,11 @@ struct VaultsView: View {
                     HStack(spacing: 10) {
                         StatusDot(color: v.lastError != nil ? Theme.red : (v.conflicts.isEmpty ? Theme.green : Theme.yellow))
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(v.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-                            Text(v.path).font(.system(size: 11.5)).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.middle)
+                            Text(v.name).font(.title3.weight(.semibold)).foregroundStyle(Theme.text)
+                            Text(v.path).font(.callout).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.middle)
                         }
                         Spacer()
-                        Text(v.lastError ?? "synced \(relativeTime(v.lastSync))").font(.system(size: 11.5)).foregroundStyle(v.lastError == nil ? Theme.textDim : Theme.red).lineLimit(2)
+                        Text(v.lastError ?? "synced \(relativeTime(v.lastSync))").font(.callout).foregroundStyle(v.lastError == nil ? Theme.textDim : Theme.red).lineLimit(2)
                         PillButton(title: "Sync", symbol: "arrow.triangle.2.circlepath") { store.run("vault sync \(v.name)", ["vault", "sync", v.name], icon: "books.vertical", refreshAfter: true) }
                         PillButton(title: "Finder", symbol: "folder") { NSWorkspace.shared.open(URL(fileURLWithPath: v.path)) }
                         MenuButton {
@@ -40,10 +40,10 @@ struct VaultsView: View {
                         SectionHeader(title: "Conflicts", detail: "\(v.conflicts.count)")
                         ForEach(v.conflicts) { c in
                             HStack(spacing: 8) {
-                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.yellow).font(.system(size: 11))
+                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.yellow).font(.subheadline)
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(c.path).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text)
-                                    Text("\(c.reason) · in the vault: \(c.currentDevice) · set aside: \(c.otherDevice) · \(relativeTime(c.created))").font(.system(size: 11)).foregroundStyle(Theme.textDim)
+                                    Text(c.path).font(.body.weight(.medium)).foregroundStyle(Theme.text)
+                                    Text("\(c.reason) · in the vault: \(c.currentDevice) · set aside: \(c.otherDevice) · \(relativeTime(c.created))").font(.subheadline).foregroundStyle(Theme.textDim)
                                 }
                                 Spacer()
                                 PillButton(title: "Keep current") { resolve(c, "--current") }
@@ -60,7 +60,7 @@ struct VaultsView: View {
                     DevicePicker(selection: $from, label: "from", allowDefault: true)
                     PillButton(title: "Choose target folder…", symbol: "folder.badge.plus") { add(from: from) }
                 }
-                Text("Default device: devcmd finds the device that holds a vault with this folder's name.").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                Text("Default device: devcmd finds the device that holds a vault with this folder's name.").font(.subheadline).foregroundStyle(Theme.textFaint)
             }
         }
     }
@@ -91,15 +91,15 @@ struct MirrorsView: View {
             ForEach(mirrors) { m in
                 HStack(spacing: 10) {
                     Image(systemName: "externaldrive.fill").foregroundStyle(Theme.green)
-                    Text(m.repo ?? "all repositories").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
-                    Text("of \(m.deviceName)").font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                    Text(m.repo ?? "all repositories").font(.body.weight(.medium)).foregroundStyle(Theme.text)
+                    Text("of \(m.deviceName)").font(.body).foregroundStyle(Theme.textDim)
                     Spacer()
                     PillButton(title: "Remove", symbol: "minus.circle") {
                         Task { await store.quick(["mirror", "remove", m.device] + (m.repo.map { [$0] } ?? []), success: "Mirror removed (the copy stays)") }
                     }
                 }
                 .padding(10)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.035)))
+                .surface()
             }
             Card {
                 SectionHeader(title: "Add")
@@ -128,13 +128,13 @@ struct FilesView: View {
                 DevicePicker(selection: $to, label: "to", allowDefault: false)
                 VStack(spacing: 8) {
                     Image(systemName: "tray.and.arrow.up").font(.system(size: 30, weight: .light)).foregroundStyle(targeted ? Theme.accent : Theme.textFaint)
-                    Text("Drop files or folders here").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
-                    Text("They land in the other device's Downloads folder; nothing is overwritten.").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                    Text("Drop files or folders here").font(.body.weight(.medium)).foregroundStyle(Theme.text)
+                    Text("They land in the other device's Downloads folder; nothing is overwritten.").font(.callout).foregroundStyle(Theme.textDim)
                     PillButton(title: "Choose…", symbol: "folder") { send(pickPaths(prompt: "Send")) }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
-                .background(RoundedRectangle(cornerRadius: 12).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])).foregroundStyle(targeted ? Theme.accent : Color.white.opacity(0.15)))
+                .background(RoundedRectangle(cornerRadius: 12).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])).foregroundStyle(targeted ? Theme.accent : Color(nsColor: .separatorColor)))
                 .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
                     Task {
                         var urls: [URL] = []
@@ -192,9 +192,9 @@ struct SchedulesView: View {
                         Image(systemName: s.lastCode == nil ? "clock" : (s.lastCode == 0 ? "checkmark.circle.fill" : "xmark.circle.fill"))
                             .foregroundStyle(s.lastCode == nil ? Theme.textFaint : (s.lastCode == 0 ? Theme.green : Theme.red))
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(s.name).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text)
+                            Text(s.name).font(.headline).foregroundStyle(Theme.text)
                             Text("devcmd \(s.args.joined(separator: " "))").font(Theme.monoSmall).foregroundStyle(Theme.cyan)
-                            Text("every \(s.everyText)\(s.at.map { " at \($0)" } ?? "") · in \(s.dir) · last run \(relativeTime(s.lastRun))").font(.system(size: 11)).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.middle)
+                            Text("every \(s.everyText)\(s.at.map { " at \($0)" } ?? "") · in \(s.dir) · last run \(relativeTime(s.lastRun))").font(.subheadline).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.middle)
                         }
                         Spacer()
                         PillButton(title: "Run now", symbol: "play.fill") { store.run("schedule \(s.name)", ["schedule", "run", s.name], icon: "calendar", refreshAfter: true) }
@@ -224,7 +224,7 @@ struct SchedulesView: View {
                     Field(placeholder: "03:00", text: $at, mono: true, width: 80).disabled(!useAt)
                 }
                 FormRow(label: "Folder") {
-                    Text((dir ?? store.project)?.path ?? "choose a folder").font(.system(size: 12)).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.middle)
+                    Text((dir ?? store.project)?.path ?? "choose a folder").font(.body).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.middle)
                     PillButton(title: "Choose…", symbol: "folder") { dir = pickPaths(files: false, multiple: false).first }
                 }
                 HStack {
@@ -237,7 +237,7 @@ struct SchedulesView: View {
                     }
                 }
                 if store.state?.device.serviceInstalled == false {
-                    Text("Jobs run in the background service, which is not installed: devcmd service install").font(.system(size: 11)).foregroundStyle(Theme.yellow)
+                    Text("Jobs run in the background service, which is not installed: devcmd service install").font(.subheadline).foregroundStyle(Theme.yellow)
                 }
             }
         }
@@ -261,7 +261,7 @@ struct CleanView: View {
 
     var body: some View {
         PageScaffold(title: "Cleanup", subtitle: "build output, caches and old workspaces", symbol: "sparkles", tint: Theme.magenta) {
-            Toggle("Tool caches", isOn: $caches).toggleStyle(.checkbox).font(.system(size: 12))
+            Toggle("Tool caches", isOn: $caches).toggleStyle(.checkbox).font(.body)
             if scanning { ProgressView().controlSize(.small) }
             PillButton(title: "Scan", symbol: "magnifyingglass") { Task { await load() } }
         } content: {
@@ -269,8 +269,8 @@ struct CleanView: View {
                 let total = scan.entries.reduce(Int64(0)) { $0 + $1.size }
                 let sel = scan.entries.filter { selected.contains($0.id) }
                 HStack {
-                    Text("\(humanBytes(total)) in \(scan.entries.count) place(s)").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                    Text(scan.roots.joined(separator: ", ")).font(.system(size: 11)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.middle)
+                    Text("\(humanBytes(total)) in \(scan.entries.count) place(s)").font(.headline).foregroundStyle(Theme.text)
+                    Text(scan.roots.joined(separator: ", ")).font(.subheadline).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.middle)
                     Spacer()
                     PillButton(title: "Move \(sel.count) to Trash (\(humanBytes(sel.reduce(0) { $0 + $1.size })))", symbol: "trash", prominent: true, tint: Theme.red, disabled: sel.isEmpty) { delete(sel) }
                 }
@@ -281,9 +281,9 @@ struct CleanView: View {
                             Image(systemName: on ? "checkmark.square.fill" : "square").foregroundStyle(on ? Theme.accent : Theme.textFaint)
                             Text(humanBytes(e.size)).font(Theme.monoSmall).foregroundStyle(Theme.text).frame(width: 80, alignment: .trailing)
                             Chip(text: e.kind, color: Theme.magenta)
-                            Text(e.label).font(.system(size: 12.5)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+                            Text(e.label).font(.body).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
                             Spacer()
-                            if let a = e.age { Text("\(a) days").font(.system(size: 11)).foregroundStyle(a > 30 ? Theme.yellow : Theme.textFaint) }
+                            if let a = e.age { Text("\(a) days").font(.subheadline).foregroundStyle(a > 30 ? Theme.yellow : Theme.textFaint) }
                         }
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .contentShape(Rectangle())
@@ -291,7 +291,7 @@ struct CleanView: View {
                         Divider().overlay(Theme.separator)
                     }
                 }
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.03)))
+                .surface()
             } else if !scanning {
                 EmptyHint(symbol: "sparkles", title: "Scan for build output", detail: "target/, node_modules, .venv, build/, DerivedData and tool caches in your project folders.")
             }

@@ -17,7 +17,7 @@ struct DockerView: View {
         } content: {
             engines
             if let errors = list?.errors, !errors.isEmpty {
-                ForEach(errors, id: \.self) { Text($0).font(.system(size: 12)).foregroundStyle(Theme.yellow) }
+                ForEach(errors, id: \.self) { Text($0).font(.body).foregroundStyle(Theme.yellow) }
             }
             let groups = Dictionary(grouping: list?.containers ?? [], by: { "\($0.device)\u{1}\($0.project)" })
             ForEach(groups.keys.sorted(), id: \.self) { key in
@@ -36,12 +36,12 @@ struct DockerView: View {
     private var engines: some View {
         Card {
             SectionHeader(title: "Engines of other devices")
-            if store.peers.isEmpty { Text("No paired devices.").font(.system(size: 12)).foregroundStyle(Theme.textFaint) }
+            if store.peers.isEmpty { Text("No paired devices.").font(.body).foregroundStyle(Theme.textFaint) }
             ForEach(store.peers) { p in
                 let connected = store.state?.dockerConnected.contains(p.slug) ?? false
                 HStack(spacing: 8) {
                     StatusDot(color: connected ? Theme.green : Theme.textFaint, size: 6)
-                    Text(p.name).font(.system(size: 12.5)).foregroundStyle(Theme.text)
+                    Text(p.name).font(.body).foregroundStyle(Theme.text)
                     if connected { Text("docker --context \(p.slug)").font(Theme.monoSmall).foregroundStyle(Theme.textDim) }
                     Spacer()
                     if connected {
@@ -63,8 +63,8 @@ struct DockerView: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: first.project.isEmpty ? "cube" : "square.stack.3d.up").foregroundStyle(Theme.cyan)
-                Text(first.project.isEmpty ? "Containers" : first.project).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                Text(first.device).font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                Text(first.project.isEmpty ? "Containers" : first.project).font(.headline).foregroundStyle(Theme.text)
+                Text(first.device).font(.callout).foregroundStyle(Theme.textDim)
                 Spacer()
                 if !first.project.isEmpty {
                     PillButton(title: "Start", symbol: "play") { compose(first, ["start"]) }
@@ -82,8 +82,8 @@ struct DockerView: View {
                 HStack(spacing: 10) {
                     StatusDot(color: c.running ? Theme.green : Theme.textFaint, size: 7)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(c.name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text)
-                        Text("\(c.image) · \(c.status)").font(.system(size: 11)).foregroundStyle(Theme.textDim).lineLimit(1)
+                        Text(c.name).font(.body.weight(.medium)).foregroundStyle(Theme.text)
+                        Text("\(c.image) · \(c.status)").font(.subheadline).foregroundStyle(Theme.textDim).lineLimit(1)
                     }
                     Spacer()
                     if !c.ports.isEmpty { Text(c.ports).font(Theme.monoSmall).foregroundStyle(Theme.cyan).lineLimit(1).frame(maxWidth: 220, alignment: .trailing) }
@@ -116,14 +116,13 @@ struct DockerView: View {
                 .padding(.vertical, 7)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.035)))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.06)))
+        .surface()
     }
 
     private var compose: some View {
         Card {
             SectionHeader(title: "Compose with the project's files")
-            Text("devcmd compose sends the project to the device first, so relative bind mounts work there.").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+            Text("devcmd compose sends the project to the device first, so relative bind mounts work there.").font(.callout).foregroundStyle(Theme.textDim)
             HStack(spacing: 8) {
                 DevicePicker(selection: $composeOn)
                 Field(placeholder: "up -d", text: $composeArgs, mono: true, width: 200)
@@ -131,7 +130,7 @@ struct DockerView: View {
                     store.run("compose \(composeArgs)", ["compose"] + onArgs(composeOn) + shellWords(composeArgs), icon: "square.stack.3d.up")
                 }
             }
-            if store.project == nil { Text("Open a project first.").font(.system(size: 11)).foregroundStyle(Theme.textFaint) }
+            if store.project == nil { Text("Open a project first.").font(.subheadline).foregroundStyle(Theme.textFaint) }
         }
     }
 
@@ -221,7 +220,7 @@ struct DatabasesView: View {
                     }
                 }
                 Text("Credentials come from the container's environment (POSTGRES_USER, MYSQL_ROOT_PASSWORD, …). Containers on other devices need their Docker share.")
-                    .font(.system(size: 11.5)).foregroundStyle(Theme.textFaint)
+                    .font(.callout).foregroundStyle(Theme.textFaint)
             }
         }
         .task { list = try? await CLI.query("containers") }
@@ -259,20 +258,20 @@ struct PortsView: View {
 
     var body: some View {
         PageScaffold(title: "Ports", subtitle: "dev servers here and on other devices", symbol: "dot.radiowaves.left.and.right", tint: Theme.cyan) {
-            Toggle("All listeners", isOn: $showAll).toggleStyle(.checkbox).font(.system(size: 12))
+            Toggle("All listeners", isOn: $showAll).toggleStyle(.checkbox).font(.body)
             if loading { ProgressView().controlSize(.small) }
             PillButton(title: "Reload", symbol: "arrow.clockwise") { Task { await load() } }
         } content: {
             if let url = exposeURL, let s = exposeSession, s.running {
                 exposeCard(url, s)
             }
-            ForEach(list?.errors ?? [], id: \.self) { Text($0).font(.system(size: 12)).foregroundStyle(Theme.yellow) }
+            ForEach(list?.errors ?? [], id: \.self) { Text($0).font(.body).foregroundStyle(Theme.yellow) }
             let rows = (list?.ports ?? []).filter { showAll || $0.dev }
             let groups = Dictionary(grouping: rows, by: \.device)
             ForEach(groups.keys.sorted(), id: \.self) { dev in
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
-                        Text(dev).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                        Text(dev).font(.headline).foregroundStyle(Theme.text)
                         Spacer()
                         if let slug = groups[dev]?.first?.slug {
                             PillButton(title: "Auto-forward dev servers", symbol: "arrow.triangle.branch") {
@@ -286,8 +285,8 @@ struct PortsView: View {
                         HStack(spacing: 10) {
                             Text(verbatim: ":\(l.port)").font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.cyan).frame(width: 70, alignment: .leading)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(l.what).font(.system(size: 12.5)).foregroundStyle(Theme.text)
-                                if let d = l.dir { Text(d).font(.system(size: 11)).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.middle) }
+                                Text(l.what).font(.body).foregroundStyle(Theme.text)
+                                if let d = l.dir { Text(d).font(.subheadline).foregroundStyle(Theme.textFaint).lineLimit(1).truncationMode(.middle) }
                             }
                             Spacer()
                             if l.localOnly { Chip(text: "localhost only") }
@@ -310,8 +309,7 @@ struct PortsView: View {
                         .padding(.vertical, 7)
                     }
                 }
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.035)))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.06)))
+                .surface()
             }
             if rows.isEmpty && !loading {
                 EmptyHint(symbol: "antenna.radiowaves.left.and.right.slash", title: "No dev servers running", detail: "Vite, Next.js, Django, Rails, Docker containers … appear here as they start.")
@@ -328,9 +326,9 @@ struct PortsView: View {
                         .padding(8).background(RoundedRectangle(cornerRadius: 8).fill(.white))
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Reachable in the local network").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text("Reachable in the local network").font(.headline).foregroundStyle(Theme.text)
                     Text(url).font(.system(size: 15, weight: .medium, design: .monospaced)).foregroundStyle(Theme.cyan).textSelection(.enabled)
-                    Text("Scan it with your phone. Everyone in this network can open it until it ends.").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                    Text("Scan it with your phone. Everyone in this network can open it until it ends.").font(.callout).foregroundStyle(Theme.textDim)
                     PillButton(title: "End now", symbol: "stop.fill", tint: Theme.red) { s.stop() }
                 }
             }
@@ -393,10 +391,10 @@ struct LogsView: View {
                     }
                     .frame(maxWidth: 380)
                     Toggle("Follow", isOn: $follow).toggleStyle(.checkbox)
-                    Stepper("\(lines) lines", value: $lines, in: 50...5000, step: 50).font(.system(size: 12)).foregroundStyle(Theme.text)
+                    Stepper("\(lines) lines", value: $lines, in: 50...5000, step: 50).font(.body).foregroundStyle(Theme.text)
                     PillButton(title: "Show", symbol: "play.fill", prominent: true) { start() }
                 }
-                if let error { Text(error).font(.system(size: 12)).foregroundStyle(Theme.yellow) }
+                if let error { Text(error).font(.body).foregroundStyle(Theme.yellow) }
             }
             if let s = session {
                 InlineSession(session: s, height: 460)

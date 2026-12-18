@@ -117,20 +117,20 @@ struct DeviceView: View {
                 PillButton(title: "Reload", symbol: "arrow.clockwise") { Task { await loadRepos() } }
             }
             if let reposError {
-                Text(reposError).font(.system(size: 12)).foregroundStyle(Theme.yellow)
+                Text(reposError).font(.body).foregroundStyle(Theme.yellow)
             } else if repos.isEmpty && !loadingRepos {
-                Text(isLocal ? "No repositories shared yet – devcmd share in a project publishes it." : "No repositories on this device.").font(.system(size: 12)).foregroundStyle(Theme.textFaint)
+                Text(isLocal ? "No repositories shared yet – devcmd share in a project publishes it." : "No repositories on this device.").font(.body).foregroundStyle(Theme.textFaint)
             }
             VStack(spacing: 0) {
                 ForEach(repos) { r in
                     HStack(spacing: 10) {
                         Image(systemName: r.name.hasPrefix("vaults/") ? "books.vertical" : "shippingbox").foregroundStyle(Theme.yellow).frame(width: 18)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(r.shortName).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
-                            Text([r.head.map { "⎇ \($0)" }, r.lastCommit].compactMap { $0 }.joined(separator: "  ·  ")).font(.system(size: 11)).foregroundStyle(Theme.textDim).lineLimit(1)
+                            Text(r.shortName).font(.body.weight(.medium)).foregroundStyle(Theme.text)
+                            Text([r.head.map { "⎇ \($0)" }, r.lastCommit].compactMap { $0 }.joined(separator: "  ·  ")).font(.subheadline).foregroundStyle(Theme.textDim).lineLimit(1)
                         }
                         Spacer()
-                        Text(relativeTime(r.lastActivity)).font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                        Text(relativeTime(r.lastActivity)).font(.subheadline).foregroundStyle(Theme.textFaint)
                         if !isLocal {
                             PillButton(title: "Clone…", symbol: "arrow.down.doc") {
                                 if let dir = pickPaths(files: false, multiple: false, prompt: "Clone here").first {
@@ -145,7 +145,7 @@ struct DeviceView: View {
                     Divider().overlay(Theme.separator)
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.03)))
+            .surface()
         }
     }
 

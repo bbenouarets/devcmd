@@ -14,7 +14,7 @@ struct DevicePicker: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(label).font(.system(size: 12)).foregroundStyle(Theme.textDim)
+            Text(label).font(.body).foregroundStyle(Theme.textDim)
             Picker("", selection: $selection) {
                 if allowDefault { Text("Default device").tag("") }
                 if allowAuto { Text("Least busy (auto)").tag("auto") }
@@ -70,8 +70,8 @@ struct ProjectBanner: View {
         HStack(spacing: 12) {
             Image(systemName: "folder.fill").font(.system(size: 20)).foregroundStyle(Theme.blue)
             VStack(alignment: .leading, spacing: 2) {
-                Text(store.project?.lastPathComponent ?? "No project").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-                Text(store.project?.path ?? "Open the folder of a Go, Rust, C#, Swift, Node.js, Python or Java project").font(.system(size: 11.5)).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.middle)
+                Text(store.project?.lastPathComponent ?? "No project").font(.title3.weight(.semibold)).foregroundStyle(Theme.text)
+                Text(store.project?.path ?? "Open the folder of a Go, Rust, C#, Swift, Node.js, Python or Java project").font(.callout).foregroundStyle(Theme.textDim).lineLimit(1).truncationMode(.middle)
             }
             Spacer()
             if let info = store.projectInfo {
@@ -81,8 +81,7 @@ struct ProjectBanner: View {
             PillButton(title: store.project == nil ? "Open Project…" : "Change…", symbol: "folder") { store.chooseProject() }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.04)))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.06)))
+        .surface()
     }
 }
 
@@ -109,9 +108,9 @@ struct InlineSession: View {
             SessionOutput(session: session, font: Theme.monoSmall)
         }
         .frame(height: height)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.3)))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.06)))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .background(Theme.editorBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
     }
 }
 
@@ -137,7 +136,7 @@ struct FormRow<C: View>: View {
     @ViewBuilder var content: C
     var body: some View {
         HStack(spacing: 10) {
-            Text(label).font(.system(size: 12)).foregroundStyle(Theme.textDim).frame(width: 110, alignment: .trailing)
+            Text(label).font(.body).foregroundStyle(Theme.textDim).frame(width: 110, alignment: .trailing)
             content
             Spacer(minLength: 0)
         }
@@ -151,8 +150,8 @@ struct ToggleRow: View {
     var body: some View {
         Toggle(isOn: $on) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.system(size: 12.5)).foregroundStyle(Theme.text)
-                if let detail { Text(detail).font(.system(size: 11)).foregroundStyle(Theme.textFaint) }
+                Text(title).font(.body).foregroundStyle(Theme.text)
+                if let detail { Text(detail).font(.subheadline).foregroundStyle(Theme.textFaint) }
             }
         }
         .toggleStyle(.switch)

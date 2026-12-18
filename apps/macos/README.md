@@ -19,7 +19,7 @@ Needs macOS 14 and Xcode (or the Swift toolchain). devcmd is found in your login
 
 | Area | Contents |
 | --- | --- |
-| Sidebar | Source list with collapsible sections: devices (dashboard, this device, paired devices), the open project and its tools, services, sync, automation, security; filter field at the bottom |
+| Sidebar | Source list with collapsible sections: devices (dashboard, this device, paired devices), the open project and its tools, services, sync, automation, security; the folder button next to the window controls opens a project (⌘O) |
 | Toolbar | Run (⌘R) and Stop (⌘.), the project and the destination device (`--on`), an activity view with the last command's status |
 | Tabs | Every opened page stays as a tab with a jump bar (device › group › page) and its actions; ⌘1–⌘6 jump to the main pages |
 | Output area | One tab per command with live, coloured output; stop, run again, copy (⇧⌘Y shows and hides it) |

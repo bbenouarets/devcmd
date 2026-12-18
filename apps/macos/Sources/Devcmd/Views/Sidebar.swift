@@ -3,7 +3,6 @@ import SwiftUI
 /// The navigator: a native source list with collapsible sections.
 struct SidebarView: View {
     @EnvironmentObject var store: Store
-    @State private var filter = ""
     @AppStorage("sidebar.collapsed") private var collapsedRaw = ""
 
     var body: some View {
@@ -16,19 +15,6 @@ struct SidebarView: View {
                 }
             }
             section("Project") {
-                Button { store.chooseProject() } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(store.project?.lastPathComponent ?? "Open Project…")
-                            if let info = store.projectInfo {
-                                Text([info.lang, info.branch].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    } icon: {
-                        Image(systemName: "folder.fill").foregroundStyle(.blue)
-                    }
-                }
-                .buttonStyle(.plain)
                 row(.build)
                 row(.benchmarks)
                 row(.release)
@@ -57,20 +43,12 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 0) {
-                Divider()
-                HStack(spacing: 6) {
-                    if store.state?.device.serviceInstalled == false {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                            .help("The background service is not installed – devcmd service install")
-                    }
-                    TextField("Filter", text: $filter)
-                        .textFieldStyle(.roundedBorder)
-                        .controlSize(.small)
-                    if store.loading { ProgressView().controlSize(.small) }
+        .toolbar {
+            ToolbarItem {
+                Button { store.chooseProject() } label: {
+                    Label("Open Project", systemImage: "folder.badge.plus")
                 }
-                .padding(8)
+                .help(store.project.map { "Project: \($0.path) – open another (⌘O)" } ?? "Open a project (⌘O)")
             }
         }
     }
@@ -82,7 +60,7 @@ struct SidebarView: View {
     @ViewBuilder
     private func section<C: View>(_ title: String, @ViewBuilder content: () -> C) -> some View {
         Section(isExpanded: Binding(
-            get: { !filter.isEmpty || !collapsed.contains(title) },
+            get: { !collapsed.contains(title) },
             set: { open in
                 var c = collapsed
                 if open { c.remove(title) } else { c.insert(title) }
@@ -95,23 +73,17 @@ struct SidebarView: View {
         }
     }
 
-    private func matches(_ title: String) -> Bool {
-        filter.isEmpty || title.localizedCaseInsensitiveContains(filter)
-    }
-
     @ViewBuilder
     private func row(_ page: Page, badge: Int = 0) -> some View {
         let title = page.title(store)
-        if matches(title) {
-            Label(title, systemImage: page.symbol)
-                .badge(badge)
-                .tag(page)
-        }
+        Label(title, systemImage: page.symbol)
+            .badge(badge)
+            .tag(page)
     }
 
     @ViewBuilder
     private func deviceRow(_ page: Page, name: String, online: Bool, note: String?) -> some View {
-        if matches(name) {
+        Group {
             Label {
                 HStack {
                     Text(name)

@@ -10,24 +10,35 @@ struct ContentView: View {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 210, ideal: 250, max: 360)
         } detail: {
-            VSplitView {
-                VStack(spacing: 0) {
-                    TabBar()
-                    PageView(page: store.page)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .frame(minHeight: 260)
-                .layoutPriority(1)
-                if store.panelOpen {
-                    TerminalPanel()
-                        .frame(minHeight: store.sessions.isEmpty ? 31 : 110, idealHeight: 230,
-                               maxHeight: store.sessions.isEmpty ? 31 : .infinity)
+            Group {
+                if store.panelOpen && !store.sessions.isEmpty {
+                    VSplitView {
+                        editor.frame(minHeight: 260).layoutPriority(1)
+                        TerminalPanel().frame(minHeight: 110, idealHeight: 240, maxHeight: .infinity)
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        editor
+                        if store.panelOpen {
+                            Divider()
+                            TerminalPanel().frame(height: 31).clipped()
+                        }
+                    }
                 }
             }
             .overlay(alignment: .bottom) { notice }
         }
         .toolbar { MainToolbar() }
         .navigationTitle(store.project?.lastPathComponent ?? "devcmd")
+        .navigationSubtitle(store.projectInfo?.branch ?? store.state?.device.name ?? "")
+    }
+
+    private var editor: some View {
+        VStack(spacing: 0) {
+            TabBar()
+            PageView(page: store.page)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 
     @ViewBuilder private var notice: some View {
@@ -101,16 +112,19 @@ struct PageScaffold<Actions: View, Content: View>: View {
                 Spacer(minLength: 12)
                 actions.controlSize(.small)
             }
-            .font(.system(size: 12))
+            .font(.callout)
             .padding(.horizontal, 10)
             .frame(height: 28)
             .background(.bar)
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) { content }
-                    .padding(20)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 18) { content }
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 22)
+                    .frame(maxWidth: 1120, alignment: .leading)
+                    .frame(maxWidth: .infinity)
             }
+            .background(Color(nsColor: .windowBackgroundColor))
         }
     }
 }
@@ -137,6 +151,7 @@ struct MainToolbar: ToolbarContent {
                     Label(store.project?.lastPathComponent ?? "No Project", systemImage: "folder")
                 }
                 .labelStyle(.titleAndIcon)
+                .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
                 Image(systemName: "chevron.compact.right").foregroundStyle(.tertiary).padding(.horizontal, 2)
@@ -155,6 +170,7 @@ struct MainToolbar: ToolbarContent {
                     Label(destinationName, systemImage: destinationSymbol)
                 }
                 .labelStyle(.titleAndIcon)
+                .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
                 ActivityView().padding(.leading, 10)
@@ -197,16 +213,20 @@ struct ActivityView: View {
             if let s = store.activeSessionObject {
                 SessionStatus(session: s)
             } else {
-                Text(store.state?.device.name ?? "devcmd").fontWeight(.medium)
-                Text("|").foregroundStyle(.tertiary)
-                let online = store.overview.filter { !$0.isLocal && $0.online }.count
-                Text("\(online) of \(store.peers.count) devices online").foregroundStyle(.secondary)
+                if store.state?.device.serviceInstalled == false {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text("Background service not installed").foregroundStyle(.secondary)
+                } else {
+                    Text(store.state?.device.name ?? "devcmd").fontWeight(.medium)
+                    Text("Ready").foregroundStyle(.secondary)
+                }
             }
         }
-        .font(.system(size: 12))
+        .font(.callout)
         .lineLimit(1)
         .padding(.horizontal, 12)
-        .frame(minWidth: 280, maxWidth: 440, minHeight: 22)
+        .frame(minWidth: 300, maxWidth: 460, minHeight: 24)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color(nsColor: .quaternarySystemFill)))
     }
 }
 

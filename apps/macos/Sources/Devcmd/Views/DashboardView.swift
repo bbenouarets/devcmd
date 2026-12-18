@@ -19,8 +19,8 @@ struct DashboardView: View {
             }
             if store.peers.isEmpty, store.state != nil {
                 Card {
-                    Text("No paired devices yet").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                    Text("Pair another computer to share repositories, build there, use its Docker engine and more.").font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                    Text("No paired devices yet").font(.headline).foregroundStyle(Theme.text)
+                    Text("Pair another computer to share repositories, build there, use its Docker engine and more.").font(.body).foregroundStyle(Theme.textDim)
                     PillButton(title: "Pair a device", symbol: "plus", prominent: true) { store.open(.security) }
                 }
             }
@@ -40,21 +40,23 @@ struct DeviceCard: View {
                     .font(.system(size: 18)).foregroundStyle(o.online ? Theme.blue : Theme.textFaint)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
-                        Text(o.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                        Text(o.name).font(.title3.weight(.semibold)).foregroundStyle(Theme.text)
                         if o.isLocal { Chip(text: "this device") }
                     }
                     Text([o.platform, o.version.isEmpty ? nil : "devcmd \(o.version)"].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.system(size: 11)).foregroundStyle(Theme.textDim)
+                        .font(.subheadline).foregroundStyle(Theme.textDim)
                 }
                 Spacer()
                 StatusDot(color: o.online ? Theme.green : Theme.textFaint)
             }
             if let s = o.stats {
-                HStack(spacing: 14) {
-                    Meter(label: "CPU", value: s.cpuShare, detail: "\(Int(s.cpuShare * 100))% ×\(s.cpus)")
-                    Meter(label: "MEM", value: s.memShare, detail: "\(humanBytes(s.memUsed))")
-                    Meter(label: "DISK", value: s.diskShare, detail: "\(humanBytes(s.diskFree)) free")
+                HStack(spacing: 8) {
+                    RingGauge(label: "CPU", value: s.cpuShare, detail: "\(s.cpus) cores")
+                    RingGauge(label: "Memory", value: s.memShare, detail: humanBytes(s.memUsed))
+                    RingGauge(label: "Disk", value: s.diskShare, detail: "\(humanBytes(s.diskFree)) free")
                 }
+                .frame(maxWidth: 440)
+                .padding(.vertical, 4)
                 HStack(spacing: 6) {
                     if let b = s.battery {
                         Chip(text: s.onBattery ? "\(b)% on battery" : "\(b)%", color: s.onBattery ? Theme.yellow : Theme.green, symbol: s.onBattery ? "battery.50" : "bolt.fill")
@@ -64,28 +66,28 @@ struct DeviceCard: View {
                     if o.acceptsBuilds { Chip(text: "builds", color: Theme.blue, symbol: "hammer") }
                 }
             } else if let e = o.error {
-                Text(e).font(.system(size: 12)).foregroundStyle(Theme.textFaint)
+                Text(e).font(.body).foregroundStyle(Theme.textFaint)
             }
             if let c = o.containers, !c.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("CONTAINERS · \(c.filter { $0.b == "running" }.count)/\(c.count) running").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                    Text("Containers · \(c.filter { $0.b == "running" }.count)/\(c.count) running").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     FlowChips(items: c.prefix(8).map { ($0.a, $0.b == "running" ? Theme.green : Theme.textFaint) })
                 }
             }
             if let d = o.devServers, !d.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("DEV SERVERS").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                    Text("Dev Servers").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     FlowChips(items: d.prefix(8).map { (":\($0.a) \($0.b)", Theme.cyan) })
                 }
             }
             if !o.vaults.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("VAULTS").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                    Text("Vaults").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     ForEach(o.vaults, id: \.name) { v in
                         HStack(spacing: 6) {
                             StatusDot(color: v.error != nil ? Theme.red : (v.conflicts > 0 ? Theme.yellow : Theme.green), size: 6)
-                            Text(v.name).font(.system(size: 12)).foregroundStyle(Theme.text)
-                            Text(v.error ?? "synced \(relativeTime(v.lastSync))").font(.system(size: 11)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                            Text(v.name).font(.body).foregroundStyle(Theme.text)
+                            Text(v.error ?? "synced \(relativeTime(v.lastSync))").font(.subheadline).foregroundStyle(Theme.textFaint).lineLimit(1)
                             if v.conflicts > 0 { Chip(text: "\(v.conflicts) conflict(s)", color: Theme.yellow) }
                         }
                     }
@@ -101,9 +103,8 @@ struct DeviceCard: View {
                 }
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(hover ? 0.06 : 0.04)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.07)))
+        .padding(16)
+        .surface(hover: hover)
         .onHover { hover = $0 }
     }
 }

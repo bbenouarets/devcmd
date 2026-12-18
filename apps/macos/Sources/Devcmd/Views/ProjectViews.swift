@@ -22,7 +22,7 @@ struct BuildView: View {
                     Field(placeholder: "extra arguments, e.g. -v ./pkg/...", text: $extra, mono: true)
                 }
                 Text(on == "all" ? "Runs on every build device at once; laptops on battery are left out." : on == "auto" ? "Picks the least busy build device (load, memory, running jobs, battery)." : "Without a choice: the only device that accepts builds.")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                    .font(.subheadline).foregroundStyle(Theme.textFaint)
             }
             Card {
                 SectionHeader(title: "Run")
@@ -47,7 +47,7 @@ struct BuildView: View {
             Card {
                 SectionHeader(title: "Debugging")
                 Text("Starts the program under its debugger there (dlv, debugpy, node --inspect, gdbserver/lldb, JDWP) and forwards the port here.")
-                    .font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                    .font(.callout).foregroundStyle(Theme.textDim)
                 HStack(spacing: 8) {
                     Toggle("Add VS Code attach configuration", isOn: $debugVSCode).toggleStyle(.checkbox)
                     PillButton(title: "Debug", symbol: "ladybug") {
@@ -105,7 +105,7 @@ struct BenchView: View {
                 HStack(spacing: 8) {
                     Field(placeholder: timeMode ? "command, e.g. ./scripts/import.sh big.csv" : "arguments for the benchmark tool", text: $args, mono: true)
                     if timeMode {
-                        Stepper("\(runs) runs", value: $runs, in: 1...20).font(.system(size: 12)).foregroundStyle(Theme.text)
+                        Stepper("\(runs) runs", value: $runs, in: 1...20).font(.body).foregroundStyle(Theme.text)
                     }
                     PillButton(title: "Compare", symbol: "chart.bar.xaxis", prominent: true) {
                         var a = ["bench"]
@@ -119,7 +119,7 @@ struct BenchView: View {
                 }
             }
             Text("The comparison table appears in the terminal panel; the fastest device is green, the others show the factor.")
-                .font(.system(size: 11.5)).foregroundStyle(Theme.textFaint)
+                .font(.callout).foregroundStyle(Theme.textFaint)
         }
     }
 }
@@ -144,7 +144,7 @@ struct DeviceChecklist: View {
                         if !o.acceptsBuilds { Text("no builds").foregroundStyle(Theme.yellow) }
                         if !o.online { Text("offline").foregroundStyle(Theme.textFaint) }
                     }
-                    .font(.system(size: 12))
+                    .font(.body)
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(Capsule().fill(on ? Theme.selection : Theme.chip))
                 }
@@ -172,10 +172,10 @@ struct ReleaseView: View {
                     HStack(spacing: 8) {
                         Image(systemName: p.contains("macos") ? "applelogo" : "server.rack").foregroundStyle(Theme.textDim).frame(width: 16)
                         Text(p).font(Theme.mono).foregroundStyle(Theme.text)
-                        Text(platforms[p]!.map(\.name).joined(separator: ", ")).font(.system(size: 11.5)).foregroundStyle(Theme.textFaint)
+                        Text(platforms[p]!.map(\.name).joined(separator: ", ")).font(.callout).foregroundStyle(Theme.textFaint)
                     }
                 }
-                Text("Only some devices:").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                Text("Only some devices:").font(.callout).foregroundStyle(Theme.textDim)
                 DeviceChecklist(selection: $devices)
             }
             Card {
@@ -219,7 +219,7 @@ struct ProfileView: View {
             Card {
                 HStack(spacing: 14) {
                     DevicePicker(selection: $on, buildDevicesOnly: true)
-                    Stepper("stop after \(seconds) s", value: $seconds, in: 5...600, step: 5).font(.system(size: 12)).foregroundStyle(Theme.text)
+                    Stepper("stop after \(seconds) s", value: $seconds, in: 5...600, step: 5).font(.body).foregroundStyle(Theme.text)
                 }
                 Field(placeholder: "program arguments (Python/Node: the script)", text: $args, mono: true)
                 HStack {
@@ -234,7 +234,7 @@ struct ProfileView: View {
                     }
                 }
                 Text("Rust, Go and Swift: perf (Linux, flamegraph SVG) or Instruments (macOS, .trace). Python: py-spy flamegraph or cProfile. Node.js: .cpuprofile for Chrome DevTools.")
-                    .font(.system(size: 11.5)).foregroundStyle(Theme.textFaint)
+                    .font(.callout).foregroundStyle(Theme.textFaint)
             }
         }
     }
@@ -252,7 +252,7 @@ struct DevContainerView: View {
             ProjectBanner()
             if store.projectInfo?.devcontainer == false {
                 Card {
-                    Label("This project has no .devcontainer/devcontainer.json", systemImage: "info.circle").font(.system(size: 12)).foregroundStyle(Theme.yellow)
+                    Label("This project has no .devcontainer/devcontainer.json", systemImage: "info.circle").font(.body).foregroundStyle(Theme.yellow)
                 }
             }
             Card {
@@ -297,15 +297,15 @@ struct HandoffView: View {
             }
             SectionHeader(title: "Waiting here", detail: "\(store.state?.handoffs.count ?? 0)")
             if store.state?.handoffs.isEmpty ?? true {
-                Text("No handoffs waiting. On the other device: devcmd handoff \(store.state?.device.slug ?? "<this device>")").font(.system(size: 12)).foregroundStyle(Theme.textFaint)
+                Text("No handoffs waiting. On the other device: devcmd handoff \(store.state?.device.slug ?? "<this device>")").font(.body).foregroundStyle(Theme.textFaint)
             }
             ForEach(store.state?.handoffs ?? []) { h in
                 Card {
                     HStack {
                         Image(systemName: "tray.and.arrow.down").foregroundStyle(Theme.yellow)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(h.shortRepo).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                            Text("\(h.branch ?? "detached") · from \(h.fromName) · \(h.files) changed file(s) · \(relativeTime(h.time))").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                            Text(h.shortRepo).font(.headline).foregroundStyle(Theme.text)
+                            Text("\(h.branch ?? "detached") · from \(h.fromName) · \(h.files) changed file(s) · \(relativeTime(h.time))").font(.callout).foregroundStyle(Theme.textDim)
                         }
                         Spacer()
                         PillButton(title: "Pick up in project", symbol: "arrow.down.circle") {
