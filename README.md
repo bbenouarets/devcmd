@@ -25,7 +25,7 @@ devcmd verbindet deine Rechner – etwa MacBook und Linux-Workstation – direkt
 
 ## Funktionen
 
-| | |
+| Funktion | Beschreibung |
 | --- | --- |
 | 🔗 **Git zwischen Geräten** | Repositories teilen, klonen, pushen – mit festen `devcmd://gerät/repo`-Remotes statt IP-Adressen. [Mehr](docs/git.md) |
 | 📝 **Vault-Sync** | Obsidian-Vaults und Ordner auf allen Geräten synchron, mit Historie und automatischer Konfliktlösung. [Mehr](docs/vault-sync.md) |
@@ -80,7 +80,7 @@ Der Skill erklärt Befehle und Sicherheitsregeln – etwa keine Freigaben ohne Z
 
 ## Dokumentation
 
-| | |
+| Thema | Inhalt |
 | --- | --- |
 | [Installation](docs/installation.md) | Installieren, aktualisieren, Hintergrunddienst, Firewall |
 | [Geräte & Pairing](docs/pairing.md) | Verknüpfen, anzeigen, entkoppeln |
