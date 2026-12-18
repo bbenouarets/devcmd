@@ -29,7 +29,7 @@ devcmd remote --on workstation -- 'make all && ./check.sh'   # any command
 | --- | --- |
 | `--on <device>` | Choose the build device. Without it: the only reachable device that accepts builds and has the toolchain |
 | `--on all` | Every device that can run it, in parallel – see below (laptops on battery are left out unless all are) |
-| `--on auto` | The least busy device – load, memory, running jobs; battery only as a last resort ([more](overview.md#battery-awareness-and---on-auto)) |
+| `--on auto` | The least busy device – CPU, memory, running jobs, free disk space, thermal throttling; battery only as a last resort ([more](overview.md#battery-awareness-and---on-auto)) |
 | `--split` | `test` only: divide the tests between the devices ([more](dev-tools.md#distributed-test-runs)) |
 | `-r`, `--release` | Release build |
 | `--lang <lang>` | Force the language: `go`, `rust`, `csharp`, `swift`, `xcode`, `node`, `python`, `java` |

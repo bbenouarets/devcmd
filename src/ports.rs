@@ -52,7 +52,7 @@ fn sockets() -> Vec<(u16, bool, Option<u32>, String)> {
     let mut out = Vec::new();
     if cfg!(target_os = "macos") {
         // p<pid> c<command> n<address>
-        let text = output("lsof", &["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]).unwrap_or_default();
+        let text = output("lsof", &["-b", "-w", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]).unwrap_or_default();
         let (mut pid, mut cmd) = (None, String::new());
         for line in text.lines() {
             match line.split_at_checked(1) {
@@ -93,7 +93,7 @@ fn cwd(pid: u32) -> Option<PathBuf> {
     if cfg!(target_os = "linux") {
         std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
     } else {
-        let text = output("lsof", &["-a", "-p", &pid.to_string(), "-d", "cwd", "-Fn"])?;
+        let text = output("lsof", &["-b", "-w", "-a", "-p", &pid.to_string(), "-d", "cwd", "-Fn"])?;
         text.lines().find_map(|l| l.strip_prefix('n')).map(PathBuf::from)
     }
 }

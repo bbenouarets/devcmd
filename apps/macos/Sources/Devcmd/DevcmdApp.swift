@@ -5,9 +5,10 @@ import SwiftUI
 struct DevcmdApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var store = Store()
+    @AppStorage("menuBar") private var menuBar = true
 
     var body: some Scene {
-        WindowGroup("devcmd") {
+        WindowGroup("devcmd", id: "main") {
             ContentView()
                 .environmentObject(store)
                 .frame(minWidth: 980, minHeight: 620)
@@ -45,6 +46,10 @@ struct DevcmdApp: App {
         Settings {
             SettingsView().environmentObject(store)
         }
+        MenuBarExtra("devcmd", systemImage: "point.3.connected.trianglepath.dotted", isInserted: $menuBar) {
+            MenuBarView().environmentObject(store)
+        }
+        .menuBarExtraStyle(.window)
     }
 }
 
@@ -66,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await Snapshot.run(dir: CommandLine.arguments[i + 1]) }
             return
         }
+        Notifier.shared.setUp()
         if CommandLine.arguments.contains("--selftest") {
             Task { await SelfTest.run() }
             return
@@ -75,12 +81,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !snapshotMode && !CommandLine.arguments.contains("--selftest") }
+    /// With the menu bar extra, closing the window keeps devcmd running there.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !snapshotMode && !CommandLine.arguments.contains("--selftest") && !(UserDefaults.standard.object(forKey: "menuBar") as? Bool ?? true)
+    }
 }
 
 struct SettingsView: View {
     @EnvironmentObject var store: Store
     @AppStorage("devcmdPath") private var path = ""
+    @AppStorage("menuBar") private var menuBar = true
+    @AppStorage("notify") private var notify = true
 
     var body: some View {
         Form {
@@ -91,6 +102,19 @@ struct SettingsView: View {
                     LabeledContent("In use", value: exe.path)
                 } else {
                     Text("devcmd was not found.").foregroundStyle(.red)
+                }
+            }
+            Section("App") {
+                Toggle("Show devcmd in the menu bar", isOn: $menuBar)
+                Toggle("Notifications (finished builds, devices going offline)", isOn: $notify)
+                if let u = store.update {
+                    LabeledContent("devcmd") {
+                        if u.available {
+                            Button("Update to \(u.latest ?? "")") { store.installUpdate() }.disabled(store.updating)
+                        } else {
+                            Text("\(u.current) – up to date").foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
             Section("Background Service") {
@@ -114,7 +138,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 520, height: 400)
+        .frame(width: 540, height: 520)
         .onChange(of: path) { _, _ in Task { await store.refresh() } }
     }
 }

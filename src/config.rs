@@ -221,6 +221,9 @@ pub struct CleanConfig {
     /// Warn when less than this much disk space is free, in GB (default 10; 0: never).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warn_free_gb: Option<u32>,
+    /// Also clear tool caches when the disk runs low (`devcmd clean --auto on --caches`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub caches: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

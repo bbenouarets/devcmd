@@ -1333,6 +1333,38 @@ pub fn prune_workspaces(client: Option<&str>, max_age: Option<Duration>) -> (usi
 }
 
 /// The service removes workspaces nobody used for `[build] keep_days`.
+/// Removes the least recently used build workspaces of other devices until
+/// `min_free` bytes are free again (or none is left that is not in use).
+pub fn prune_for_space(min_free: u64) -> (usize, u64) {
+    let mut all: Vec<(std::time::SystemTime, String, PathBuf)> = Vec::new();
+    for c in fs::read_dir(builds_dir()).into_iter().flatten().flatten() {
+        let cname = c.file_name().to_string_lossy().to_string();
+        for e in fs::read_dir(c.path()).into_iter().flatten().flatten() {
+            let ws = e.path();
+            let used = fs::metadata(ws.join(".used")).or_else(|_| fs::metadata(&ws)).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+            all.push((used, format!("{cname}/{}", e.file_name().to_string_lossy()), ws));
+        }
+    }
+    all.sort_by_key(|(t, _, _)| *t);
+    let (mut count, mut bytes) = (0, 0);
+    for (_, key, ws) in all {
+        if crate::sysinfo::stats().disk_free >= min_free {
+            break;
+        }
+        // Not while a build uses it; at least an hour unused.
+        if fs::metadata(ws.join(".used")).or_else(|_| fs::metadata(&ws)).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a < Duration::from_secs(3600)) {
+            continue;
+        }
+        let Some(_busy) = Busy::take(key) else { continue };
+        let size = dir_size(&ws);
+        if fs::remove_dir_all(&ws).is_ok() {
+            count += 1;
+            bytes += size;
+        }
+    }
+    (count, bytes)
+}
+
 pub fn prune_loop(log: fn(String)) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(120));
@@ -1618,14 +1650,25 @@ fn fetch_build_info(http: &Http) -> Result<BuildInfo> {
 }
 
 /// How busy a device is for `--on auto`: lower is better. Devices on
-/// battery come last.
+/// battery or almost out of disk space come last; throttled laptops late.
 fn busyness(st: Option<&crate::sysinfo::Stats>) -> f64 {
     match st {
         None => 0.75,
         Some(st) => {
             let mem = if st.mem_total > 0 { st.mem_used() as f64 / st.mem_total as f64 } else { 0.5 };
             // Many cores make the same load lighter; running jobs weigh in.
-            st.cpu_share() + 0.5 * mem + 0.5 * st.jobs as f64 - 0.01 * (st.cpus as f64).min(32.0) + if st.on_battery { 10.0 } else { 0.0 }
+            let mut score = st.cpu_share() + 0.5 * mem + 0.5 * st.jobs as f64 - 0.01 * (st.cpus as f64).min(32.0);
+            if st.on_battery {
+                score += 10.0;
+            }
+            if st.throttled {
+                score += 1.0;
+            }
+            // A build workspace needs room: below 5 GB the device is a last resort.
+            if st.disk_total > 0 && st.disk_free < 5 * 1024 * 1024 * 1024 {
+                score += 5.0;
+            }
+            score
         }
     }
 }

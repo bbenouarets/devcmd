@@ -30,6 +30,8 @@ pub struct Stats {
     pub on_battery: bool,
     /// Remote builds, tests and commands running for other devices.
     pub jobs: u32,
+    /// The CPU is slowed down because it runs hot.
+    pub throttled: bool,
 }
 
 impl Stats {
@@ -102,9 +104,20 @@ pub fn stats() -> Stats {
         }
     }
     s.cpu = cpu_usage();
+    s.throttled = throttled();
     (s.battery, s.on_battery) = battery();
     s.jobs = crate::build::running_jobs() as u32;
     s
+}
+
+/// Whether the CPU runs slower because of heat: `pmset -g therm` reports a
+/// CPU speed limit below 100 (macOS). Linux has no reliable signal – thermal
+/// throttle counters of many laptops rise all the time, even when idle.
+fn throttled() -> bool {
+    cfg!(target_os = "macos")
+        && output("pmset", &["-g", "therm"]).is_some_and(|o| {
+            o.lines().filter_map(|l| l.split_once("CPU_Speed_Limit")).filter_map(|(_, r)| r.trim_start_matches([' ', '=']).trim().parse::<u32>().ok()).any(|v| v < 100)
+        })
 }
 
 /// (busy, total) CPU ticks since boot, all cores together.

@@ -309,13 +309,22 @@ struct CleanView: View {
                 }
                 ToggleRow(title: "Clean up automatically", detail: "Projects untouched for \(store.state?.clean.olderThanDays ?? 30) days in \((store.state?.clean.paths ?? []).joined(separator: ", ").isEmpty ? "the scanned folders" : (store.state?.clean.paths ?? []).joined(separator: ", "))", on: Binding(
                     get: { store.state?.clean.auto ?? false },
-                    set: { on in
-                        let roots = store.state?.clean.paths.isEmpty == false ? store.state!.clean.paths : (scan?.roots ?? [])
-                        Task { await store.quick(["clean", "--auto", on ? "on" : "off"] + (on ? roots : []), success: on ? "Automatic cleanup on" : "Automatic cleanup off") }
-                    }
+                    set: { on in setAuto(on, caches: on && (store.state?.clean.caches ?? false)) }
+                ))
+                ToggleRow(title: "Clear tool caches when the disk runs low", detail: "Xcode DerivedData and device support, simulators, npm/yarn/pnpm, pip, Gradle, Maven, Cargo, Homebrew, Docker build cache – below \(store.state?.clean.warnFreeGb ?? 10) GB free", on: Binding(
+                    get: { (store.state?.clean.auto ?? false) && (store.state?.clean.caches ?? false) },
+                    set: { on in setAuto(on || (store.state?.clean.auto ?? false), caches: on) }
                 ))
             }
         }
+    }
+
+    /// `clean --auto on|off [folder] [--caches]`; the CLI keeps folders it already knows.
+    private func setAuto(_ on: Bool, caches: Bool) {
+        var args = ["clean", "--auto", on ? "on" : "off"]
+        if on, store.state?.clean.paths.isEmpty != false, let root = scan?.roots.first { args.append(root) }
+        if on && caches { args.append("--caches") }
+        Task { await store.quick(args, success: on ? "Automatic cleanup on" : "Automatic cleanup off") }
     }
 
     private func load() async {

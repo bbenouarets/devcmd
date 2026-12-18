@@ -375,7 +375,7 @@ pub fn clean_roots(cfg: &Config, cwd: &Path) -> Vec<PathBuf> {
         return cfg.clean.paths.clone();
     }
     let home = dirs::home_dir().unwrap_or_default();
-    let found: Vec<PathBuf> = ["Projects", "projects", "code", "Code", "src", "dev", "Developer", "workspace", "repos", "git"].iter().map(|d| home.join(d)).filter(|p| p.is_dir()).collect();
+    let found: Vec<PathBuf> = ["Projects", "projects", "code", "Code", "src", "dev", "Developer", "workspace", "Workspace", "repos", "git", "GitHub", "github", "Sites", "work", "Work"].iter().map(|d| home.join(d)).filter(|p| p.is_dir()).collect();
     if found.is_empty() { vec![cwd.to_path_buf()] } else { found }
 }
 

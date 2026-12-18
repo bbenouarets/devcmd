@@ -23,7 +23,7 @@ pub struct Opts {
     pub dry_run: bool,
     /// Also this device's build workspaces on paired devices.
     pub remote: bool,
-    /// Also tool caches (Go, Xcode, npm, pip, Gradle, Cargo, Docker build cache).
+    /// Also tool caches (Go, Xcode, simulators, npm/yarn/pnpm, pip/uv, Gradle/Maven, Cargo, Homebrew, Docker …).
     pub caches: bool,
 }
 
@@ -156,34 +156,126 @@ fn command_output(cmd: &str, args: &[&str]) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-fn caches() -> Vec<Cache> {
+/// Where dependencies and build caches of development tools live outside the
+/// projects – everything here is downloaded or rebuilt again when needed.
+fn cache_dirs() -> Vec<(String, PathBuf)> {
     let home = dirs::home_dir().unwrap_or_default();
     let cache_home = dirs::cache_dir().unwrap_or_else(|| home.join(".cache"));
-    let mut dirs: Vec<(String, PathBuf)> = Vec::new();
+    let data_home = dirs::data_dir().unwrap_or_else(|| home.join(".local/share"));
+    let mut v: Vec<(String, PathBuf)> = Vec::new();
+    let mut add = |name: &str, p: PathBuf| v.push((name.to_string(), p));
+    // Go
     if let Some(go) = command_output("go", &["env", "GOCACHE"]).filter(|p| !p.is_empty() && p != "off") {
-        dirs.push(("Go build cache".into(), PathBuf::from(go)));
+        add("Go build cache", PathBuf::from(go));
     }
-    dirs.push(("Xcode DerivedData".into(), home.join("Library/Developer/Xcode/DerivedData")));
-    dirs.push(("npm cache".into(), home.join(".npm/_cacache")));
-    dirs.push(("pip cache".into(), cache_home.join("pip")));
-    dirs.push(("uv cache".into(), cache_home.join("uv")));
-    dirs.push(("Gradle caches".into(), home.join(".gradle/caches")));
-    dirs.push(("Cargo downloads".into(), home.join(".cargo/registry/cache")));
-    dirs.push(("Bun cache".into(), home.join(".bun/install/cache")));
+    // Apple platforms
+    let dev = home.join("Library/Developer");
+    add("Xcode DerivedData", dev.join("Xcode/DerivedData"));
+    for os in ["iOS", "watchOS", "tvOS", "visionOS", "macOS"] {
+        add(&format!("Xcode {os} DeviceSupport (symbols of connected devices)"), dev.join(format!("Xcode/{os} DeviceSupport")));
+    }
+    add("Xcode Previews", dev.join("Xcode/UserData/Previews"));
+    add("Simulator caches", dev.join("CoreSimulator/Caches"));
+    add("Xcode cache", cache_home.join("com.apple.dt.Xcode"));
+    add("Swift Package Manager cache", cache_home.join("org.swift.swiftpm"));
+    add("CocoaPods cache", cache_home.join("CocoaPods"));
+    add("Carthage cache", cache_home.join("org.carthage.CarthageKit"));
+    // JavaScript
+    add("npm cache", home.join(".npm/_cacache"));
+    add("Yarn cache", cache_home.join(if cfg!(target_os = "macos") { "Yarn" } else { "yarn" }));
+    add("Yarn Berry cache", home.join(".yarn/berry/cache"));
+    add("pnpm store", if cfg!(target_os = "macos") { home.join("Library/pnpm/store") } else { data_home.join("pnpm/store") });
+    add("Bun cache", home.join(".bun/install/cache"));
+    add("Deno cache", cache_home.join("deno"));
+    add("node-gyp headers", cache_home.join("node-gyp"));
+    add("Playwright browsers", cache_home.join("ms-playwright"));
+    add("Puppeteer browsers", home.join(".cache/puppeteer"));
+    add("Electron downloads", cache_home.join("electron"));
+    // Python
+    add("pip cache", cache_home.join("pip"));
+    add("uv cache", cache_home.join("uv"));
+    add("Poetry cache", cache_home.join("pypoetry"));
+    // JVM, .NET
+    add("Gradle caches", home.join(".gradle/caches"));
+    add("Gradle distributions", home.join(".gradle/wrapper/dists"));
+    add("Maven repository", home.join(".m2/repository"));
+    add("NuGet packages", home.join(".nuget/packages"));
+    add("Android SDK cache", home.join(".android/cache"));
+    // Rust, C/C++
+    add("Cargo downloads", home.join(".cargo/registry/cache"));
+    add("Cargo sources", home.join(".cargo/registry/src"));
+    add("Cargo git checkouts", home.join(".cargo/git/checkouts"));
+    add("sccache", cache_home.join(if cfg!(target_os = "macos") { "Mozilla.sccache" } else { "sccache" }));
+    add("ccache", cache_home.join("ccache"));
+    add("Bazel cache", cache_home.join("bazel"));
+    // Others
+    add("Composer cache", cache_home.join("composer"));
+    add("JetBrains IDE caches", cache_home.join("JetBrains"));
+    v.sort_by(|a, b| a.1.cmp(&b.1));
+    v.dedup_by(|a, b| a.1 == b.1);
+    v
+}
+
+fn caches() -> Vec<Cache> {
+    let dirs = cache_dirs();
     let mut out: Vec<Cache> = std::thread::scope(|s| {
-        let hs: Vec<_> = dirs.into_iter().filter(|(_, p)| p.is_dir()).map(|(n, p)| s.spawn(move || Cache { name: n, size: dir_size(&p), clear: Clear::Dir(p) })).collect();
-        hs.into_iter().filter_map(|h| h.join().ok()).collect()
+        let mut hs: Vec<_> = dirs.into_iter().filter(|(_, p)| p.is_dir()).map(|(n, p)| s.spawn(move || Some(Cache { name: n, size: dir_size(&p), clear: Clear::Dir(p) }))).collect();
+        // Caches a tool has to clear itself (read-only files, its own bookkeeping).
+        hs.push(s.spawn(|| {
+            let p = command_output("go", &["env", "GOMODCACHE"]).filter(|p| !p.is_empty())?;
+            let size = dir_size(Path::new(&p));
+            Some(Cache { name: "Go module cache".into(), size, clear: Clear::Cmd(vec!["go".into(), "clean".into(), "-modcache".into()]) })
+        }));
+        hs.push(s.spawn(|| {
+            let p = command_output("brew", &["--cache"]).filter(|p| !p.is_empty())?;
+            let size = dir_size(Path::new(&p));
+            Some(Cache { name: "Homebrew downloads and old versions".into(), size, clear: Clear::Cmd(vec!["brew".into(), "cleanup".into(), "--prune=all".into(), "-s".into()]) })
+        }));
+        hs.push(s.spawn(unavailable_simulators));
+        hs.push(s.spawn(|| {
+            // Docker's build cache (BuildKit): only through docker itself.
+            let df = command_output("docker", &["system", "df", "--format", "{{.Type}}\t{{.Reclaimable}}"])?;
+            let line = df.lines().find(|l| l.starts_with("Build Cache"))?;
+            let size = line.split('\t').nth(1).and_then(|r| parse_docker_size(r.split_whitespace().next()?)).unwrap_or(0);
+            Some(Cache { name: "Docker build cache".into(), size, clear: Clear::Cmd(vec!["docker".into(), "builder".into(), "prune".into(), "--force".into()]) })
+        }));
+        hs.push(s.spawn(|| {
+            // Untagged leftovers of rebuilt images; images in use are never touched.
+            let list = command_output("docker", &["images", "--filter", "dangling=true", "--format", "{{.Size}}"])?;
+            let size = list.lines().filter_map(|l| parse_docker_size(l.trim())).sum();
+            Some(Cache { name: "Docker dangling images".into(), size, clear: Clear::Cmd(vec!["docker".into(), "image".into(), "prune".into(), "--force".into()]) })
+        }));
+        hs.into_iter().filter_map(|h| h.join().ok().flatten()).collect()
     });
-    // Docker's build cache (BuildKit): only through docker itself.
-    if let Some(df) = command_output("docker", &["system", "df", "--format", "{{.Type}}\t{{.Reclaimable}}"])
-        && let Some(line) = df.lines().find(|l| l.starts_with("Build Cache"))
-    {
-        let size = line.split('\t').nth(1).and_then(|r| parse_docker_size(r.split_whitespace().next()?)).unwrap_or(0);
-        out.push(Cache { name: "Docker build cache".into(), size, clear: Clear::Cmd(vec!["docker".into(), "builder".into(), "prune".into(), "--force".into()]) });
-    }
     out.retain(|c| c.size > 0);
     out.sort_by_key(|c| std::cmp::Reverse(c.size));
     out
+}
+
+/// Simulators whose runtime is no longer installed (macOS).
+fn unavailable_simulators() -> Option<Cache> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let json = command_output("xcrun", &["simctl", "list", "devices", "unavailable", "--json"])?;
+    let v: serde_json::Value = serde_json::from_str(&json).ok()?;
+    let root = dirs::home_dir()?.join("Library/Developer/CoreSimulator/Devices");
+    let size = v["devices"].as_object()?.values().flat_map(|l| l.as_array().cloned().unwrap_or_default()).filter_map(|d| d["udid"].as_str().map(|u| dir_size(&root.join(u)))).sum();
+    Some(Cache { name: "Unavailable simulators".into(), size, clear: Clear::Cmd(vec!["xcrun".into(), "simctl".into(), "delete".into(), "unavailable".into()]) })
+}
+
+/// Clears all tool caches; the bytes freed.
+pub fn clear_caches() -> (usize, u64) {
+    let mut n = 0;
+    let mut freed = 0;
+    for c in caches() {
+        let e = Entry { label: c.name, kind: "cache".into(), size: c.size, age: None, clear: c.clear };
+        if let Ok(b) = delete(&e) {
+            n += 1;
+            freed += b;
+        }
+    }
+    (n, freed)
 }
 
 /// "1.234GB", "512MB", "0B" → bytes.
@@ -258,9 +350,10 @@ pub fn delete(e: &Entry) -> Result<u64> {
 }
 
 /// `devcmd clean --auto on|off [path]`
-pub fn set_auto(on: bool, path: Option<PathBuf>, older_than: Option<Duration>) -> Result<()> {
+pub fn set_auto(on: bool, path: Option<PathBuf>, older_than: Option<Duration>, caches: bool) -> Result<()> {
     let mut cfg = Config::load()?;
     cfg.clean.auto = on;
+    cfg.clean.caches = on && caches;
     if let Some(p) = path {
         let p = p.canonicalize().map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?;
         if p == Path::new("/") {
@@ -273,8 +366,8 @@ pub fn set_auto(on: bool, path: Option<PathBuf>, older_than: Option<Duration>) -
     if let Some(d) = older_than {
         cfg.clean.older_than_days = Some((d.as_secs() / 86400).max(1) as u32);
     }
-    if on && cfg.clean.paths.is_empty() {
-        bail!("which folder? devcmd clean --auto on ~/code");
+    if on && cfg.clean.paths.is_empty() && !caches {
+        bail!("which folder? devcmd clean --auto on ~/code (or only caches: devcmd clean --auto on --caches)");
     }
     cfg.save()?;
     let days = cfg.clean.older_than_days.unwrap_or(30);
@@ -283,7 +376,11 @@ pub fn set_auto(on: bool, path: Option<PathBuf>, older_than: Option<Duration>) -
         for p in &cfg.clean.paths {
             println!("  {}", p.display());
         }
-        println!("  \x1b[2mTool caches are never deleted automatically. Off: devcmd clean --auto off\x1b[0m");
+        if cfg.clean.caches {
+            println!("  and tool caches (Xcode, simulators, npm, Gradle, Cargo, Homebrew, Docker …) are cleared whenever less than {} GB are free", cfg.clean.warn_free_gb.unwrap_or(10));
+        } else {
+            println!("  \x1b[2mTool caches are only cleared automatically with --caches. Off: devcmd clean --auto off\x1b[0m");
+        }
         if !crate::sync::service::installed() {
             println!("  \x1b[33m!\x1b[0m It runs in the background service: devcmd service install");
         }
@@ -329,6 +426,7 @@ pub fn auto_loop(log: fn(String)) {
                     }
                     None => "devcmd clean ~/code --caches shows what can go".into(),
                 };
+                let hint = if c.caches { hint } else { format!("{hint}; tool caches: devcmd clean --caches") };
                 log(format!("only {} disk space left – {hint}", human_bytes(free)));
                 crate::notify::send(&format!("Only {} disk space left", human_bytes(free)), &hint);
             }

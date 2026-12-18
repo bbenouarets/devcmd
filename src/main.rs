@@ -10,8 +10,10 @@ mod discovery;
 mod dockerx;
 mod expose;
 mod git;
+mod latency;
 mod logs;
 mod handoff;
+mod health;
 mod mcp;
 mod mirror;
 mod notify;
@@ -27,6 +29,7 @@ mod sync;
 mod sysinfo;
 mod testsplit;
 mod tls;
+mod top;
 mod transfer;
 mod tui;
 mod tunnel;
@@ -216,8 +219,21 @@ enum Cmd {
         #[arg(long)]
         web: bool,
     },
+    /// The processes that use the most CPU – here or on another device
+    Top {
+        /// Device to look at (default: this one)
+        #[arg(long)]
+        on: Option<String>,
+        /// Number of processes
+        #[arg(short = 'n', long, default_value_t = 15)]
+        count: usize,
+        /// Refresh every 2 seconds
+        #[arg(short, long)]
+        watch: bool,
+    },
     /// JSON for front ends such as the macOS app: state, overview, containers,
-    /// ports, log-sources [device], repos [device], clean [path], project [path]
+    /// ports, log-sources [device], repos [device], clean [path], project [path],
+    /// update, top [device]
     #[command(hide = true)]
     App {
         query: String,
@@ -341,7 +357,8 @@ enum Cmd {
         /// Only projects untouched for this long: 30 (days), 4w, 6m
         #[arg(long, value_name = "AGE")]
         older_than: Option<String>,
-        /// Also tool caches: Go, Xcode DerivedData, npm, pip, uv, Gradle, Cargo, Bun, Docker build cache
+        /// Also tool caches: Go, Xcode (DerivedData, device support, simulators), npm, yarn, pnpm, Bun,
+        /// pip, uv, Gradle, Maven, NuGet, Cargo, Homebrew, Docker … (with --auto on: cleared when the disk runs low)
         #[arg(long)]
         caches: bool,
         /// Also this device's build workspaces on paired devices
@@ -899,6 +916,7 @@ fn real_main() -> Result<()> {
             ScheduleCmd::Log { name } => schedule::Action::Log { name },
         }),
         Some(Cmd::Dashboard { watch, web }) => dashboard::run(web, watch),
+        Some(Cmd::Top { on, count, watch }) => top::run(on, count, watch),
         Some(Cmd::Expose { port, minutes, path }) => expose::run(port, minutes, path),
         Some(Cmd::Image(ImageCmd::Push { images, to })) => dockerx::image(true, images, to),
         Some(Cmd::Image(ImageCmd::Pull { images, from })) => dockerx::image(false, images, from),
@@ -948,7 +966,7 @@ fn real_main() -> Result<()> {
             mirror::run(action)
         }
         Some(Cmd::Mcp) => mcp::run(),
-        Some(Cmd::Clean { path, older_than, auto: Some(on), .. }) => clean::set_auto(matches!(on, OnOff::On), path, older_than.as_deref().map(clean::parse_age).transpose()?),
+        Some(Cmd::Clean { path, older_than, caches, all, auto: Some(on), .. }) => clean::set_auto(matches!(on, OnOff::On), path, older_than.as_deref().map(clean::parse_age).transpose()?, caches || all),
         Some(Cmd::Clean { path, older_than, caches, remote, all, dry_run, yes, auto: None }) => clean::run(clean::Opts {
             path,
             older_than: older_than.as_deref().map(clean::parse_age).transpose()?,

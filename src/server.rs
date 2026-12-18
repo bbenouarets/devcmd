@@ -129,6 +129,9 @@ pub struct ServerInfo {
     /// MAC and interface addresses (paired devices only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub net: Option<crate::sysinfo::Net>,
+    /// Load of the last hour (paired devices only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<crate::health::Sample>,
 }
 
 pub struct ServerHandle {
@@ -339,6 +342,10 @@ fn handle(ctx: &Ctx, mut req: Request) {
         (Method::Get, "/api/overview") if ctx.opts.peers => {
             let password = basic_password(&req);
             crate::dashboard::serve(req, ctx.opts.token.as_deref(), password)
+        }
+        (Method::Get, "/api/top") if ctx.opts.peers => {
+            let password = basic_password(&req);
+            crate::top::serve(req, &query, ctx.opts.token.as_deref(), password)
         }
         (Method::Get, "/api/ports") if ctx.opts.peers => {
             let password = basic_password(&req);
@@ -613,6 +620,7 @@ fn respond_info(ctx: &Ctx, req: Request) -> Result<()> {
         build: ctx.opts.peers.then(|| crate::build::local_info(cfg.allows(crate::config::ShareKind::Builds, &asking))),
         access: ctx.opts.peers.then(|| crate::tunnel::access_for(&cfg, &asking)),
         stats: (ctx.opts.peers && !asking.is_empty()).then(crate::sysinfo::stats),
+        history: if ctx.opts.peers && !asking.is_empty() { crate::health::history() } else { Vec::new() },
         net: (ctx.opts.peers && !asking.is_empty()).then(crate::sysinfo::net),
     };
     let json = serde_json::to_string(&info)?;
@@ -756,6 +764,8 @@ pub fn http(method: &str, ep: &crate::tls::Endpoint, path: &str, body: Option<&s
 /// Like `http`, also returns the certificate fingerprint the server presented.
 pub fn http_fp(method: &str, ep: &crate::tls::Endpoint, path: &str, body: Option<&str>, timeout: std::time::Duration) -> Result<(u16, String, Option<String>)> {
     let host_port = &ep.addr;
+    let started = std::time::Instant::now();
+    let timeout = crate::latency::timeout(host_port, timeout);
     let (mut stream, fp) = crate::tls::connect(ep, timeout)?;
     let mut request = format!("{method} {path} HTTP/1.0\r\nHost: {host_port}\r\nUser-Agent: devcmd\r\n");
     if let Some(t) = &ep.token {
@@ -776,6 +786,9 @@ pub fn http_fp(method: &str, ep: &crate::tls::Endpoint, path: &str, body: Option
     let text = String::from_utf8_lossy(&raw);
     let (head, body) = text.split_once("\r\n\r\n").ok_or_else(|| anyhow!("invalid response"))?;
     let status: u16 = head.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+    if path == "/api/info" || path == "/api/overview" {
+        crate::latency::record(host_port, started.elapsed());
+    }
     if status == 426 {
         return Err(anyhow!("{host_port} only accepts encrypted connections – pair with it: devcmd pair"));
     }
@@ -784,7 +797,11 @@ pub fn http_fp(method: &str, ep: &crate::tls::Endpoint, path: &str, body: Option
 
 /// Fetches `/api/info` from a devcmd server.
 pub fn fetch_info(ep: &crate::tls::Endpoint) -> Result<ServerInfo> {
-    let (status, body) = http("GET", ep, "/api/info", None, std::time::Duration::from_secs(10))?;
+    // A device that accepts the connection but answers slowly is busy, not asleep: wait longer once.
+    let (status, body) = match http("GET", ep, "/api/info", None, std::time::Duration::from_secs(10)) {
+        Err(e) if crate::latency::is_slow(&e) => http("GET", ep, "/api/info", None, crate::latency::patient())?,
+        r => r?,
+    };
     match status {
         200 => Ok(serde_json::from_str(&body).context("unexpected response (not a devcmd server?)")?),
         401 => Err(anyhow!("not paired – run `devcmd pair` on that device and enter the code here")),

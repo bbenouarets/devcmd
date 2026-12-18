@@ -85,12 +85,13 @@ devcmd send <paths…> [--to <device>]    # into the device's Downloads (never o
 devcmd clip --to <device>               # this clipboard (or stdin) -> its clipboard; needs `allow clipboard` there
 devcmd clip --from <device>             # its clipboard -> here (stdout when piped)
 devcmd status [<device>]                # CPU load, memory, free disk, uptime
+devcmd top [--on <device>] [-n 15] [-w]  # processes with the highest CPU/memory there
 devcmd wake <device> [--no-wait]        # Wake-on-LAN (MAC learned while it was online)
 devcmd address <device> [host[:port]] [--remove]   # extra addresses: Tailscale name/IP, VPN, fixed IP
 devcmd mirror add <device> [repo] | list | update | remove <device> [repo] [--delete]
 devcmd ports [--on <device>|all] [--all]   # running dev servers: port, program, project, container, how to reach
 devcmd clean [path] [--older-than 30] [--caches] [--remote] [--dry-run] [--yes]   # free disk: target/, node_modules, venvs, caches
-devcmd clean --auto on|off [path] [--older-than 30]   # service deletes old build output every 6 hours
+devcmd clean --auto on|off [path] [--older-than 30] [--caches]   # service deletes old build output every 6 hours; --caches: also tool caches when the disk runs low
 devcmd logs [devcmd|docker:<name>|unit:<name>] [--on <device>] [-n 100] [-f] [--list]   # logs here or there
 devcmd debug [--on <device>] [--vscode] [--port P] [-- args]   # run under the debugger there, port forwarded here
 devcmd forward --on <device> --auto [ports…]   # forward the device's dev servers as they start and stop
@@ -135,7 +136,7 @@ devcmd remote [--on <device>] -- '<shell command>'
 - **Binaries:** after a successful `build` they are in `.devcmd/out/<device>/`. They are built natively for the build device's OS and architecture. `.devcmd/` is git-excluded automatically.
 - **Choosing a device:** without `--on`, devcmd picks the only online device that accepts builds and has the toolchain. If several qualify, pass `--on`.
 - **`--on all`** (build, test, remote): runs on this device and every build device with the toolchain in parallel, output prefixed with the device name, a summary at the end; exit code 0 only if all succeeded. Use it to test on Linux and macOS at once.
-- **`--on auto`**: the least busy build device (load, memory, running jobs; laptops on battery only as a last resort). `--on all` skips laptops on battery unless all are.
+- **`--on auto`**: the least busy build device (CPU, memory, running jobs, free disk space, thermal throttling; laptops on battery only as a last resort). `--on all` skips laptops on battery unless all are.
 - **Limits:** `run` does not forward stdin. Ctrl-C stops the remote job.
 - **Only some projects:** `devcmd allow builds --project <repo folder name>` on the build device (repeatable); other projects get a 403 with that hint.
 
@@ -156,7 +157,7 @@ devcmd db dump [d:]container [-o file] [--db name]              # Postgres/MySQL
 devcmd db restore [d:]container file [--db name] [-y]
 devcmd db copy [d:]from [d:]to [--db name] [-y]
 devcmd expose <port> [--minutes 30] [--path /x]                 # LAN forward + QR code, ends by itself
-devcmd dashboard [--watch|--web]                                # all devices: load, battery, jobs, containers, dev servers, vaults
+devcmd dashboard [--watch|--web]                                # all devices: load + last hour, warnings, battery, jobs, containers, dev servers, vaults
 devcmd schedule add <name> --every 30m|6h|1d|1w [--at 03:00] [--dir d] -- <devcmd args>
 devcmd schedule list | run <name> | log <name> | remove <name>
 devcmd session --to d [--session s] [--no-attach] [--kill]      # tmux session (windows, folders, scrollback) to another device

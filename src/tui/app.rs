@@ -276,11 +276,14 @@ pub enum Effect {
     MergeConflict(Box<(VaultConfig, Conflict)>),
 }
 
+/// Repositories, load and load history of a device.
+pub type RemoteListing = (Vec<RepoInfo>, Option<crate::sysinfo::Stats>, Vec<crate::health::Sample>);
+
 pub enum JobResult {
     Done { msg: String, refresh: bool },
     Failed(String),
     Discovered(Vec<Discovered>),
-    RemoteRepos { url: String, result: Result<(Vec<RepoInfo>, Option<crate::sysinfo::Stats>), String> },
+    RemoteRepos { url: String, result: Result<RemoteListing, String> },
     Paired(Result<String, String>),
     Containers(Vec<Container>, Vec<String>),
     Ports(Vec<PortRow>, Vec<String>),
@@ -339,6 +342,8 @@ pub struct App {
     pub remote_repos: Vec<RepoInfo>,
     /// Load, memory and disk of the selected device.
     pub remote_stats: Option<crate::sysinfo::Stats>,
+    /// Load of the last hour of the selected device.
+    pub remote_history: Vec<crate::health::Sample>,
     pub remote_repos_url: Option<String>,
     pub remote_error: Option<String>,
     pub repo_pane: Pane,
@@ -435,6 +440,7 @@ impl App {
             server_pane: Pane::default(),
             remote_repos: Vec::new(),
             remote_stats: None,
+            remote_history: Vec::new(),
             remote_repos_url: None,
             remote_error: None,
             repo_pane: Pane::default(),
@@ -990,6 +996,7 @@ impl App {
         if s.local {
             self.remote_repos = server::list_repos(&self.cfg.repo_root());
             self.remote_stats = Some(crate::sysinfo::stats());
+            self.remote_history = crate::health::history();
             self.remote_repos_url = Some(s.url);
             self.remote_error = None;
             self.repo_pane.set_len(self.remote_repos.len());
@@ -1000,11 +1007,12 @@ impl App {
         self.remote_repos_url = Some(url.clone());
         self.remote_repos.clear();
         self.remote_stats = None;
+        self.remote_history.clear();
         self.repo_pane.set_len(0);
         self.remote_error = None;
         self.spawn("repos", move || {
             let result = match ep {
-                Some(ep) => server::fetch_info(&ep).map(|i| (i.repos, i.stats)).map_err(|e| format!("{e:#}")),
+                Some(ep) => server::fetch_info(&ep).map(|i| (i.repos, i.stats, i.history)).map_err(|e| format!("{e:#}")),
                 None => Err(format!("invalid address {url}")),
             };
             JobResult::RemoteRepos { url, result }
@@ -1172,9 +1180,10 @@ impl App {
                 JobResult::RemoteRepos { url, result } => {
                     if self.remote_repos_url.as_deref() == Some(&url) {
                         match result {
-                            Ok((r, stats)) => {
+                            Ok((r, stats, history)) => {
                                 self.remote_repos = r;
                                 self.remote_stats = stats;
+                                self.remote_history = history;
                                 self.remote_error = None;
                             }
                             Err(e) => self.remote_error = Some(e),

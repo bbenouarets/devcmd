@@ -588,6 +588,9 @@ fn draw_server(f: &mut Frame, app: &mut App, area: Rect) {
             human_bytes(st.disk_free),
             crate::sysinfo::human_uptime(st.uptime)
         ));
+        if !app.remote_history.is_empty() {
+            title.push_str(&format!("  ·  CPU 1 h {}", crate::health::sparkline(&app.remote_history, 30)));
+        }
     }
     let block = pane_block(title_line(&title, Some("⏎/c clone".into()), rfocused), rfocused);
     render_list(f, app, ListId::Repos, repos_area, block, items, rfocused, &empty);

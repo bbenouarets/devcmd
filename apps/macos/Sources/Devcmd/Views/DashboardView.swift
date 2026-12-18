@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 
 struct DashboardView: View {
@@ -6,6 +7,22 @@ struct DashboardView: View {
     var body: some View {
         PageScaffold(title: "Dashboard", subtitle: "\(store.overview.count) device(s)", symbol: "square.grid.2x2", tint: Theme.blue) {
         } content: {
+            if let u = store.update, u.available {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.down.circle.fill").font(.title2).foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("devcmd \(u.latest ?? "") is available").font(.headline)
+                        Text(u.homebrew ? "Installed with Homebrew: brew upgrade devcmd" : "Updates devcmd, this app and every paired device that is online.").font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if store.updating { ProgressView().controlSize(.small) }
+                    if !u.homebrew {
+                        PillButton(title: "Update", symbol: "arrow.down.circle", prominent: true, disabled: store.updating) { store.installUpdate() }
+                    }
+                }
+                .padding(14)
+                .surface()
+            }
             if store.overview.isEmpty {
                 if let e = store.loadError {
                     EmptyHint(symbol: "exclamationmark.triangle", title: "devcmd is not reachable", detail: e)
@@ -63,10 +80,15 @@ struct DeviceCard: View {
                     Chip(text: "up \(uptimeText(s.uptime))", symbol: "clock")
                     if s.jobs > 0 { Chip(text: "\(s.jobs) build job(s)", color: Theme.yellow, symbol: "gearshape.2") }
                     if o.acceptsBuilds { Chip(text: "builds", color: Theme.blue, symbol: "hammer") }
+                    if s.throttled == true { Chip(text: "throttled", color: Theme.red, symbol: "thermometer.high") }
+                }
+                if let h = o.history, h.count > 1 {
+                    LoadChart(samples: h).frame(height: 70)
                 }
             } else if let e = o.error {
                 Text(e).font(.body).foregroundStyle(Theme.textFaint)
             }
+            ForEach(o.warnings ?? []) { w in WarningRow(warning: w) }
             if let c = o.containers, !c.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Containers · \(c.filter { $0.b == "running" }.count)/\(c.count) running").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
@@ -105,6 +127,56 @@ struct DeviceCard: View {
         .padding(16)
         .surface(hover: hover)
         .onHover { hover = $0 }
+    }
+}
+
+/// A warning of a device with what to do about it.
+struct WarningRow: View {
+    let warning: HealthWarning
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: warning.symbol).foregroundStyle(.orange).frame(width: 18)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(warning.message).font(.callout.weight(.medium))
+                Text(warning.hint).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.orange.opacity(0.1)))
+    }
+}
+
+/// CPU and memory of the last hour.
+struct LoadChart: View {
+    let samples: [Sample]
+    var body: some View {
+        Chart {
+            ForEach(samples) { s in
+                AreaMark(x: .value("Time", s.date), y: .value("Share", s.cpu), series: .value("Kind", "CPU"))
+                    .foregroundStyle(Color.accentColor.opacity(0.18))
+                LineMark(x: .value("Time", s.date), y: .value("Share", s.cpu), series: .value("Kind", "CPU"))
+                    .foregroundStyle(Color.accentColor)
+                LineMark(x: .value("Time", s.date), y: .value("Share", s.mem), series: .value("Kind", "Memory"))
+                    .foregroundStyle(Color.purple.opacity(0.8))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 2]))
+            }
+        }
+        .chartYScale(domain: 0...1)
+        .chartYAxis {
+            AxisMarks(values: [0, 0.5, 1]) { v in
+                AxisGridLine()
+                AxisValueLabel { if let d = v.as(Double.self) { Text(verbatim: "\(Int(d * 100)) %").font(.caption2) } }
+            }
+        }
+        .chartXAxis {
+            AxisMarks(values: .stride(by: .minute, count: 15)) { _ in
+                AxisGridLine()
+                AxisValueLabel(format: .dateTime.hour().minute()).font(.caption2)
+            }
+        }
+        .chartForegroundStyleScale(["CPU": Color.accentColor, "Memory": Color.purple])
+        .chartLegend(position: .top, alignment: .leading, spacing: 8)
     }
 }
 

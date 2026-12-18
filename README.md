@@ -43,10 +43,10 @@ devcmd connects your machines – say a MacBook and a Linux workstation – dire
 | 🐞 **Remote debugging** | `devcmd debug --on workstation` runs the project under dlv, debugpy, node, gdbserver/lldb or JDWP there and attaches VS Code from here. [More](docs/remote-debugging.md) |
 | 🧪 **Development tools** | `devcmd test --split` divides tests between devices, `bench` compares them side by side, `release` builds for every platform at once, `profile` brings a flamegraph back, `devcontainer up --on workstation`. [More](docs/dev-tools.md) |
 | 🗃️ **Data & services** | Move Docker images and database snapshots (Postgres, MySQL, MongoDB) between devices; `devcmd expose 5173` shows a QR code for the phone. [More](docs/data-services.md) |
-| 📊 **Overview** | `devcmd dashboard` (terminal or web), scheduled jobs, battery-aware `--on auto`, and tmux sessions handed over with their scrollback. [More](docs/overview.md) |
+| 📊 **Overview** | `devcmd dashboard` (terminal or web) with load history and warnings, `devcmd top --on mac`, scheduled jobs, battery-aware `--on auto`, and tmux sessions handed over with their scrollback. [More](docs/overview.md) |
 | 🤖 **MCP server** | `devcmd mcp` gives AI agents your devices as tools – builds, tests, shell, clipboard, handoff. [More](docs/mcp.md) |
 | 🔒 **Encrypted** | TLS with pinned certificates, pairing via SPAKE2 – the code never crosses the network. `devcmd revoke` locks out a lost device everywhere, `devcmd rotate` replaces keys. [More](docs/security.md) |
-| 🍏 **macOS app** | A native SwiftUI app with every feature in one translucent window – dashboard, builds, Docker, ports, logs, vaults, sharing and a terminal panel. [More](apps/macos/README.md) |
+| 🍏 **macOS app** | A native SwiftUI app with every feature in one window – dashboard, builds, Docker, ports, logs, vaults, sharing – plus a menu bar extra, notifications, widgets and one-click updates; attached to every release. [More](apps/macos/README.md) |
 | 🖥️ **Git TUI** | Status, diff, commit editor, log graph, branches, worktrees, stash, devices, sync, Docker and compose, ports, builds/tests/debugging, logs and cleanup across all devices – keyboard and mouse. [More](docs/tui.md) |
 
 ## Installation

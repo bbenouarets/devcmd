@@ -87,6 +87,102 @@ fn sha256_hex(data: &[u8]) -> String {
     ring::digest::digest(&ring::digest::SHA256, data).as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The checksum of `asset` in a release's SHA256SUMS.
+fn expected_sum(sums: &str, asset: &str) -> Option<String> {
+    sums.lines().find_map(|l| {
+        let (sum, name) = l.split_once(char::is_whitespace)?;
+        (name.trim().trim_start_matches('*') == asset).then(|| sum.to_lowercase())
+    })
+}
+
+/// Release asset with the macOS app.
+pub const APP_ASSET: &str = "Devcmd-macos.zip";
+
+/// The installed macOS app, if any (not one managed by Homebrew).
+pub fn installed_app() -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let candidates = [PathBuf::from("/Applications/Devcmd.app"), dirs::home_dir()?.join("Applications/Devcmd.app")];
+    let app = candidates.into_iter().find(|p| p.join("Contents/Info.plist").exists())?;
+    let homebrew = ["/opt/homebrew/Caskroom/devcmd-app", "/usr/local/Caskroom/devcmd-app"].iter().any(|p| Path::new(p).exists());
+    (!homebrew).then_some(app)
+}
+
+/// Version of an app bundle (CFBundleShortVersionString).
+pub fn app_version(app: &Path) -> Option<String> {
+    let plist = fs::read_to_string(app.join("Contents/Info.plist")).ok()?;
+    let after = plist.split("<key>CFBundleShortVersionString</key>").nth(1)?;
+    Some(after.split("<string>").nth(1)?.split("</string>").next()?.trim().to_string())
+}
+
+/// Replaces the macOS app with the one of release `tag` (checksum-verified).
+/// The running app keeps running until it is restarted.
+pub fn install_app(tag: &str, app: &Path) -> Result<()> {
+    let tmp = std::env::temp_dir().join(format!("devcmd-app-update-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp)?;
+    let result = (|| -> Result<()> {
+        let base = format!("https://github.com/{REPO}/releases/download/{tag}");
+        let sums = String::from_utf8(curl(&format!("{base}/SHA256SUMS"), None)?).context("invalid SHA256SUMS")?;
+        let want = expected_sum(&sums, APP_ASSET).ok_or_else(|| anyhow!("{tag} has no macOS app"))?;
+        let zip = tmp.join(APP_ASSET);
+        curl(&format!("{base}/{APP_ASSET}"), Some(&zip))?;
+        if sha256_hex(&fs::read(&zip)?) != want {
+            bail!("checksum mismatch for {APP_ASSET} – nothing was changed");
+        }
+        let unpacked = tmp.join("app");
+        let st = Command::new("ditto").args(["-x", "-k"]).arg(&zip).arg(&unpacked).status().context("ditto is needed to unpack the app")?;
+        if !st.success() {
+            bail!("could not unpack {APP_ASSET}");
+        }
+        let new_app = unpacked.join("Devcmd.app");
+        if !new_app.join("Contents/Info.plist").exists() {
+            bail!("{APP_ASSET} does not contain Devcmd.app");
+        }
+        // Swap in place: the old bundle moves aside first, so a failure leaves one behind.
+        let old = app.with_extension("app.old");
+        let _ = fs::remove_dir_all(&old);
+        fs::rename(app, &old).with_context(|| format!("cannot replace {}", app.display()))?;
+        if let Err(e) = Command::new("ditto").arg(&new_app).arg(app).status().map_err(anyhow::Error::from).and_then(|s| if s.success() { Ok(()) } else { Err(anyhow!("ditto failed")) }) {
+            let _ = fs::remove_dir_all(app);
+            let _ = fs::rename(&old, app);
+            return Err(e);
+        }
+        let _ = fs::remove_dir_all(&old);
+        Ok(())
+    })();
+    let _ = fs::remove_dir_all(&tmp);
+    result
+}
+
+/// After devcmd itself: the macOS app of the same release, if one is installed.
+fn update_app_too(tag: &str, log: &dyn Fn(String)) {
+    let Some(app) = installed_app() else { return };
+    let latest = tag.trim_start_matches('v');
+    if app_version(&app).is_some_and(|v| !newer(latest, &v)) {
+        return;
+    }
+    match install_app(tag, &app) {
+        Ok(()) => log(format!("macOS app updated to {latest} ({})", app.display())),
+        Err(e) => log(format!("macOS app not updated: {e:#}")),
+    }
+}
+
+/// What the macOS app shows: this devcmd, the latest release, the installed app.
+pub fn status_json() -> serde_json::Value {
+    let latest = latest_tag().ok().map(|t| t.trim_start_matches('v').to_string());
+    let app = installed_app();
+    serde_json::json!({
+        "current": VERSION,
+        "latest": latest,
+        "available": latest.as_deref().is_some_and(|l| newer(l, VERSION)),
+        "homebrew": target_binary().is_err(),
+        "app": app.as_ref().map(|a| a.display().to_string()),
+        "appVersion": app.as_deref().and_then(app_version),
+    })
+}
+
 /// Downloads release `tag`, verifies it and replaces the running binary.
 fn install_release(tag: &str) -> Result<PathBuf> {
     let exe = target_binary()?;
@@ -100,13 +196,7 @@ fn install_release(tag: &str) -> Result<PathBuf> {
         let archive = tmp.join(&asset);
         curl(&format!("{base}/{asset}"), Some(&archive))?;
         let sums = String::from_utf8(curl(&format!("{base}/SHA256SUMS"), None)?).context("invalid SHA256SUMS")?;
-        let want = sums
-            .lines()
-            .find_map(|l| {
-                let (sum, name) = l.split_once(char::is_whitespace)?;
-                (name.trim().trim_start_matches('*') == asset).then(|| sum.to_lowercase())
-            })
-            .ok_or_else(|| anyhow!("{asset} is missing from the checksums of {tag}"))?;
+        let want = expected_sum(&sums, &asset).ok_or_else(|| anyhow!("{asset} is missing from the checksums of {tag}"))?;
         let got = sha256_hex(&fs::read(&archive)?);
         if got != want {
             bail!("checksum mismatch for {asset} – download corrupted or tampered with, nothing was changed");
@@ -164,6 +254,7 @@ pub fn handle_remote(log: &dyn Fn(String)) -> (u16, String) {
     }
     match install_release(&tag) {
         Ok(_) => {
+            update_app_too(&tag, log);
             log(format!("updated to {tag} on request of a paired device – restarting"));
             // Exit after the answer went out; the service manager restarts us.
             std::thread::spawn(|| {
@@ -191,6 +282,7 @@ pub fn run(o: Opts) -> Result<()> {
             println!("Updating devcmd {VERSION} → {latest}…");
             let exe = install_release(&tag)?;
             println!("\x1b[32m✓\x1b[0m devcmd {latest} installed ({})", exe.display());
+            update_app_too(&tag, &|m| println!("\x1b[32m✓\x1b[0m {m}"));
             if crate::sync::service::installed() {
                 let st = Command::new(&exe).args(["service", "install"]).stdout(Stdio::null()).status();
                 if st.is_ok_and(|s| s.success()) {

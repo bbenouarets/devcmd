@@ -33,3 +33,11 @@ jobs:
           git config --global user.name ci
           git config --global user.email ci@example.invalid
           cargo test --locked
+
+  app:
+    name: macOS app
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: cd apps/macos && swift build

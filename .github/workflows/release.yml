@@ -47,8 +47,52 @@ jobs:
           name: ${{ matrix.asset }}
           path: ${{ matrix.asset }}.tar.gz
 
+  app:
+    name: Devcmd-macos.zip
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Signing certificate (if configured)
+        env:
+          CERT: ${{ secrets.MACOS_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          [ -n "$CERT" ] || { echo "no MACOS_CERTIFICATE secret – the app is signed ad hoc"; exit 0; }
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          security create-keychain -p ci "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p ci "$kc"
+          echo "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$kc"
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+      - name: Build the app
+        env:
+          DEVCMD_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          HAS_CERT: ${{ secrets.MACOS_CERTIFICATE != '' }}
+        run: |
+          [ "$HAS_CERT" = true ] || unset DEVCMD_SIGN_IDENTITY
+          apps/macos/scripts/bundle.sh
+          ditto -c -k --keepParent apps/macos/build/Devcmd.app Devcmd-macos.zip
+      - name: Notarize (if configured)
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          HAS_CERT: ${{ secrets.MACOS_CERTIFICATE != '' }}
+        run: |
+          [ -n "$APPLE_ID" ] && [ "$HAS_CERT" = true ] || { echo "no notarization credentials – skipped"; exit 0; }
+          xcrun notarytool submit Devcmd-macos.zip --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+          xcrun stapler staple apps/macos/build/Devcmd.app
+          rm Devcmd-macos.zip
+          ditto -c -k --keepParent apps/macos/build/Devcmd.app Devcmd-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Devcmd-macos
+          path: Devcmd-macos.zip
+
   release:
-    needs: build
+    needs: [build, app]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -56,7 +100,7 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Checksums
-        run: cd dist && sha256sum *.tar.gz > SHA256SUMS && cat SHA256SUMS
+        run: cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS && cat SHA256SUMS
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -80,8 +124,10 @@ jobs:
         run: |
           mkdir -p Formula
           scripts/homebrew-formula.sh "$GITHUB_REF_NAME" SHA256SUMS > Formula/devcmd.rb
+          mkdir -p Casks
+          scripts/homebrew-cask.sh "$GITHUB_REF_NAME" SHA256SUMS > Casks/devcmd-app.rb
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/devcmd.rb
-          git commit -m "Update the Homebrew formula to $GITHUB_REF_NAME" || exit 0
+          git add Formula/devcmd.rb Casks/devcmd-app.rb
+          git commit -m "Update the Homebrew formula and cask to $GITHUB_REF_NAME" || exit 0
           git push origin HEAD:main

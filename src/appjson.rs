@@ -59,6 +59,8 @@ fn state() -> Result<Value> {
             "auto": cfg.clean.auto,
             "paths": cfg.clean.paths,
             "olderThanDays": cfg.clean.older_than_days.unwrap_or(30),
+            "caches": cfg.clean.caches,
+            "warnFreeGb": cfg.clean.warn_free_gb.unwrap_or(10),
         },
         "vaults": cfg.vaults.iter().map(|v| {
             let st = crate::sync::load_state(&v.path);
@@ -191,7 +193,9 @@ pub fn run(query: &str, arg: Option<String>, caches: bool) -> Result<()> {
         "repos" => repos(arg.as_deref())?,
         "clean" => clean(arg.map(PathBuf::from), caches),
         "project" => project(arg.map(PathBuf::from).unwrap_or(std::env::current_dir()?)),
-        q => bail!("unknown query '{q}': state, overview, containers, ports, log-sources [device], repos [device], clean [path], project [path]"),
+        "update" => crate::update::status_json(),
+        "top" => serde_json::to_value(crate::top::fetch(arg.as_deref(), 25)?)?,
+        q => bail!("unknown query '{q}': state, overview, containers, ports, log-sources [device], repos [device], clean [path], project [path], update, top [device]"),
     };
     println!("{}", serde_json::to_string(&v)?);
     Ok(())

@@ -5,6 +5,9 @@
 **A device shows as "offline" or cannot be found.**
 Both devices must be on the same network, the firewall must allow TCP 9420 and UDP 5353 (mDNS), and the service must be running (`devcmd service status`). If mDNS does not find the device, give its address when pairing: `devcmd pair <code> --host <ip>:9420`.
 
+**A busy device answers slowly.**
+devcmd remembers how long each device usually takes to answer and waits up to five times as long (at most 30 seconds); a request that only timed out is tried once more with more patience before the device counts as offline. On a heavily loaded machine the first request after a while can still take a few seconds.
+
 **"wrong code"**
 Check the code on the other device. After 5 wrong attempts it has to show a new one (`devcmd pair`).
 

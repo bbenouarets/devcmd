@@ -56,7 +56,8 @@ accept = false     # paired devices may read logs here (devcmd allow logs)
 auto = false       # delete old build output in the background (devcmd clean --auto on ~/code)
 paths = ["/home/me/code"]  # folders with projects for the automatic cleanup
 older_than_days = 30       # only projects untouched for this many days
-warn_free_gb = 10          # notify when less disk space is free (0: never)
+warn_free_gb = 10          # warn and remove old build workspaces when less disk space is free (0: never)
+caches = false             # then also clear tool caches (devcmd clean --auto on --caches)
 
 [files]
 accept = true      # receive files (devcmd send)

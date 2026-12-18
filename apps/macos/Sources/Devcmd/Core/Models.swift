@@ -60,6 +60,8 @@ struct CleanSettings: Decodable {
     var auto: Bool
     var paths: [String]
     var olderThanDays: Int
+    var caches: Bool?
+    var warnFreeGb: Int?
 }
 
 struct Vault: Decodable, Identifiable {
@@ -142,6 +144,7 @@ struct Stats: Decodable, Hashable {
     var battery: Int?
     var onBattery: Bool
     var jobs: Int
+    var throttled: Bool?
 
     var cpuShare: Double { cpu ?? (cpus == 0 ? 0 : min(1, load / Double(cpus))) }
     var memUsed: Int64 { max(0, memTotal - memAvailable) }
@@ -159,11 +162,69 @@ struct Overview: Decodable, Identifiable {
     var devServers: [Pair<Int, String>]?
     var vaults: [VaultSummary]
     var acceptsBuilds: Bool
+    var history: [Sample]?
+    var warnings: [HealthWarning]?
     var slug: String?
     var error: String?
     var online: Bool
     var id: String { slug ?? "local" }
     var isLocal: Bool { slug == nil }
+}
+
+/// One minute of a device's load history.
+struct Sample: Decodable, Hashable, Identifiable {
+    var t: Int
+    var cpu: Double
+    var mem: Double
+    var diskFree: Int64
+    var id: Int { t }
+    var date: Date { Date(timeIntervalSince1970: TimeInterval(t)) }
+}
+
+/// Low disk space, sustained full load, throttling, service not running.
+struct HealthWarning: Decodable, Hashable, Identifiable {
+    var kind: String
+    var message: String
+    var hint: String
+    var id: String { kind }
+    var symbol: String {
+        switch kind {
+        case "disk": return "internaldrive"
+        case "cpu": return "cpu"
+        case "thermal": return "thermometer.high"
+        case "service": return "bolt.horizontal.circle"
+        default: return "exclamationmark.triangle"
+        }
+    }
+}
+
+/// `devcmd app top [device]`.
+struct TopList: Decodable {
+    var device: String
+    var cpus: Int
+    var stats: Stats?
+    var processes: [Proc]
+}
+
+struct Proc: Decodable, Identifiable, Hashable {
+    var pid: Int
+    var cpu: Double
+    var mem: Double
+    var rss: Int64
+    var user: String
+    var command: String
+    var id: Int { pid }
+    var name: String { (command as NSString).lastPathComponent }
+}
+
+/// `devcmd app update`.
+struct UpdateStatus: Decodable {
+    var current: String
+    var latest: String?
+    var available: Bool
+    var homebrew: Bool
+    var app: String?
+    var appVersion: String?
 }
 
 /// A JSON array `[a, b]`.

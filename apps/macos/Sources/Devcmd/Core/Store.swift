@@ -128,18 +128,80 @@ final class Store: ObservableObject {
     }
 
     private var timer: Timer?
+    private var ticks = 0
+    /// What the last overview said, to notice changes (devices going offline, new conflicts).
+    private var lastOnline: [String: Bool] = [:]
+    private var lastConflicts: [String: Int] = [:]
+
+    /// A newer devcmd release (checked at start and every 6 hours).
+    @Published var update: UpdateStatus?
+    @Published var updating = false
 
     init() {
         if let p = UserDefaults.standard.string(forKey: "projectPath"), FileManager.default.fileExists(atPath: p) {
             project = URL(fileURLWithPath: p)
         }
-        Task { await refresh(); await loadProject() }
+        Task { await refresh(); await loadProject(); await checkUpdate() }
+        // In front every 15 s; in the background (menu bar, notifications) every minute.
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, NSApp.isActive else { return }
-                await self.refreshOverview()
+                guard let self else { return }
+                self.ticks += 1
+                if NSApp.isActive || self.ticks % 4 == 0 { await self.refreshOverview() }
+                if self.ticks % (4 * 60 * 6) == 0 { await self.checkUpdate() }
             }
         }
+        Notifier.shared.openSession = { [weak self] id in
+            self?.activeSession = id
+            self?.panelOpen = true
+        }
+        Notifier.shared.openPage = { [weak self] p in self?.open(p) }
+        Session.finished = { [weak self] s, code in
+            Notifier.shared.sessionFinished(s, code)
+            if let self { WidgetFeed.write(self) }
+        }
+    }
+
+    // MARK: updates
+
+    func checkUpdate() async {
+        if let u: UpdateStatus = try? await CLI.query("update") { update = u }
+    }
+
+    /// Updates devcmd (and the app with it) here and on every paired device,
+    /// then offers to restart the app.
+    func installUpdate() {
+        guard let u = update, u.available, !updating else { return }
+        if u.homebrew {
+            show("devcmd was installed with Homebrew – run brew upgrade devcmd", error: true)
+            return
+        }
+        updating = true
+        let s = run("update to \(u.latest ?? "")", ["update", "--all"], icon: "arrow.down.circle")
+        s.onExit = { [weak self] code in
+            Task { @MainActor in
+                guard let self else { return }
+                self.updating = false
+                await self.checkUpdate()
+                await self.refresh()
+                guard code == 0 else { return }
+                let running = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+                let onDisk = NSDictionary(contentsOf: Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist"))?["CFBundleShortVersionString"] as? String
+                if Bundle.main.bundlePath.hasSuffix(".app"), let onDisk, onDisk != running,
+                   self.confirm("Restart devcmd?", "Version \(onDisk) of the app is installed.", button: "Restart", destructive: false) {
+                    Self.relaunch()
+                }
+            }
+        }
+    }
+
+    static func relaunch() {
+        let path = Bundle.main.bundlePath
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "sleep 1; open \"$0\"", path]
+        try? p.run()
+        NSApp.terminate(nil)
     }
 
     // MARK: data
@@ -177,7 +239,30 @@ final class Store: ObservableObject {
     }
 
     func refreshOverview() async {
-        if let o: [Overview] = try? await CLI.query("overview") { overview = o }
+        guard let o: [Overview] = try? await CLI.query("overview") else { return }
+        overview = o
+        noticeChanges(o)
+        WidgetFeed.write(self)
+    }
+
+    /// Devices that went offline and new sync conflicts become notifications.
+    private func noticeChanges(_ list: [Overview]) {
+        for d in list where !d.isLocal {
+            if lastOnline[d.id] == true && !d.online {
+                Notifier.shared.post("\(d.name) is offline", "It does not answer any more – asleep, or out of the network.", info: ["page": "device:\(d.id)"])
+            }
+            lastOnline[d.id] = d.online
+        }
+        if let local = list.first(where: \.isLocal) {
+            for v in local.vaults {
+                let before = lastConflicts[v.name] ?? 0
+                // The background service notifies about conflicts itself; the app only without it.
+                if v.conflicts > before && lastConflicts[v.name] != nil && state?.device.serviceRunning != true {
+                    Notifier.shared.post("Sync conflict in \(v.name)", "\(v.conflicts) file(s) need a decision.", info: ["page": "vaults"])
+                }
+                lastConflicts[v.name] = v.conflicts
+            }
+        }
     }
 
     func loadProject() async {

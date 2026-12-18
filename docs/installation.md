@@ -19,6 +19,16 @@ brew install bbenouarets/devcmd/devcmd
 
 Update with `brew upgrade devcmd`. The background service always uses the stable Homebrew link, so upgrades do not break it.
 
+## The macOS app
+
+Every release has `Devcmd-macos.zip` attached – the native app with menu bar extra, notifications and widgets ([more](../apps/macos/README.md)). Unpack it and move `Devcmd.app` to `/Applications`, or with Homebrew:
+
+```sh
+brew install --cask bbenouarets/devcmd/devcmd-app
+```
+
+The app needs the `devcmd` binary (the cask installs it too). If a release was built without a Developer ID certificate, the app is only ad-hoc signed: open it the first time with right-click › Open, or run `xattr -dr com.apple.quarantine /Applications/Devcmd.app`.
+
 ## From source
 
 ```sh
@@ -70,6 +80,8 @@ devcmd update --check    # only show what is available (here and on paired devic
 `devcmd update` downloads the release binary for this platform, verifies its SHA-256 checksum and replaces itself atomically. With `--all`, each paired device downloads the latest official release itself and restarts its service – a paired device can trigger an update, but cannot make another device install anything else.
 
 `devcmd devices` marks paired devices that run an older version.
+
+If the macOS app is installed in `/Applications` (and not through Homebrew), `devcmd update` replaces it with the release's app as well. The app itself shows a new version in its dashboard and menu bar and updates with one click (`devcmd update --all`).
 
 - **Homebrew:** `brew upgrade devcmd` (`devcmd update` points there).
 - **Source checkout:** `~/.local/src/devcmd/scripts/update.sh` (or `scripts/update.sh` in your clone) runs `git pull`, builds, installs and restarts the service. It takes the same `--no-service` and `--no-skill` options.

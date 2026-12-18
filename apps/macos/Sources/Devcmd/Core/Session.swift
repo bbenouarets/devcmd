@@ -41,6 +41,7 @@ final class Session: ObservableObject, Identifiable {
 
     func start() {
         guard !running else { return }
+        stoppedByUser = false
         guard let exe = program.map({ CLI.find($0) }) ?? CLI.executable else {
             append("\(program ?? "devcmd") not found – set its path in the settings\n")
             exitCode = 127
@@ -90,6 +91,7 @@ final class Session: ObservableObject, Identifiable {
 
     /// Ctrl-C, then terminate after 3 seconds.
     func stop() {
+        stoppedByUser = true
         guard let p = process, p.isRunning else { return }
         p.interrupt()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak p] in
@@ -117,7 +119,14 @@ final class Session: ObservableObject, Identifiable {
         ended = Date()
         process = nil
         onExit?(code)
+        Session.finished?(self, code)
     }
+
+    /// Called for every session that ends (notifications).
+    static var finished: ((Session, Int32) -> Void)?
+
+    /// Whether this session was stopped by the user (no notification then).
+    var stoppedByUser = false
 
     private func receive(_ data: Data) {
         pending.append(data)

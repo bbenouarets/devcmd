@@ -27,9 +27,9 @@ devcmd clean --auto on ~/code --older-than 2w    # another age
 devcmd clean --auto off
 ```
 
-The background service then deletes build output of projects untouched for that long, every 6 hours, and sends a notification with the space it freed. Tool caches are never deleted automatically. Several folders: run the command once per folder (`[clean] paths` in the [configuration](configuration.md)).
+The background service then deletes build output of projects untouched for that long, every 6 hours, and sends a notification with the space it freed. Tool caches only with `--caches`, see below. Several folders: run the command once per folder (`[clean] paths` in the [configuration](configuration.md)).
 
-Independently of that, the service warns once a day when less than **10 GB** of disk space are free and says how much `devcmd clean` could free (`[clean] warn_free_gb`, 0: never).
+Independently of that, the service warns once a day when less than **10 GB** of disk space are free and says how much `devcmd clean` could free (`[clean] warn_free_gb`, 0: never). Below that limit it also removes old build workspaces of other devices right away, least recently used first, until enough space is free – not only after their usual age.
 
 ## What is removed
 
@@ -50,7 +50,22 @@ The age is the newest change in the project folder (sources, manifests), so `--o
 
 ## Tool caches (`--caches`)
 
-Go build cache (`go env GOCACHE`), Xcode DerivedData, npm, pip, uv, Gradle and Bun caches, Cargo downloads and the Docker build cache (`docker builder prune`). Only caches that exist are listed, with their size.
+Dependencies and build caches of development tools live outside the projects, mostly in the home directory – often more than all `target/` and `node_modules` folders together. `--caches` lists and clears them; everything is downloaded or rebuilt when needed. Only caches that exist are listed, with their size.
+
+| Area | Caches |
+| --- | --- |
+| Apple | Xcode DerivedData, device support files (symbols of connected iPhones, watches …), Xcode Previews, simulator caches, simulators whose runtime is gone (`xcrun simctl delete unavailable`), Xcode and SwiftPM caches, CocoaPods, Carthage |
+| JavaScript | npm, Yarn (classic and Berry), pnpm store, Bun, Deno, node-gyp headers, Playwright and Puppeteer browsers, Electron downloads |
+| Python | pip, uv, Poetry |
+| JVM, .NET, Android | Gradle caches and distributions, Maven repository, NuGet packages, Android SDK cache |
+| Go, Rust, C/C++ | Go build cache, Go module cache (`go clean -modcache`), Cargo downloads, sources and git checkouts, sccache, ccache, Bazel |
+| Other | Homebrew downloads and old versions (`brew cleanup --prune=all`), Composer, JetBrains IDE caches, Docker build cache (`docker builder prune`) and dangling images (`docker image prune`) |
+
+```sh
+devcmd clean --auto on --caches   # also clear them whenever the disk runs low
+```
+
+With that, the background service clears the tool caches as soon as less than `[clean] warn_free_gb` (10 GB) are free – at most every 6 hours. Without `--caches`, tool caches are never deleted automatically.
 
 ## Workspaces on other devices (`--remote`)
 

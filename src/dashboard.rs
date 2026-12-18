@@ -24,6 +24,10 @@ pub struct Overview {
     /// Vaults: (name, last sync, error, open conflicts) – this device only.
     pub vaults: Vec<(String, Option<u64>, Option<String>, usize)>,
     pub accepts_builds: bool,
+    /// Load of the last hour (one sample a minute; empty without the service).
+    pub history: Vec<crate::health::Sample>,
+    /// Low disk space, sustained full load, throttling, service not running.
+    pub warnings: Vec<crate::health::Warning>,
     #[serde(skip)]
     pub error: Option<String>,
 }
@@ -40,11 +44,15 @@ fn containers() -> Vec<(String, String)> {
 pub fn local(client: &str) -> Overview {
     let cfg = Config::load().unwrap_or_default();
     let info = crate::build::local_info(cfg.allows(ShareKind::Builds, "x"));
+    let stats = crate::sysinfo::stats();
+    let history = crate::health::history();
     let mut o = Overview {
         name: cfg.device_name(),
         version: env!("CARGO_PKG_VERSION").into(),
         platform: info.platform(),
-        stats: Some(crate::sysinfo::stats()),
+        warnings: crate::health::warnings(&stats, &history, client == "local"),
+        stats: Some(stats),
+        history,
         accepts_builds: cfg.build.accept,
         ..Default::default()
     };
@@ -147,6 +155,12 @@ pub fn render(list: &[Overview]) -> String {
                 out.push_str(&format!("  \x1b[33m⚙ {} build job(s) running for other devices\x1b[0m\n", st.jobs));
             }
         }
+        if !o.history.is_empty() {
+            out.push_str(&format!("  \x1b[2mCPU last hour\x1b[0m {}\n", crate::health::sparkline(&o.history, 60)));
+        }
+        for w in &o.warnings {
+            out.push_str(&format!("  \x1b[33m▲ {}\x1b[0m \x1b[2m– {}\x1b[0m\n", w.message, w.hint));
+        }
         if let Some(c) = &o.containers {
             let running: Vec<&String> = c.iter().filter(|(_, s)| s == "running").map(|(n, _)| n).collect();
             if !c.is_empty() {
@@ -176,7 +190,7 @@ pub fn render(list: &[Overview]) -> String {
     out
 }
 
-const PAGE: &str = r#"<!doctype html><html><head><meta charset="utf-8"><title>devcmd dashboard</title>
+const PAGE: &str = r##"<!doctype html><html><head><meta charset="utf-8"><title>devcmd dashboard</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 body{font:14px/1.45 system-ui,sans-serif;margin:0;background:#f6f5f2;color:#222}
@@ -194,12 +208,14 @@ const hb=b=>{const u=['B','KB','MB','GB','TB'];let i=0;while(b>=1000&&i<4){b/=10
 const bar=(s,l,v)=>{s=Math.max(0,Math.min(1,s));const c=s>.85?'#d33':s>.6?'#e9a23b':'#3a9d5d';return `<div class="row"><b>${l}</b><div class="bar"><i style="width:${s*100}%;background:${c}"></i></div><span class="v">${v}</span></div>`};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 async function load(){try{const r=await fetch('data.json');const d=await r.json();document.getElementById('m').innerHTML=d.map(o=>{let h=`<div class="card"><h2>${esc(o.name)}</h2><div class="sub">${esc(o.platform||'')} ${o.version?'· devcmd '+esc(o.version):''} ${o.error?'<span class="warn">'+esc(o.error)+'</span>':''}</div>`;const s=o.stats;if(s){const cpu=s.cpu!=null?s.cpu:(s.cpus?Math.min(1,s.load/s.cpus):0);h+=bar(cpu,'CPU',Math.round(cpu*100)+'% ×'+s.cpus);if(s.mem_total)h+=bar((s.mem_total-s.mem_available)/s.mem_total,'MEM',hb(s.mem_total-s.mem_available)+' / '+hb(s.mem_total));if(s.disk_total)h+=bar(1-s.disk_free/s.disk_total,'DISK',hb(s.disk_free)+' free');if(s.battery!=null)h+=`<div class="row">${s.on_battery?'🔋':'⚡'} ${s.battery}%${s.on_battery?' on battery':''}</div>`;if(s.jobs)h+=`<div class="row warn">⚙ ${s.jobs} build job(s) for other devices</div>`}
+if(o.history&&o.history.length>1){const W=300,H=36,n=o.history.length;const pts=o.history.map((p,i)=>`${(i/(n-1)*W).toFixed(1)},${(H-p.cpu*H).toFixed(1)}`).join(' ');h+=`<div class="row"><b>1 h</b><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="flex:1;height:36px"><polyline points="0,${H} ${pts} ${W},${H}" fill="#3a9d5d22" stroke="#3a9d5d" stroke-width="1.5"/></svg></div>`}
+for(const w of o.warnings||[])h+=`<div class="row warn">▲ ${esc(w.message)} <small>– ${esc(w.hint)}</small></div>`;
 if(o.containers&&o.containers.length){const run=o.containers.filter(c=>c[1]=='running');h+=`<div class="row">🐳 ${run.length}/${o.containers.length} containers running</div><ul>`+o.containers.map(c=>`<li class="${c[1]=='running'?'ok':''}">${esc(c[0])} <small>${esc(c[1])}</small></li>`).join('')+'</ul>'}
 if(o.dev_servers&&o.dev_servers.length)h+=`<div class="row">📡 dev servers</div><ul>`+o.dev_servers.map(p=>`<li>:${p[0]} ${esc(p[1])}</li>`).join('')+'</ul>';
 for(const v of o.vaults||[])h+=`<div class="row">📝 ${esc(v[0])} ${v[2]?'<span class="err">✗ '+esc(v[2])+'</span>':v[3]?'<span class="warn">▲ '+v[3]+' conflict(s)</span>':'<span class="ok">● '+(v[1]?new Date(v[1]*1000).toLocaleString():'never synced')+'</span>'}</div>`;
 return h+'</div>'}).join('');document.getElementById('t').textContent=new Date().toLocaleTimeString()}catch(e){document.getElementById('t').textContent='offline'}}
 load();setInterval(load,3000);
-</script></body></html>"#;
+</script></body></html>"##;
 
 pub fn run(web: bool, watch: bool) -> Result<()> {
     if web {

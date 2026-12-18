@@ -23,6 +23,7 @@ struct DeviceView: View {
         } content: {
             if let o { DeviceCard(o: o) }
             if isLocal { localInfo } else { peerInfo }
+            ProcessesSection(slug: slug)
             reposSection
         }
         .task(id: "\(slug)#\(store.reloadToken)") { await loadRepos() }
@@ -142,6 +143,65 @@ struct DeviceView: View {
         } catch {
             repos = []
             reposError = error.localizedDescription
+        }
+    }
+}
+
+/// The busiest processes of a device (`devcmd top`), refreshed while visible.
+struct ProcessesSection: View {
+    let slug: String
+    @State private var top: TopList?
+    @State private var error: String?
+    @State private var paused = false
+
+    var body: some View {
+        TableBox(title: "Processes", symbol: "cpu", tint: Theme.magenta, detail: top.map { "%CPU per core · \($0.cpus) cores" }) {
+            Button { paused.toggle() } label: { Image(systemName: paused ? "play.fill" : "pause.fill") }
+                .buttonStyle(.borderless).help(paused ? "Resume" : "Pause updates")
+        } content: {
+            if let error {
+                TableRow(last: true) { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.yellow) }
+            } else if let top {
+                TableRow {
+                    Text("PID").frame(width: 64, alignment: .trailing)
+                    Text("Process").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("User").frame(width: 120, alignment: .leading)
+                    Text("Memory").frame(width: 80, alignment: .trailing)
+                    Text("% CPU").frame(width: 130, alignment: .leading)
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                ForEach(Array(top.processes.prefix(12).enumerated()), id: \.element.id) { i, p in
+                    TableRow(last: i == min(top.processes.count, 12) - 1) {
+                        Text(verbatim: String(p.pid)).font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 64, alignment: .trailing)
+                        Text(p.name).lineLimit(1).truncationMode(.middle).help(p.command).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(p.user).font(.callout).foregroundStyle(.secondary).lineLimit(1).frame(width: 120, alignment: .leading)
+                        Text(humanBytes(p.rss)).font(.callout.monospacedDigit()).frame(width: 80, alignment: .trailing)
+                        HStack(spacing: 6) {
+                            ProgressView(value: min(1, p.cpu / 100)).tint(p.cpu > 90 ? .red : p.cpu > 50 ? .orange : .accentColor).frame(width: 70)
+                            Text(String(format: "%.0f", p.cpu)).font(.callout.monospacedDigit()).frame(width: 44, alignment: .trailing)
+                        }
+                        .frame(width: 130, alignment: .leading)
+                    }
+                }
+            } else {
+                TableRow(last: true) { ProgressView().controlSize(.small); Text("Loading…").foregroundStyle(.secondary) }
+            }
+        }
+        .task(id: slug) {
+            top = nil
+            error = nil
+            while !Task.isCancelled {
+                if !paused {
+                    do {
+                        top = try await CLI.query("top", slug == "local" ? nil : slug)
+                        error = nil
+                    } catch {
+                        self.error = error.localizedDescription
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+            }
         }
     }
 }
