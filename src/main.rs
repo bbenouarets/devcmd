@@ -11,6 +11,7 @@ mod debug;
 mod devserver;
 mod devcontainer;
 mod discovery;
+mod dotfiles;
 mod dockerx;
 mod envsync;
 mod expose;
@@ -636,6 +637,10 @@ enum Cmd {
     /// Keep folders such as Obsidian vaults in sync across devices
     #[command(subcommand)]
     Vault(VaultCmd),
+    /// Keep dotfiles (shell, git, editor settings below ~) the same on paired
+    /// devices (both sides: devcmd allow dotfiles)
+    #[command(subcommand)]
+    Dotfiles(DotfilesCmd),
     /// The background service (server + sync); installed automatically
     #[command(subcommand)]
     Service(ServiceCmd),
@@ -923,6 +928,8 @@ enum Share {
     Browse,
     /// project .env files (devcmd env) – they hold secrets
     Env,
+    /// syncing dotfiles with this device (devcmd dotfiles) – shell startup files run code
+    Dotfiles,
     /// T3 Code: receiving its threads (devcmd t3 move)
     T3,
 }
@@ -1043,6 +1050,53 @@ enum ServiceCmd {
     Status,
     /// Run the service in the foreground (logs on stdout)
     Run,
+}
+
+#[derive(Subcommand)]
+enum DotfilesCmd {
+    /// Sync files or folders below the home directory (joins the paired
+    /// device that keeps dotfiles, or this device keeps them)
+    Add {
+        #[arg(required = true)]
+        paths: Vec<String>,
+        /// A version of this file only for devices with this operating system
+        #[arg(long)]
+        os: bool,
+        /// A version of this file only for this device
+        #[arg(long, conflicts_with = "os")]
+        host: bool,
+        /// Device that keeps the dotfiles (default: found automatically)
+        #[arg(long)]
+        from: Option<String>,
+    },
+    /// Stop syncing paths (the files stay on every device)
+    Remove {
+        #[arg(required = true)]
+        paths: Vec<String>,
+    },
+    /// Synced paths and the state of every file
+    #[command(alias = "status")]
+    List,
+    /// Sync now (on another device: join the dotfiles of a paired device)
+    Sync,
+    /// What differs between the synced and the local files (or a conflict by id)
+    Diff { target: Option<String> },
+    /// List dotfile conflicts that need a decision
+    Conflicts,
+    /// Resolve dotfile conflicts interactively, or directly with a flag
+    #[command(group(clap::ArgGroup::new("choice").args(["current", "other", "both"])))]
+    Resolve {
+        id: Option<String>,
+        /// Keep the synced version
+        #[arg(long)]
+        current: bool,
+        /// Take the other version (for a first sync: the local file)
+        #[arg(long)]
+        other: bool,
+        /// Keep both (the other one is saved next to it in the store)
+        #[arg(long)]
+        both: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1367,6 +1421,26 @@ fn real_main() -> Result<()> {
                 _ => None,
             };
             vault(cmd)
+        }
+        Some(Cmd::Dotfiles(cmd)) => {
+            // The store syncs through this device's server.
+            let _srv = match cmd {
+                DotfilesCmd::Add { .. } | DotfilesCmd::Sync | DotfilesCmd::Remove { .. } | DotfilesCmd::Resolve { .. } => local_server(&mut Config::load()?, None, false)?,
+                _ => None,
+            };
+            dotfiles::run(match cmd {
+                DotfilesCmd::Add { paths, os, host, from } => dotfiles::Action::Add { paths, os, host, from },
+                DotfilesCmd::Remove { paths } => dotfiles::Action::Remove { paths },
+                DotfilesCmd::List => dotfiles::Action::List,
+                DotfilesCmd::Sync => dotfiles::Action::Sync,
+                DotfilesCmd::Diff { target } => dotfiles::Action::Diff { target },
+                DotfilesCmd::Conflicts => dotfiles::Action::Conflicts,
+                DotfilesCmd::Resolve { id, current, other, both } => {
+                    use sync::conflicts::Choice;
+                    let choice = if current { Some(Choice::Current) } else if other { Some(Choice::Other) } else if both { Some(Choice::Both) } else { None };
+                    dotfiles::Action::Resolve { id, choice }
+                }
+            })
         }
         Some(Cmd::Service(cmd)) => match cmd {
             ServiceCmd::Install => sync::service::install(),
@@ -1726,6 +1800,7 @@ impl Share {
             Share::Logs => config::ShareKind::Logs,
             Share::Browse => config::ShareKind::Browse,
             Share::Env => config::ShareKind::Env,
+            Share::Dotfiles => config::ShareKind::Dotfiles,
             Share::T3 => config::ShareKind::T3,
         }
     }
@@ -1820,9 +1895,10 @@ fn share_access(what: Option<Share>, on: bool, only: Vec<String>, projects: Vec<
     row(K::Clipboard, "read and set the clipboard (devcmd clip)");
     row(K::Logs, "read the devcmd log, container and service logs (devcmd logs)");
     row(K::Browse, "list and fetch files of the home directory (devcmd ls / fetch)");
+    row(K::Dotfiles, "sync dotfiles with this device (devcmd dotfiles) – shell startup files run code");
     let slug = util::slug(&cfg.device_name());
     match (what, on) {
-        (None, _) => println!("\nChange with: devcmd allow|deny <builds|docker|ports|shell|files|clipboard|logs|browse> [--for <device>]"),
+        (None, _) => println!("\nChange with: devcmd allow|deny <builds|docker|ports|shell|files|clipboard|logs|browse|dotfiles> [--for <device>]"),
         (Some(Share::Docker), true) => println!("\nOn a paired device:  devcmd docker connect {slug}"),
         (Some(Share::Browse), true) => println!("\nOn a paired device:  devcmd ls {slug}:   (hidden files: [browse] hidden = true)"),
         (Some(Share::Shell), true) => println!("\nOn a paired device:  devcmd shell --on {slug}"),

@@ -32,6 +32,7 @@ devcmd connects your machines – say a MacBook and a Linux workstation – dire
 | 🛠️ **Remote builds** | Build, test and run Go, Rust, C#, Swift/Xcode, Node.js, Python and Java/Kotlin projects on another device – live output, `--watch`, binaries come back, a build cache shared between devices. [More](docs/remote-builds.md) |
 | 🐳 **Remote Docker** | Use another device's Docker engine as a Docker context, including `compose` – without exposing Docker to the network. [More](docs/remote-docker.md) |
 | 🔀 **Handoff** | Continue on another device mid-change: branch, staged and unstaged changes, new files and optionally `.env` files – no WIP commit. Or park them there as a stash with `devcmd stash --to`. [More](docs/handoff.md) |
+| 🏠 **Dotfiles** | `devcmd dotfiles add ~/.gitconfig ~/.config/nvim` keeps shell, git and editor settings the same on your devices – merged like notes, versions per OS or device, keys and tokens never leave. [More](docs/dotfiles.md) |
 | 🔑 **`.env` sync** | `devcmd env sync on` keeps the secrets of a project in sync with the same project on your other devices – encrypted, never through git. [More](docs/env-sync.md) |
 | 💻 **Remote shell** | A terminal on another device without SSH – colours, `vim`, window size. [More](docs/shell.md) |
 | 🔌 **Port forwarding** | Reach services of another device as `localhost` – `--auto` follows its dev servers. [More](docs/remote-docker.md#port-forwarding) |
@@ -93,7 +94,7 @@ devcmd pickup                           # … there, inside the repository
 devcmd                                  # git TUI in the current repository
 ```
 
-A device shares builds, Docker, ports, its shell and clipboard only after you explicitly allow it (`devcmd allow builds|docker|ports|shell|clipboard`), for all paired devices or only some (`--for macbook`), optionally for a limited time (`--for-time 1h`). `devcmd audit` shows which device used what, and when.
+A device shares builds, Docker, ports, its shell and clipboard only after you explicitly allow it (`devcmd allow builds|docker|ports|shell|clipboard|dotfiles`), for all paired devices or only some (`--for macbook`), optionally for a limited time (`--for-time 1h`). `devcmd audit` shows which device used what, and when.
 
 ## Skill for AI agents
 
@@ -114,7 +115,7 @@ Or as an MCP server: `claude mcp add devcmd -- devcmd mcp`. [More](docs/mcp.md)
 | [Installation](docs/installation.md) | Install, update, background service, firewall |
 | [Devices & pairing](docs/pairing.md) | Link, list and unlink devices |
 | [Security](docs/security.md) | TLS, pinning, SPAKE2, sharing |
-| [Git](docs/git.md) · [Vault sync](docs/vault-sync.md) | Repositories and folders across devices |
+| [Git](docs/git.md) · [Vault sync](docs/vault-sync.md) · [Dotfiles](docs/dotfiles.md) | Repositories, folders and settings across devices |
 | [Remote builds](docs/remote-builds.md) · [Remote Docker](docs/remote-docker.md) | Use the compute and Docker engine of other devices |
 | [Handoff](docs/handoff.md) · [T3 Code](docs/t3.md) · [Remote shell](docs/shell.md) | Move work between devices, work on another device |
 | [Files & clipboard](docs/files-clipboard.md) · [Network](docs/network.md) | `send`, `ls`/`fetch`, `clip`, Tailscale/VPN, Wake-on-LAN, `status` |

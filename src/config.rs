@@ -41,6 +41,8 @@ pub struct Config {
     pub cache: CacheConfig,
     /// `.env` files of projects kept in sync with paired devices (`devcmd env`).
     pub env: EnvConfig,
+    /// Dotfiles kept the same on paired devices (`devcmd dotfiles`).
+    pub dotfiles: DotfilesConfig,
     /// T3 Code: threads moved here (`devcmd t3 move`) and its HTTPS proxy
     /// (`devcmd t3 proxy`).
     pub t3: T3Config,
@@ -389,6 +391,21 @@ pub struct EnvConfig {
     pub projects: Vec<EnvProject>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DotfilesConfig {
+    /// Paired devices may sync dotfiles with this device (`devcmd allow
+    /// dotfiles`). Off by default: shell startup files run code.
+    pub accept: bool,
+    /// Only these paired devices (ids); empty: all paired devices.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
+    /// The store this device syncs with, e.g. `devcmd://mac/devcmd/dotfiles.git`
+    /// (set by `devcmd dotfiles add`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct EnvProject {
@@ -480,11 +497,12 @@ pub enum ShareKind {
     Logs,
     Browse,
     Env,
+    Dotfiles,
     T3,
 }
 
 impl ShareKind {
-    pub const ALL: [ShareKind; 10] = [ShareKind::Builds, ShareKind::Docker, ShareKind::Ports, ShareKind::Shell, ShareKind::Files, ShareKind::Clipboard, ShareKind::Logs, ShareKind::Browse, ShareKind::Env, ShareKind::T3];
+    pub const ALL: [ShareKind; 11] = [ShareKind::Builds, ShareKind::Docker, ShareKind::Ports, ShareKind::Shell, ShareKind::Files, ShareKind::Clipboard, ShareKind::Logs, ShareKind::Browse, ShareKind::Env, ShareKind::Dotfiles, ShareKind::T3];
 
     pub fn from_name(s: &str) -> Option<ShareKind> {
         Self::ALL.into_iter().find(|k| k.name() == s)
@@ -501,6 +519,7 @@ impl ShareKind {
             ShareKind::Logs => "logs",
             ShareKind::Browse => "browse",
             ShareKind::Env => "env",
+            ShareKind::Dotfiles => "dotfiles",
             ShareKind::T3 => "t3",
         }
     }
@@ -571,6 +590,7 @@ impl Config {
             ShareKind::Logs => (&mut self.logs.accept, &mut self.logs.devices),
             ShareKind::Browse => (&mut self.browse.accept, &mut self.browse.devices),
             ShareKind::Env => (&mut self.env.accept, &mut self.env.devices),
+            ShareKind::Dotfiles => (&mut self.dotfiles.accept, &mut self.dotfiles.devices),
             ShareKind::T3 => (&mut self.t3.accept, &mut self.t3.devices),
         }
     }

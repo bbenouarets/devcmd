@@ -7,6 +7,7 @@
 | [Security](security.md) | TLS, certificate pinning, SPAKE2 pairing, sharing, tokens |
 | [Git between devices](git.md) | `share`, `clone`, `repos`, `devcmd://` remotes |
 | [Vault sync](vault-sync.md) | Keep Obsidian vaults and folders in sync, resolve conflicts |
+| [Dotfiles](dotfiles.md) | Shell, git and editor settings the same on every device, with versions per OS or device |
 | [Remote builds](remote-builds.md) | Build, test and run Go, Rust, C#, Swift/Xcode, Node.js, Python and Java/Kotlin on another device |
 | [Remote Docker & ports](remote-docker.md) | Use the Docker engine and services of another device |
 | [Handoff](handoff.md) | Continue working on another device – branch and uncommitted changes; park them there as a stash |
@@ -64,6 +65,7 @@
 | `devcmd debug [--on D] [--vscode] [-- args]` | Run under the debugger there, attach from here | [Remote debugging](remote-debugging.md) |
 | `devcmd clean --auto on\|off [path]` | Clean up old build output in the background | [Cleaning up](clean.md#automatically) |
 | `devcmd vault add\|list\|sync\|remove\|conflicts\|diff\|resolve` | Vault sync | [Vault sync](vault-sync.md) |
+| `devcmd dotfiles add\|remove\|list\|sync\|diff\|conflicts\|resolve` | Dotfiles in sync with paired devices, versions per OS or device | [Dotfiles](dotfiles.md) |
 | `devcmd vault add --preset vscode\|zed\|shell [--install]` | Editor settings and a shell snippet on every device | [Vault sync](vault-sync.md#settings-and-dotfiles) |
 | `devcmd build\|test\|run [--on D\|all] [--watch]` | Remote builds (`all`: every build device at once) | [Remote builds](remote-builds.md) |
 | `devcmd remote --on D -- <command>` | Run any command in the project there | [Remote builds](remote-builds.md) |
@@ -72,7 +74,7 @@
 | `devcmd docker connect\|disconnect\|status\|proxy` | Remote Docker | [Remote Docker](remote-docker.md) |
 | `devcmd compose --on D …` | `docker compose` there, with the project files | [Remote Docker](remote-docker.md) |
 | `devcmd forward [--on D] [--auto] 5432 8080:80` | Ports of a device as `localhost` (`--auto`: its dev servers) | [Remote Docker](remote-docker.md) |
-| `devcmd allow\|deny [builds\|docker\|ports\|logs\|shell\|files\|clipboard\|browse\|env] [--for D] [--project P] [--for-time 1h]` | Sharing, for all or some devices (builds: or projects), optionally for a limited time | [Security](security.md#sharing) |
+| `devcmd allow\|deny [builds\|docker\|ports\|logs\|shell\|files\|clipboard\|browse\|env\|dotfiles] [--for D] [--project P] [--for-time 1h]` | Sharing, for all or some devices (builds: or projects), optionally for a limited time | [Security](security.md#sharing) |
 | `devcmd audit [--since 1d] [--device D] [--what shell] [--json]` | Which device used what here, and when | [Security](security.md#audit-log) |
 | `devcmd up [--on D] [--init] [--no-logs]` · `devcmd down` | Project environment from `.devcmd.toml`: compose, ports, logs | [Development tools](dev-tools.md#project-environment-devcmd-up) |
 | `devcmd hooks install [--on D] [--shared]\|uninstall\|status` | Tests on every push, result as notification | [Development tools](dev-tools.md#tests-on-push) |

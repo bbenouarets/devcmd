@@ -85,7 +85,7 @@ fn git_ok(dir: &Path, args: &[&str]) -> bool {
     git_cmd(dir, None).args(args).output().is_ok_and(|o| o.status.success())
 }
 
-fn blob(dir: &Path, sha: &str) -> Result<Vec<u8>> {
+pub(crate) fn blob(dir: &Path, sha: &str) -> Result<Vec<u8>> {
     let out = git_cmd(dir, None).args(["cat-file", "blob", sha]).output()?;
     if !out.status.success() {
         bail!("cannot read blob {sha}");
@@ -104,7 +104,12 @@ pub struct Lock(PathBuf);
 
 impl Lock {
     pub fn acquire(vault: &Path, wait: Duration) -> Result<Lock> {
-        let path = vault.join(".git").join("devcmd-sync.lock");
+        Self::named(vault, "devcmd-sync.lock", wait)
+    }
+
+    /// A lock of its own in the vault's `.git` (e.g. dotfiles around a sync).
+    pub fn named(vault: &Path, name: &str, wait: Duration) -> Result<Lock> {
+        let path = vault.join(".git").join(name);
         let start = Instant::now();
         loop {
             match OpenOptions::new().write(true).create_new(true).open(&path) {
@@ -550,6 +555,7 @@ pub fn daemon(serve: bool) -> Result<()> {
     crate::transfer::sync_loop(log);
     crate::mirror::watch(log);
     crate::envsync::watch(log);
+    crate::dotfiles::watch(log);
     crate::build::prune_loop(log);
     crate::clean::auto_loop(log);
     crate::health::watch(log);
@@ -748,7 +754,7 @@ fn peer_addr(cfg: &Config, remote: &str) -> Option<String> {
     cfg.peers.iter().find(|p| p.slug == slug).map(|p| p.addr.clone()).filter(|a| !a.is_empty())
 }
 
-fn reachable(addr: &str) -> bool {
+pub(crate) fn reachable(addr: &str) -> bool {
     use std::net::ToSocketAddrs;
     addr.to_socket_addrs()
         .ok()

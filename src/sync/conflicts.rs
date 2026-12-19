@@ -84,12 +84,18 @@ pub fn list(vault: &Path) -> Vec<Conflict> {
     out
 }
 
+/// Open conflicts of all vaults, the dotfiles store included.
 pub fn list_all(cfg: &Config) -> Vec<(VaultConfig, Conflict)> {
-    cfg.vaults.iter().flat_map(|v| list(&v.path).into_iter().map(move |c| (v.clone(), c))).collect()
+    cfg.vaults.iter().cloned().chain(crate::dotfiles::vault(cfg)).flat_map(|v| list(&v.path).into_iter().map(move |c| (v.clone(), c))).collect()
 }
 
-fn find(cfg: &Config, id: &str) -> Result<(VaultConfig, Conflict)> {
-    let matches: Vec<_> = list_all(cfg).into_iter().filter(|(_, c)| c.id.starts_with(id)).collect();
+/// `list_all`, only the vault named `only` (if given).
+fn list_in(cfg: &Config, only: Option<&str>) -> Vec<(VaultConfig, Conflict)> {
+    list_all(cfg).into_iter().filter(|(v, _)| only.is_none_or(|o| v.name == o)).collect()
+}
+
+fn find(cfg: &Config, only: Option<&str>, id: &str) -> Result<(VaultConfig, Conflict)> {
+    let matches: Vec<_> = list_in(cfg, only).into_iter().filter(|(_, c)| c.id.starts_with(id)).collect();
     match matches.len() {
         0 => bail!("no conflict with id '{id}' – see `devcmd vault conflicts`"),
         1 => Ok(matches.into_iter().next().unwrap()),
@@ -166,8 +172,13 @@ fn when(ts: u64) -> String {
 }
 
 pub fn cli_list() -> Result<()> {
+    cli_list_in(None)
+}
+
+/// Lists the open conflicts (of the vault named `only`, if given).
+pub fn cli_list_in(only: Option<&str>) -> Result<()> {
     let cfg = Config::load()?;
-    let all = list_all(&cfg);
+    let all = list_in(&cfg, only);
     if all.is_empty() {
         println!("{GREEN}✓{RESET} No open conflicts.");
         return Ok(());
@@ -177,7 +188,8 @@ pub fn cli_list() -> Result<()> {
         println!("  {YELLOW}{}{RESET}  {BOLD}{}{RESET}  {DIM}in {}{RESET}", c.id, c.path, v.name);
         println!("          {DIM}{} · {} vs. {} · {}{RESET}", when(c.created), c.current_device, c.other_device, c.reason);
     }
-    println!("\n{DIM}Compare: devcmd vault diff <id>   Resolve: devcmd vault resolve [<id>] [--current|--other|--both]{RESET}");
+    let cmd = if only == Some(crate::dotfiles::NAME) { "dotfiles" } else { "vault" };
+    println!("\n{DIM}Compare: devcmd {cmd} diff <id>   Resolve: devcmd {cmd} resolve [<id>] [--current|--other|--both]{RESET}");
     Ok(())
 }
 
@@ -228,16 +240,21 @@ pub fn print_diff(vault: &VaultConfig, c: &Conflict, words: bool) -> Result<()> 
 
 pub fn cli_diff(id: &str, lines: bool) -> Result<()> {
     let cfg = Config::load()?;
-    let (v, c) = find(&cfg, id)?;
+    let (v, c) = find(&cfg, None, id)?;
     print_diff(&v, &c, !lines)
 }
 
 pub fn cli_resolve(id: Option<&str>, choice: Option<Choice>) -> Result<()> {
+    cli_resolve_in(None, id, choice)
+}
+
+/// Resolves conflicts (of the vault named `only`, if given).
+pub fn cli_resolve_in(only: Option<&str>, id: Option<&str>, choice: Option<Choice>) -> Result<()> {
     let cfg = Config::load()?;
     let device = cfg.device_name();
     let todo = match id {
-        Some(id) => vec![find(&cfg, id)?],
-        None => list_all(&cfg),
+        Some(id) => vec![find(&cfg, only, id)?],
+        None => list_in(&cfg, only),
     };
     if todo.is_empty() {
         println!("{GREEN}✓{RESET} No open conflicts.");
@@ -298,7 +315,7 @@ pub fn cli_resolve(id: Option<&str>, choice: Option<Choice>) -> Result<()> {
         }
         i += 1;
     }
-    let left = list_all(&Config::load()?).len();
+    let left = list_in(&Config::load()?, only).len();
     if left > 0 {
         println!("{left} conflict(s) still open.");
     }
