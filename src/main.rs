@@ -204,8 +204,8 @@ enum Cmd {
         /// With --time: runs per device (median and best are shown)
         #[arg(long, default_value_t = 3)]
         runs: u32,
-        /// Arguments for the benchmark tool, or the command (--time)
-        #[arg(last = true)]
+        /// Arguments for the benchmark tool, or the command to time (needed with --time)
+        #[arg(last = true, required_if_eq("time", "true"))]
         args: Vec<String>,
     },
     /// Optimised builds for every platform of the build devices (macOS,

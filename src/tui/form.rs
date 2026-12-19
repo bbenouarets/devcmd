@@ -496,6 +496,11 @@ mod tests {
         f.fields.iter_mut().find(|x| x.id == "project").unwrap().on = true;
         assert_eq!(f.args(), vec!["t3", "move", "--to", "mac", "--project"]);
         assert!(Form::new(&["t3", "move"]).unwrap().validate().is_err());
+        // bench --time needs the command to time.
+        let e = Form::new(&["bench"]).unwrap().set("time", "1").validate().unwrap_err();
+        assert!(e.contains("ARGS"), "{e}");
+        assert!(Form::new(&["bench"]).unwrap().set("time", "1").set("args", "sleep 1").validate().is_ok());
+        assert!(Form::new(&["bench"]).unwrap().validate().is_ok());
         // Choices, repeated options, trailing arguments.
         let f = Form::new(&["t3", "link"]).unwrap().set("device", "mac");
         let access = f.fields.iter().find(|x| x.id == "access").unwrap();

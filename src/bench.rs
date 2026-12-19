@@ -124,7 +124,8 @@ pub fn run(o: BenchOpts) -> Result<i32> {
         }
         (if o.args.len() == 1 { o.args[0].clone() } else { build::sh_args(&o.args) }, None)
     } else {
-        let lang = p.lang.ok_or_else(|| anyhow!("no supported project here"))?;
+        let here = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
+        let lang = p.lang.ok_or_else(|| anyhow!("no supported project in {here} – run it in a project (or --lang), or time any command: devcmd bench --time -- <command>"))?;
         (command(lang, &o.args)?, Some(lang))
     };
     let targets = build::select_targets(&mut cfg, o.on.as_deref(), lang_needed)?;
