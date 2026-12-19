@@ -1363,8 +1363,9 @@ mod flows {
         app.start_init(Some(state.clone()), std::time::Duration::from_millis(42));
         assert_eq!(app.tab, Tab::Start);
         // The current repository comes first; missing ones are dropped; the file follows.
-        assert_eq!(app.start.recent, vec![repo.clone(), other.clone()]);
-        assert_eq!(std::fs::read_to_string(&state).unwrap(), format!("{}\n{}\n", repo.display(), other.display()));
+        let (repo_r, other_r) = (std::fs::canonicalize(&repo).unwrap(), std::fs::canonicalize(&other).unwrap());
+        assert_eq!(app.start.recent, vec![repo_r.clone(), other_r.clone()]);
+        assert_eq!(std::fs::read_to_string(&state).unwrap(), format!("{}\n{}\n", repo_r.display(), other_r.display()));
         let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
         let screen = screen_text(&mut term, &mut app);
         for want in ["╔╦╗╔═╗╦  ╦╔═╗╔╦╗╔╦╗", "Find a repository", "Recent repositories", "Configuration (init.lua)", "started in 42 ms", "paired"] {
@@ -1385,7 +1386,7 @@ mod flows {
         // 2: the second recent repository.
         user(&mut app, KeyCode::Char('2'));
         assert_eq!(app.repo.as_deref(), Some(other.as_path()));
-        assert_eq!(app.start.recent[0], other);
+        assert_eq!(app.start.recent[0], other_r);
         // c: init.lua does not exist – created from the starter, opened in the editor; esc returns.
         app.run_action("tool.open:start");
         user(&mut app, KeyCode::Char('c'));

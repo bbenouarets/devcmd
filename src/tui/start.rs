@@ -80,13 +80,26 @@ pub fn recent_file() -> Option<PathBuf> {
 
 /// Reads the list (one path per line; missing ones are left out).
 pub fn load_recent(file: &Path) -> Vec<PathBuf> {
-    std::fs::read_to_string(file).unwrap_or_default().lines().map(PathBuf::from).filter(|p| p.join(".git").exists()).take(RECENT).collect()
+    let mut list = Vec::new();
+    for p in std::fs::read_to_string(file).unwrap_or_default().lines().map(PathBuf::from).filter(|p| p.join(".git").exists()) {
+        let p = resolved(&p);
+        if !list.contains(&p) && list.len() < RECENT {
+            list.push(p);
+        }
+    }
+    list
+}
+
+/// One spelling per repository (macOS: `/var` is `/private/var`).
+fn resolved(p: &Path) -> PathBuf {
+    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
 /// `path` first, without duplicates, at most `RECENT`.
 pub fn push_recent(list: &mut Vec<PathBuf>, path: &Path) {
-    list.retain(|p| p != path);
-    list.insert(0, path.to_path_buf());
+    let path = resolved(path);
+    list.retain(|p| *p != path);
+    list.insert(0, path);
     list.truncate(RECENT);
 }
 
