@@ -136,6 +136,17 @@ Every paired device can fetch from and push to the repositories this device's se
 
 devcmd never sends them to paired devices and never accepts them from one. The [dotfiles](dotfiles.md) deny list keeps the rest of the config directory (tokens, keys) out; `init.lua` and `lua/*.lua` are the exception, so you *can* sync them – but only if you add them yourself (`devcmd dotfiles add ~/.config/devcmd/init.lua ~/.config/devcmd/lua`). Then every device you sync dotfiles with can change code that runs in your TUI – the same trust you give them for a synced `.zshrc`.
 
+## TUI plugins
+
+Plugins (`devcmd.plugins` in init.lua, [Plugins](plugins.md)) are code from other people that runs with your permissions in the TUI – full Lua with `io` and `os`, not sandboxed, like Neovim plugins. An update runs whatever the plugin's author pushed since.
+
+- devcmd installs only what your spec names, and only when you ask (`I`/`S` in the Plugin Explorer, `devcmd plugins install|sync`) – after showing the URLs; without a terminal the CLI needs `--yes`.
+- Updates never run by themselves. `devcmd.o.plugins_autocheck = true` only fetches and reports.
+- Pin plugins you do not control with `tag` or `commit`; `plugins-lock.json` records the exact commits and `restore` returns to them.
+- Git runs without prompts (`GIT_TERMINAL_PROMPT=0`, SSH in batch mode); branch, tag and commit from the spec are checked so they cannot be passed to git as options; plugin names cannot leave the plugin directory.
+- Plugin code only runs in the TUI you start – not in `devcmd plugins` (it reads the spec from init.lua but loads no plugin), not in the background service, never for another device. `devcmd tui --clean` starts without init.lua and plugins.
+- `clean` removes only directories inside `<data dir>/devcmd/plugins`.
+
 ## Locking out a lost device
 
 ```sh

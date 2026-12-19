@@ -181,7 +181,12 @@ impl App {
                 }
             }
             _ => {
-                let def = keymap::def(name).ok_or_else(|| format!("unknown action \"{name}\" (see :Keymaps)"))?;
+                let Some(def) = keymap::def(name) else {
+                    // `:Plugins`, `:Status` …: a tool by its title or id.
+                    let t = crate::tui::tools::find(name).ok_or_else(|| format!("unknown action \"{name}\" (see :Keymaps)"))?;
+                    self.open_tool(t);
+                    return Ok(());
+                };
                 let key = keymap::parse_seq(def.key, &[]).ok().and_then(|s| s.first().copied()).ok_or_else(|| format!("{name}: no key"))?;
                 if def.mode == "normal" {
                     self.global_key(key.event());

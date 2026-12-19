@@ -48,6 +48,11 @@ pub fn write_starter() -> Result<PathBuf> {
     Ok(path)
 }
 
+/// The plugin spec of init.lua, read without loading plugins (`devcmd plugins`).
+pub fn plugin_specs() -> (Vec<crate::plugins::Spec>, Vec<String>) {
+    app::plugins::read_specs(&config_dir())
+}
+
 /// Starts the TUI; `clean`: without init.lua.
 pub fn run(cwd: PathBuf, clean: bool) -> Result<()> {
     let started = std::time::Instant::now();
@@ -66,6 +71,7 @@ pub fn run(cwd: PathBuf, clean: bool) -> Result<()> {
     // Recent repositories and the start screen (`[tui] startscreen`).
     app.start_init(app::start::recent_file(), started.elapsed());
     app.fire("UIEnter", "", Vec::new());
+    app.plugins_startup();
     // Every installation serves; without background service the TUI does.
     app.ensure_server();
     let result = event_loop(&mut terminal, &mut app);
@@ -1049,8 +1055,8 @@ mod flows {
         for want in ["╔╦╗╔═╗╦  ╦╔═╗╔╦╗╔╦╗", "Find a repository", "Recent repositories", "Configuration (init.lua)", "started in 42 ms", "paired"] {
             assert!(screen.contains(want), "{want}: {screen}");
         }
-        // No plugin explorer registered: its button is left out.
-        assert!(!screen.contains("Plugins"), "{screen}");
+        // The plugin explorer is registered: its button shows.
+        assert!(screen.contains("Plugins"), "{screen}");
         // Inside a repository ⏎ opens Git; `g` (a button) beats move.top.
         user(&mut app, KeyCode::Enter);
         assert_eq!(app.tab.tool().id, "git");

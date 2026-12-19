@@ -16,7 +16,7 @@ use ratatui::Frame;
 use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::Rect;
 
-use super::app::{App, Hint, Pane, Tab, backups, commands, dotfiles, gitview, panels, start, t3};
+use super::app::{App, Hint, Pane, Tab, backups, commands, dotfiles, gitview, panels, plugins, start, t3};
 
 /// Nerd Font and Unicode glyph of a tool (`[tui] icons`; ascii shows none).
 #[derive(Debug, Clone, Copy)]
@@ -278,6 +278,15 @@ pub static TOOLS: &[Tool] = &[
         needs_repo: false,
         kind: Kind::View(Tab::Commands, View { draw: commands::draw, key: commands::key, hints: commands::hints, open: commands::open, detail: commands::detail, pane: Some(|a| &mut a.commands.pane), refresh: None, capture: Some(commands::capture) }),
         help: &[("⏎", "form: ␣ toggles a flag, ←/→ a choice, ⏎ on a device field picks one"), ("ctrl+s", "run (asks first)"), ("ctrl+t", "in the terminal instead of the Run tab"), ("f", "filter")],
+    },
+    Tool {
+        id: "plugins",
+        title: "Plugins",
+        icon: icon("\u{f12e}", "⊕"),
+        description: "Plugin Explorer: install, update, sync, clean, restore and check plugins of init.lua; load times, errors, README",
+        needs_repo: false,
+        kind: Kind::View(Tab::Plugins, View { draw: plugins::draw, key: plugins::key, hints: plugins::hints, open: plugins::open, detail: plugins::detail, pane: Some(|a| &mut a.plugins.pane), refresh: Some(plugins::refresh), capture: None }),
+        help: &[("I / U / S", "install missing / update all / sync (install, update, clean)"), ("X / C / R", "clean / check for updates / restore the lockfile"), ("u", "update the selected plugin"), ("L / p", "update log / startup profile"), ("r", "reload the selected plugin"), ("a", "add a plugin by URL (at -- devcmd:plugins in init.lua)")],
     },
     Tool { id: "db", title: "Databases", icon: icon("\u{f1c0}", "▦"), description: "Dump, restore or copy database containers between devices (devcmd db)", needs_repo: false, kind: Kind::Overlay(commands::open_db), help: &[] },
     Tool { id: "image", title: "Docker images", icon: icon("\u{f308}", "▣"), description: "Copy Docker images to or from a device without a registry (devcmd image)", needs_repo: false, kind: Kind::Overlay(commands::open_image), help: &[] },

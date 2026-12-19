@@ -175,6 +175,10 @@ devcmd.api.create_user_command("Wip", function() devcmd.api.shell("git commit -a
 
 The same file sets options (`devcmd.o.theme`, `timeoutlen` …), adds commands to the palette, autocommands (`ToolEnter`, `RunFinished` …) and simple tools of your own. Everything – modes, notation, the API and the full default table – is in [Keymaps and init.lua](lua.md).
 
+## Plugins
+
+`devcmd.plugins({ "user/repo", … })` in init.lua adds plugins – git repositories with Lua code (tools, keymaps, commands) – managed like lazy.nvim. The **Plugin Explorer** (`␣P`, `:Plugins`) lists them by state (errors, updates available, not installed, loaded, lazy, disabled, not in the spec) with load time and live progress per plugin; the details show URL, commit, locked commit, errors with `file:line`, what the plugin registered and its README. `I` install (shows the URLs, asks), `U`/`u` update all/this, `S` sync, `X` clean, `C` check, `R` restore the lockfile, `L` update log, `p` startup profile, `r` reload a plugin, `a` add one by URL. Git work runs in the background. Nothing is installed or updated without you asking. [Plugins](plugins.md)
+
 `[tui.keys]` in `config.toml` keeps working (mode `normal`; mappings from init.lua win):
 
 ```toml

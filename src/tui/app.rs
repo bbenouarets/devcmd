@@ -51,6 +51,8 @@ pub(super) mod t3;
 pub(super) mod gitview;
 #[path = "start.rs"]
 pub(super) mod start;
+#[path = "plugins.rs"]
+pub(super) mod plugins;
 // Keymap engine glue and init.lua.
 #[path = "input.rs"]
 mod input;
@@ -82,6 +84,7 @@ pub enum Tab {
     Commands,
     /// The start screen.
     Start,
+    Plugins,
     /// A tool registered in init.lua (`devcmd.tool.register`), by index.
     Lua(u8),
 }
@@ -514,6 +517,7 @@ pub struct App {
     pub dotfiles: dotfiles::DotState,
     pub t3: t3::T3State,
     pub backups: backups::BackupsState,
+    pub plugins: plugins::PluginsState,
     pub panels: panels::PanelsState,
     pub commands: commands::CommandsState,
     pub form: Option<Box<form::Form>>,
@@ -656,6 +660,7 @@ impl App {
             dotfiles: Default::default(),
             t3: Default::default(),
             backups: Default::default(),
+            plugins: Default::default(),
             panels: Default::default(),
             commands: Default::default(),
             form: None,
