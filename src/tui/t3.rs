@@ -365,12 +365,12 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
             }
             Row::Check(s, c) => {
                 let ch = &app.t3.checks[*s].1[*c];
-                let (mark, color) = match ch.level {
-                    CheckLevel::Ok => ("✓", GREEN),
-                    CheckLevel::Warn => ("!", YELLOW),
-                    CheckLevel::Fail => ("✗", RED),
+                let state = match ch.level {
+                    CheckLevel::Ok => th::State::Ok,
+                    CheckLevel::Warn => th::State::Warn,
+                    CheckLevel::Fail => th::State::Err,
                 };
-                let mut spans = vec![Span::styled(format!("  {mark} "), th::bold(color)), Span::styled(ch.text.clone(), th::text())];
+                let mut spans = vec![Span::raw("  "), state.span(), Span::styled(ch.text.clone(), th::text())];
                 if ch.fix.as_deref().and_then(runnable_fix).is_some() {
                     spans.push(Span::styled("  ⏎ fix", Style::new().fg(TEAL)));
                 }

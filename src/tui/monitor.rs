@@ -286,10 +286,10 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
             Span::styled("◆ ", bold(ACCENT)),
             Span::styled(format!("{:<16}", "All devices"), bold(TEXT)),
             Span::styled(format!("{n} online"), subtle()),
-            if warn > 0 { Span::styled(format!("  ▲ {warn}"), bold(PEACH)) } else { Span::raw("") },
+            if warn > 0 { theme::State::Warn.label(&warn.to_string()) } else { Span::raw("") },
         ])));
         for d in &app.monitor.devices {
-            let mut spans = vec![Span::styled(if d.online() { "● " } else { "○ " }, bold(if d.online() { GREEN } else { SUBTLE })), Span::styled(format!("{:<16}", ui::truncate(&d.name, 16)), theme::text())];
+            let mut spans = vec![(if d.online() { theme::State::Running } else { theme::State::Off }).span(), Span::styled(theme::fit(&d.name, 16), theme::text())];
             if let Some(st) = &d.overview.stats {
                 let v = st.cpu_share();
                 spans.push(Span::styled(format!("{:>4.0} % ", v * 100.0), bold(share_color(v))));

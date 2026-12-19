@@ -209,8 +209,8 @@ impl App {
                 }
                 for (repo, ok, err) in states {
                     lines.push(match err {
-                        Some(e) => Line::from(vec![Span::styled("✗ ", theme::bold(theme::RED)), Span::styled(format!("{repo:<30} "), theme::text()), Span::styled(e, Style::new().fg(theme::RED))]),
-                        None => Line::from(vec![Span::styled("✓ ", theme::bold(theme::GREEN)), Span::styled(format!("{repo:<30} "), theme::text()), Span::styled(if ok == 0 { "never".into() } else { ago(ok) }, theme::subtle())]),
+                        Some(e) => Line::from(vec![theme::State::Err.span(), Span::styled(format!("{repo:<30} "), theme::text()), Span::styled(e, Style::new().fg(theme::RED))]),
+                        None => Line::from(vec![theme::State::Ok.span(), Span::styled(format!("{repo:<30} "), theme::text()), Span::styled(if ok == 0 { "never".into() } else { ago(ok) }, theme::subtle())]),
                     });
                 }
                 lines.push(Line::raw(""));
@@ -234,14 +234,14 @@ pub(in crate::tui) fn draw(f: &mut Frame, app: &mut App, area: Rect) {
         .map(|row| match *row {
             JobRow::Schedule(i) => {
                 let s = &app.cfg.schedules[i];
-                let (icon, color) = match state.get(&s.name).map(|r| r.code) {
-                    _ if s.paused => ("⏸ ", theme::YELLOW),
-                    Some(Some(0)) => ("✓ ", theme::GREEN),
-                    Some(_) => ("✗ ", theme::RED),
-                    None => ("○ ", theme::SUBTLE),
+                let st = match state.get(&s.name).map(|r| r.code) {
+                    _ if s.paused => theme::State::Stopped,
+                    Some(Some(0)) => theme::State::Ok,
+                    Some(_) => theme::State::Err,
+                    None => theme::State::Off,
                 };
                 ListItem::new(Line::from(vec![
-                    Span::styled(icon, theme::bold(color)),
+                    st.span(),
                     Span::styled(format!("{:<16} ", ui::truncate(&s.name, 16)), theme::bold(theme::TEXT)),
                     Span::styled(format!("{:<18} ", when(s)), Style::new().fg(theme::ACCENT)),
                     Span::styled(format!("devcmd {}", s.args.join(" ")), theme::subtle()),
@@ -252,9 +252,9 @@ pub(in crate::tui) fn draw(f: &mut Frame, app: &mut App, area: Rect) {
                 let states = crate::mirror::repo_states(&app.cfg, m);
                 let failed = states.iter().filter(|s| s.2.is_some()).count();
                 let last = states.iter().map(|s| s.1).max().unwrap_or(0);
-                let (icon, color) = if failed > 0 { ("✗ ", theme::RED) } else if last > 0 { ("⇣ ", theme::GREEN) } else { ("○ ", theme::SUBTLE) };
+                let st = if failed > 0 { theme::State::Err } else if last > 0 { theme::State::Ok } else { theme::State::Off };
                 ListItem::new(Line::from(vec![
-                    Span::styled(icon, theme::bold(color)),
+                    st.span(),
                     Span::styled(format!("{:<16} ", ui::truncate(&app.mirror_name(m), 16)), theme::bold(theme::TEXT)),
                     Span::styled(format!("{:<18} ", "mirror"), Style::new().fg(theme::TEAL)),
                     Span::styled(m.repo.clone().unwrap_or_else(|| "all repositories".into()), theme::subtle()),

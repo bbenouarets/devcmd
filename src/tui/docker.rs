@@ -1576,14 +1576,21 @@ pub fn hints(app: &App) -> Vec<Hint> {
 
 // ---------------------------------------------------------------- drawing
 
-fn state_icon(c: &Container) -> (&'static str, ratatui::style::Color) {
+/// A container's state as the shared [`th::State`].
+fn container_state(c: &Container) -> th::State {
     match c.state.as_str() {
-        "running" if c.status.contains("unhealthy") => ("●", YELLOW),
-        "running" => ("●", GREEN),
-        "paused" | "restarting" => ("◐", YELLOW),
-        "exited" | "dead" if !c.status.contains("(0)") => ("✗", RED),
-        _ => ("○", SUBTLE),
+        "running" if c.status.contains("unhealthy") => th::State::Warn,
+        "running" => th::State::Running,
+        "paused" | "restarting" => th::State::Busy,
+        "exited" | "dead" if !c.status.contains("(0)") => th::State::Err,
+        "exited" => th::State::Stopped,
+        _ => th::State::Off,
     }
+}
+
+fn state_icon(c: &Container) -> (&'static str, ratatui::style::Color) {
+    let s = container_state(c);
+    (s.glyph(), s.color())
 }
 
 fn dev_span(multi: bool, name: &str) -> Option<Span<'static>> {
@@ -1674,8 +1681,8 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
                 .iter()
                 .map(|i| {
                     let mut spans: Vec<Span<'static>> = dev_span(multi, &i.eng.name).into_iter().collect();
-                    let (mark, c) = if i.dangling() { ("◌ ", SUBTLE) } else if i.containers > 0 { ("● ", GREEN) } else { ("○ ", SUBTLE) };
-                    spans.push(Span::styled(mark, th::bold(c)));
+                    let (mark, c) = if i.dangling() { ("◌", SUBTLE) } else if i.containers > 0 { (th::State::Running.glyph(), GREEN) } else { (th::State::Off.glyph(), SUBTLE) };
+                    spans.push(Span::styled(format!("{mark} "), th::bold(c)));
                     spans.push(Span::styled(format!("{:<34}", ui::truncate(&i.name(), 34)), th::bold(if i.dangling() { SUBTLE } else { TEXT })));
                     spans.push(Span::styled(format!(" {:>8}", i.size), Style::new().fg(YELLOW)));
                     let used = if i.containers > 0 { format!("used by {}", i.containers) } else { String::new() };
@@ -1692,8 +1699,8 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
                 .iter()
                 .map(|v| {
                     let mut spans: Vec<Span<'static>> = dev_span(multi, &v.eng.name).into_iter().collect();
-                    let (mark, c) = if v.links > 0 { ("● ", GREEN) } else { ("○ ", SUBTLE) };
-                    spans.push(Span::styled(mark, th::bold(c)));
+                    let (mark, c) = if v.links > 0 { (th::State::Running.glyph(), GREEN) } else { (th::State::Off.glyph(), SUBTLE) };
+                    spans.push(Span::styled(format!("{mark} "), th::bold(c)));
                     let name = if v.anonymous() { format!("{}… (anonymous)", &v.name[..12.min(v.name.len())]) } else { v.name.clone() };
                     spans.push(Span::styled(format!("{:<36}", ui::truncate(&name, 36)), th::bold(if v.anonymous() { SUBTLE } else { TEXT })));
                     spans.push(Span::styled(format!(" {:>9}", v.size), Style::new().fg(YELLOW)));
@@ -1744,7 +1751,7 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
                     CRow::Service(i, j) => {
                         let s = &d.projects[i].services[j];
                         let run = s.containers.iter().filter(|c| c.running()).count();
-                        let (icon, color) = s.containers.first().map(state_icon).unwrap_or(("○", SUBTLE));
+                        let (icon, color) = s.containers.first().map(state_icon).unwrap_or(th::State::Off.look());
                         let mut spans: Vec<Span<'static>> = dev_span(multi, "").into_iter().collect();
                         spans.push(Span::styled(format!("   {icon} "), th::bold(color)));
                         spans.push(Span::styled(format!("{:<22}", ui::truncate(&s.name, 22)), th::bold(TEXT)));

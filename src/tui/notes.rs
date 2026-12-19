@@ -156,10 +156,10 @@ impl Notes {
 
 fn line(now: u64, t: u64, level: Level, desktop: bool, text: &str) -> Line<'static> {
     let (icon, color) = match level {
-        _ if desktop => ("◆", theme::PEACH),
-        Level::Info => ("ℹ", theme::ACCENT),
-        Level::Success => ("✓", theme::GREEN),
-        Level::Error => ("✗", theme::RED),
+        _ if desktop => (theme::icon("\u{f108}", "◆", "#"), theme::PEACH),
+        Level::Info => theme::State::Info.look(),
+        Level::Success => theme::State::Ok.look(),
+        Level::Error => theme::State::Err.look(),
     };
     Line::from(vec![
         Span::styled(

@@ -220,8 +220,8 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
             }
             Row::Repo(i, j) => {
                 let r = &app.backups.list[i].repos[j];
-                let (mark, c) = if r.error.is_some() { ("✗", RED) } else { ("✓", GREEN) };
-                let mut spans = vec![Span::styled(format!("  {mark} "), th::bold(c)), Span::styled(format!("{:<28}", ui::truncate(&r.repo, 28)), th::text()), Span::styled(format!(" {}", r.when()), th::subtle())];
+                let state = if r.error.is_some() { th::State::Err } else { th::State::Ok };
+                let mut spans = vec![Span::raw("  "), state.span(), Span::styled(format!("{:<28}", ui::truncate(&r.repo, 28)), th::text()), Span::styled(format!(" {}", r.when()), th::subtle())];
                 if let Some(t) = r.wip_at {
                     spans.push(Span::styled(format!("  WIP {}", ui::ago(t)), Style::new().fg(TEAL)));
                 }

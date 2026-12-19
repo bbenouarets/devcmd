@@ -815,12 +815,12 @@ pub fn hints(app: &App) -> Vec<Hint> {
 
 fn activity_mark(t: &ThreadRow) -> Span<'static> {
     match &t.activity {
-        Activity::Running(_) => Span::styled("◐ ", th::bold(YELLOW)),
+        Activity::Running(_) => th::State::Busy.span(),
         Activity::Waiting(_) => Span::styled("? ", th::bold(PEACH)),
-        Activity::Failed => Span::styled("✗ ", th::bold(RED)),
+        Activity::Failed => th::State::Err.span(),
         Activity::Idle if t.archived => Span::styled("▫ ", Style::new().fg(OVERLAY)),
-        Activity::Idle if t.unread => Span::styled("● ", th::bold(ACCENT)),
-        Activity::Idle if t.settled => Span::styled("✓ ", Style::new().fg(OVERLAY)),
+        Activity::Idle if t.unread => th::State::Info.span(),
+        Activity::Idle if t.settled => Span::styled(format!("{} ", th::State::Ok.glyph()), Style::new().fg(OVERLAY)),
         Activity::Idle => Span::raw("  "),
     }
 }

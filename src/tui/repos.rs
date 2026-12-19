@@ -360,9 +360,9 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
         .map(|r| {
             let marked = app.repo_list.marked.contains(&r.path);
             let mut spans = vec![
-                Span::styled(if marked { "◉ " } else { "○ " }, bold(if marked { PEACH } else { OVERLAY })),
-                Span::styled(format!("{:<22} ", ui::truncate(&r.name, 22)), if current.as_ref() == Some(&r.path) { bold(ACCENT) } else { theme::text() }),
-                Span::styled(format!("{:<18} ", ui::truncate(&r.branch, 18)), Style::new().fg(MAUVE)),
+                if marked { theme::State::Marked.span() } else { Span::styled(format!("{} ", theme::State::Off.glyph()), Style::new().fg(OVERLAY)) },
+                Span::styled(format!("{} ", theme::fit(&r.name, 22)), if current.as_ref() == Some(&r.path) { bold(ACCENT) } else { theme::text() }),
+                Span::styled(format!("{} ", theme::fit(&r.branch, 18)), Style::new().fg(MAUVE)),
             ];
             if r.error.is_some() {
                 spans.push(Span::styled("error ", bold(RED)));
@@ -379,7 +379,7 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
             if r.upstream.is_none() && r.error.is_none() {
                 spans.push(Span::styled("local ", Style::new().fg(OVERLAY)));
             } else if r.changed == 0 && r.ahead == 0 && r.behind == 0 && r.error.is_none() {
-                spans.push(Span::styled("✓ ", Style::new().fg(GREEN)));
+                spans.push(Span::styled(format!("{} ", theme::State::Ok.glyph()), Style::new().fg(GREEN)));
             }
             if let Some(t) = r.last_commit {
                 spans.push(Span::styled(ui::ago(t), subtle()));

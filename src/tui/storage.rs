@@ -334,7 +334,8 @@ pub(in crate::tui) fn draw(f: &mut Frame, app: &mut App, area: Rect) {
                     let first_unsafe = !it.safe && !seen_unsafe;
                     seen_unsafe |= !it.safe;
                     let marked = s.marked.contains(&it.key);
-                    let (mark, mc) = if it.safe { (if marked { "◉ " } else { "○ " }, if marked { theme::PEACH } else { theme::GREEN }) } else { ("! ", theme::YELLOW) };
+                    let (mark, mc) = if it.safe { (if marked { theme::State::Marked.glyph() } else { theme::State::Off.glyph() }, if marked { theme::PEACH } else { theme::GREEN }) } else { (theme::State::Warn.glyph(), theme::YELLOW) };
+                    let mark = format!("{mark} ");
                     let size_color = if it.size >= 10_000_000_000 { theme::RED } else if it.size >= 1_000_000_000 { theme::PEACH } else { theme::TEXT };
                     let line = Line::from(vec![
                         Span::styled(mark, theme::bold(mc)),
