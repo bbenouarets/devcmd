@@ -52,12 +52,19 @@ impl App {
         if self.tab == Tab::Dotfiles && self.dotfiles.edit.is_some() {
             return overlay("editor");
         }
+        if self.tab == Tab::Docker && self.docker.filtering {
+            return overlay("filter");
+        }
+        if self.tab == Tab::Docker && self.docker.edit.is_some() {
+            return overlay("editor");
+        }
         if let Some((panel, _)) = crate::tui::tools::panel(self.tab) {
             return (vec![panel.to_string(), "git".to_string(), "normal".to_string()], false);
         }
         let mode = match self.tab {
             Tab::Clean if self.storage.on => "storage",
             Tab::Sync if self.scheduled.on => "jobs",
+            Tab::Docker => self.docker.section.mode(),
             t => t.tool().id,
         };
         (vec![mode.to_string(), "normal".to_string()], false)

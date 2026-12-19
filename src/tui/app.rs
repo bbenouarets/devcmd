@@ -23,7 +23,7 @@ use crate::config::VaultConfig;
 use crate::sync::conflicts::{self, Choice, Conflict};
 use crate::sync::{self as vsync, SyncState};
 use crate::util;
-use super::devtabs::{self, Container, PortRow, Proc, ProcKind};
+use super::devtabs::{self, PortRow, Proc, ProcKind};
 
 #[path = "extras.rs"]
 mod extras;
@@ -38,6 +38,8 @@ pub(super) mod storage;
 pub(super) mod backups;
 #[path = "commands.rs"]
 pub(super) mod commands;
+#[path = "docker.rs"]
+pub(super) mod docker;
 #[path = "dotfiles.rs"]
 pub(super) mod dotfiles;
 #[path = "form.rs"]
@@ -130,7 +132,6 @@ pub enum ListId {
     Servers,
     Repos,
     Conflicts,
-    Containers,
     Ports,
     Procs,
     Clean,
@@ -278,8 +279,6 @@ pub enum ConfirmAction {
     Revert(String),
     GitInit,
     Unpair { id: String, name: String },
-    RemoveContainer(Box<Container>),
-    ComposeDown(Box<Container>),
     CleanDelete(Vec<crate::clean::Entry>),
     /// Storage view, scheduled jobs and mirrors (extras.rs).
     Extra(ExtraConfirm),
@@ -358,12 +357,7 @@ pub enum JobResult {
     Discovered(Vec<Discovered>),
     RemoteRepos { url: String, result: Result<RemoteListing, String> },
     Paired(Result<String, String>),
-    Containers(Vec<Container>, Vec<String>),
     Ports(Vec<PortRow>, Vec<String>),
-    /// Text for the detail pane, if `key` is still selected.
-    Detail { key: String, title: String, text: Result<String, String> },
-    /// An action in a dev tab finished: toast and reload that tab.
-    DevDone(String, Tab),
     CleanScan(Vec<crate::clean::Entry>),
     CleanDone { freed: u64, errors: Vec<String> },
     LogSources { slug: Option<String>, device: String, result: Result<Vec<(String, String)>, String> },
@@ -481,9 +475,8 @@ pub struct App {
     pub conflict_pane: Pane,
     last_sync_refresh: Instant,
 
-    pub containers: Vec<Container>,
-    pub container_errors: Vec<String>,
-    pub container_pane: Pane,
+    /// Docker tool (docker.rs).
+    pub docker: docker::DockerState,
     pub ports: Vec<PortRow>,
     pub port_errors: Vec<String>,
     /// Show every listening port, not only development servers.
@@ -637,9 +630,7 @@ impl App {
             conflicts: Vec::new(),
             conflict_pane: Pane::default(),
             last_sync_refresh: Instant::now(),
-            containers: Vec::new(),
-            container_errors: Vec::new(),
-            container_pane: Pane::default(),
+            docker: Default::default(),
             ports: Vec::new(),
             port_errors: Vec::new(),
             ports_all: false,
@@ -979,9 +970,6 @@ impl App {
         }
         if self.tab == Tab::Sync {
             return self.load_conflict_detail(force);
-        }
-        if self.tab == Tab::Docker {
-            return self.load_container_detail(force);
         }
         if self.tab == Tab::Ports {
             return self.load_port_detail();
@@ -1337,20 +1325,6 @@ impl App {
                     self.rebuild_servers();
                     self.scan_network();
                 }
-                JobResult::Containers(list, errors) => {
-                    self.dev_loading.retain(|t| *t != Tab::Docker);
-                    let key = self.selected_container().map(Self::container_key);
-                    self.containers = list;
-                    self.container_errors = errors;
-                    self.container_pane.set_len(self.containers.len());
-                    // Keep the selection on the same container.
-                    if let Some(i) = key.and_then(|k| self.containers.iter().position(|c| Self::container_key(c) == k)) {
-                        self.container_pane.select(i);
-                    }
-                    if self.tab == Tab::Docker {
-                        self.reload_detail(true);
-                    }
-                }
                 JobResult::Ports(rows, errors) => {
                     self.dev_loading.retain(|t| *t != Tab::Ports);
                     let sel = self.selected_port().map(|r| (r.device, r.l.port));
@@ -1369,7 +1343,6 @@ impl App {
                         self.reload_detail(true);
                     }
                 }
-                JobResult::Detail { key, title, text } => self.show_container_logs(key, title, text),
                 JobResult::CleanScan(list) => {
                     self.clean_entries = list;
                     self.clean_scanned = true;
@@ -1402,11 +1375,6 @@ impl App {
                 },
                 JobResult::GitX(l) => super::gitx::on_loaded(self, l),
                 JobResult::Tool(f) => f(self),
-                JobResult::DevDone(msg, tab) => {
-                    self.toast(Level::Success, msg);
-                    self.dev_forced = true;
-                    self.load_dev_tab(tab);
-                }
                 JobResult::RemoteRepos { url, result } => {
                     if self.remote_repos_url.as_deref() == Some(&url) {
                         match result {
@@ -1463,7 +1431,8 @@ impl App {
                 dirty = true;
             }
         }
-        if self.modal.is_none() && matches!(self.tab, Tab::Docker | Tab::Ports) && self.last_dev_refresh.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
+        dirty |= docker::tick(self);
+        if self.modal.is_none() && self.tab == Tab::Ports && self.last_dev_refresh.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
             self.load_dev_tab(self.tab);
         }
         if self.modal.is_none() && self.last_sync_refresh.elapsed() > Duration::from_secs(3) {
@@ -1575,7 +1544,6 @@ impl App {
             Tab::Stash => self.stash_key(key),
             Tab::Server => self.server_key(key),
             Tab::Sync => self.sync_key(key),
-            Tab::Docker => self.docker_key(key),
             Tab::Ports => self.ports_key(key),
             Tab::Run => self.run_key(key),
             Tab::Clean => self.clean_key(key),
@@ -1590,6 +1558,7 @@ impl App {
     fn search_key(&mut self) {
         match self.tab {
             Tab::Log if self.repo.is_some() => super::gitx::open_search(self),
+            Tab::Docker => docker::start_filter(self),
             Tab::Security => {
                 self.security.filtering = true;
                 self.security_detail();
@@ -1662,7 +1631,7 @@ impl App {
                 self.scan_clean();
             }
             self.reload_detail(true);
-        } else if matches!(tab, Tab::Docker | Tab::Ports) {
+        } else if tab == Tab::Ports {
             self.load_dev_tab(tab);
             self.reload_detail(true);
         } else if matches!(tab, Tab::Monitor | Tab::Security | Tab::Repos) {
@@ -1697,7 +1666,7 @@ impl App {
             KeyCode::Char('R') if self.tab == Tab::Sync && self.scheduled.on => self.refresh_jobs(),
             KeyCode::Char('R') if self.tab == Tab::Clean => self.scan_clean(),
             KeyCode::Char('R') if matches!(self.tab, Tab::Monitor | Tab::Security | Tab::Repos) => self.open_extra_tab(self.tab),
-            KeyCode::Char('R') if matches!(self.tab, Tab::Docker | Tab::Ports) => {
+            KeyCode::Char('R') if self.tab == Tab::Ports => {
                 self.dev_forced = true;
                 self.load_dev_tab(self.tab);
             }
@@ -1765,7 +1734,6 @@ impl App {
             Tab::Server => ListId::Servers,
             Tab::Sync if self.scheduled.on => ListId::Jobs,
             Tab::Sync => ListId::Conflicts,
-            Tab::Docker => ListId::Containers,
             Tab::Ports => ListId::Ports,
             Tab::Run => ListId::Procs,
             Tab::Clean if self.storage.on => ListId::Storage,
@@ -1789,7 +1757,6 @@ impl App {
             ListId::Servers => &mut self.server_pane,
             ListId::Repos => &mut self.repo_pane,
             ListId::Conflicts => &mut self.conflict_pane,
-            ListId::Containers => &mut self.container_pane,
             ListId::Ports => &mut self.port_pane,
             ListId::Procs => &mut self.proc_pane,
             ListId::Clean => &mut self.clean_pane,
@@ -2134,7 +2101,7 @@ impl App {
 
     // ------------------------------------------------------------ docker & ports
 
-    /// Loads the containers or ports in the background (quietly when periodic).
+    /// Loads the ports in the background (quietly when periodic).
     fn load_dev_tab(&mut self, tab: Tab) {
         if self.dev_loading.contains(&tab) {
             return;
@@ -2144,22 +2111,11 @@ impl App {
         self.dev_forced = false;
         self.last_dev_refresh = Some(Instant::now());
         let cfg = self.cfg.clone();
-        let job = move || match tab {
-            Tab::Docker => {
-                let (c, e) = devtabs::containers(&cfg);
-                JobResult::Containers(c, e)
-            }
-            _ => {
-                let (p, e) = devtabs::ports(&cfg);
-                JobResult::Ports(p, e)
-            }
+        let job = move || {
+            let (p, e) = devtabs::ports(&cfg);
+            JobResult::Ports(p, e)
         };
-        let label = if tab == Tab::Docker { "docker" } else { "ports" };
-        if quiet { self.spawn_quiet(label, job) } else { self.spawn(label, job) }
-    }
-
-    pub fn selected_container(&self) -> Option<&Container> {
-        self.containers.get(self.container_pane.selected())
+        if quiet { self.spawn_quiet("ports", job) } else { self.spawn("ports", job) }
     }
 
     /// Ports shown in the list: development servers, or all with `a`.
@@ -2175,42 +2131,6 @@ impl App {
     pub fn forwarded(&self, row: &PortRow) -> Option<u16> {
         let slug = row.slug.as_ref()?;
         self.forwards.get(&(slug.clone(), row.l.port)).map(|f| f.local)
-    }
-
-    fn container_key(c: &Container) -> String {
-        format!("{}/{}", c.device, c.id)
-    }
-
-    fn load_container_detail(&mut self, force: bool) {
-        let Some(c) = self.selected_container().cloned() else {
-            let msg = if self.container_errors.is_empty() { "" } else { "see the errors above" };
-            self.detail = Detail { title: "Logs".into(), lines: vec![Line::styled(msg, theme::subtle())], height: self.detail.height, ..Default::default() };
-            return;
-        };
-        let key = Self::container_key(&c);
-        if key == self.detail.key && !force {
-            return;
-        }
-        if key != self.detail.key {
-            self.detail = Detail { key: key.clone(), title: format!("Logs · {}", c.name), lines: vec![Line::styled("loading…", theme::subtle())], height: self.detail.height, ..Default::default() };
-        }
-        self.spawn_quiet("logs", move || JobResult::Detail { title: format!("Logs · {} · {}", c.name, c.device), text: devtabs::container_logs(&c), key });
-    }
-
-    fn show_container_logs(&mut self, key: String, title: String, text: Result<String, String>) {
-        if self.tab != Tab::Docker || self.detail.key != key {
-            return;
-        }
-        let first = self.detail.lines.len() <= 1 && self.detail.scroll == 0;
-        let at_end = first || self.detail.scroll + self.detail.height >= self.detail.lines.len();
-        let lines: Vec<Line<'static>> = match text {
-            Ok(t) if t.trim().is_empty() => vec![Line::styled("(no output)", theme::subtle())],
-            Ok(t) => t.lines().map(|l| Line::raw(util::strip_ansi(l).replace('\t', "    "))).collect(),
-            Err(e) => vec![Line::styled(e, theme::bold(theme::RED))],
-        };
-        let scroll = self.detail.scroll;
-        self.detail = Detail { key, title, lines, scroll, height: self.detail.height, ..Default::default() };
-        self.detail.scroll_by(if at_end { isize::MAX / 2 } else { 0 });
     }
 
     fn load_port_detail(&mut self) {
@@ -2243,81 +2163,6 @@ impl App {
         }
         let key = format!("{}/{}", r.device, r.l.port);
         self.detail = Detail { key, title: format!("{} · {}", r.device, r.l.port), lines, height: self.detail.height, ..Default::default() };
-    }
-
-    fn container_action(&mut self, c: &Container, args: &[&str], done: &'static str) {
-        let mut cmd = c.docker();
-        cmd.args(args).arg(&c.id);
-        let name = c.name.clone();
-        self.spawn("docker", move || match devtabs::output_timeout(cmd, Duration::from_secs(60)) {
-            Ok(_) => JobResult::DevDone(format!("{done} {name}"), Tab::Docker),
-            Err(e) => JobResult::Failed(format!("{name}: {e}")),
-        });
-    }
-
-    fn docker_key(&mut self, key: KeyEvent) {
-        let Some(c) = self.selected_container().cloned() else { return };
-        match key.code {
-            KeyCode::Char('s') if c.running() => self.container_action(&c, &["stop"], "Stopped"),
-            KeyCode::Char('s') => self.container_action(&c, &["start"], "Started"),
-            KeyCode::Char('r') => self.container_action(&c, &["restart"], "Restarted"),
-            KeyCode::Char('D') => self.confirm("Remove container", &format!("Remove {} ({}) on {}? Its data outside volumes is lost.", c.name, c.image, c.device), ConfirmAction::RemoveContainer(Box::new(c)), true),
-            KeyCode::Char('e') if c.running() => {
-                let mut args = vec!["docker".to_string()];
-                if let Some(h) = &c.host {
-                    args.extend(["-H".to_string(), format!("unix://{}", h.display())]);
-                }
-                args.extend(["exec", "-it", &c.id, "sh", "-c", "command -v bash >/dev/null && exec bash || exec sh"].map(String::from));
-                self.pending = Some(Effect::Command { dir: self.cwd.clone(), args, refresh: false });
-            }
-            KeyCode::Char('e') => self.toast(Level::Info, format!("{} is not running – s starts it", c.name)),
-            KeyCode::Enter | KeyCode::Char('l') => {
-                self.focus = Focus::Detail;
-                self.detail.scroll_by(isize::MAX / 2);
-            }
-            KeyCode::Char('y') => {
-                copy_to_clipboard(&c.id);
-                self.toast(Level::Info, "Container id copied");
-            }
-            KeyCode::Char('S' | 'U' | 'X') if c.project.is_empty() => self.toast(Level::Info, format!("{} is not part of a compose project", c.name)),
-            KeyCode::Char('S') => {
-                let running = self.containers.iter().any(|o| o.project == c.project && o.device == c.device && o.running());
-                if running {
-                    self.compose_action(&c, &["stop"], "Stopped");
-                } else {
-                    self.compose_action(&c, &["start"], "Started");
-                }
-            }
-            KeyCode::Char('U') => {
-                // `up` needs the compose files – they live where the engine runs.
-                let files: Vec<&str> = c.compose_files.split(',').filter(|f| !f.is_empty()).collect();
-                if c.host.is_some() || files.is_empty() || !files.iter().all(|f| Path::new(f).is_file()) {
-                    return self.toast(Level::Info, format!("Compose files of {} are not on this device – use devcmd compose --on <device> up -d in the project", c.project));
-                }
-                let mut args: Vec<String> = Vec::new();
-                for f in files {
-                    args.extend(["-f".to_string(), f.to_string()]);
-                }
-                args.extend(["up".to_string(), "-d".to_string()]);
-                let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-                self.compose_action(&c, &refs, "Started");
-            }
-            KeyCode::Char('X') => self.confirm("Compose down", &format!("Stop and remove all containers and networks of {} on {}? Volumes are kept.", c.project, c.device), ConfirmAction::ComposeDown(Box::new(c)), true),
-            _ => {}
-        }
-    }
-
-    fn compose_action(&mut self, c: &Container, args: &[&str], done: &'static str) {
-        let mut cmd = c.docker();
-        cmd.args(["compose", "-p", &c.project]).args(args);
-        if !c.compose_dir.is_empty() && c.host.is_none() && Path::new(&c.compose_dir).is_dir() {
-            cmd.current_dir(&c.compose_dir);
-        }
-        let project = c.project.clone();
-        self.spawn("compose", move || match devtabs::output_timeout(cmd, Duration::from_secs(300)) {
-            Ok(_) => JobResult::DevDone(format!("{done} {project}"), Tab::Docker),
-            Err(e) => JobResult::Failed(format!("{project}: {e}")),
-        });
     }
 
     // ------------------------------------------------------------ devices
@@ -3127,12 +2972,6 @@ impl App {
         if let ConfirmAction::GitX(a) = action {
             return super::gitx::on_confirm(self, a);
         }
-        if let ConfirmAction::RemoveContainer(c) = action {
-            return self.container_action(&c, &["rm", "--force"], "Removed");
-        }
-        if let ConfirmAction::ComposeDown(c) = action {
-            return self.compose_action(&c, &["down"], "Took down");
-        }
         if let ConfirmAction::CleanDelete(list) = action {
             self.clean_marked.clear();
             self.spawn("clean", move || {
@@ -3228,7 +3067,7 @@ impl App {
                 let res = git::run_verbose(&repo, &["revert", "--no-edit", &h]);
                 self.report(res, &format!("Reverted {h}"));
             }
-            ConfirmAction::GitInit | ConfirmAction::TakeOther(_) | ConfirmAction::Unpair { .. } | ConfirmAction::RemoveContainer(_) | ConfirmAction::ComposeDown(_) | ConfirmAction::CleanDelete(_) | ConfirmAction::Extra(_) | ConfirmAction::GitX(_) | ConfirmAction::Tool(_) => unreachable!(),
+            ConfirmAction::GitInit | ConfirmAction::TakeOther(_) | ConfirmAction::Unpair { .. } | ConfirmAction::CleanDelete(_) | ConfirmAction::Extra(_) | ConfirmAction::GitX(_) | ConfirmAction::Tool(_) => unreachable!(),
         }
     }
 
@@ -3394,14 +3233,6 @@ impl App {
                 hint("e", "merge in editor", KeyCode::Char('e')),
                 hint("s", "sync now", KeyCode::Char('s')),
                 hint("v", "jobs", KeyCode::Char('v')),
-            ],
-            Tab::Docker => vec![
-                hint("⏎", "logs", KeyCode::Enter),
-                hint("s", "start/stop", KeyCode::Char('s')),
-                hint("r", "restart", KeyCode::Char('r')),
-                hint("e", "shell", KeyCode::Char('e')),
-                hint("D", "remove", KeyCode::Char('D')),
-                hint("S/U/X", "compose stop·start/up/down", KeyCode::Char('S')),
             ],
             Tab::Run => vec![
                 hint("b", "build", KeyCode::Char('b')),

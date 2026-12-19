@@ -16,7 +16,7 @@ use ratatui::Frame;
 use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::Rect;
 
-use super::app::{App, Hint, Pane, Tab, backups, commands, dotfiles, gitview, panels, plugins, start, t3, t3chat};
+use super::app::{App, Hint, Pane, Tab, backups, commands, docker, dotfiles, gitview, panels, plugins, start, t3, t3chat};
 
 /// Nerd Font and Unicode glyph of a tool (`[tui] icons`; ascii shows none).
 #[derive(Debug, Clone, Copy)]
@@ -157,10 +157,13 @@ pub static TOOLS: &[Tool] = &[
         id: "docker",
         title: "Docker",
         icon: icon("\u{f308}", "◫"),
-        description: "Containers here and on connected engines, compose projects, logs",
+        description: "Containers, images, volumes, networks, compose and prune – here and on connected engines: logs, stats, shells",
         needs_repo: false,
-        kind: Kind::View(Tab::Docker, BUILTIN),
-        help: &[("", ""), ("Engines", ""), ("local", "docker on this device"), ("remote", "devcmd docker connect <device>"), ("", ""), ("J/K", "scroll logs")],
+        kind: Kind::View(
+            Tab::Docker,
+            View { draw: docker::draw, key: docker::key, hints: docker::hints, open: docker::open, detail: docker::detail, pane: Some(|a| a.docker.pane()), refresh: Some(docker::refresh), capture: Some(docker::capture) },
+        ),
+        help: &[("", ""), ("Sections", ""), ("1-6 / < >", "containers, images, volumes, networks, compose, system"), ("v / V", "next / previous detail view"), ("^f", "filter the detail"), ("", ""), ("Engines", ""), ("local", "docker on this device"), ("remote", "devcmd docker connect <device>"), ("", ""), ("J/K", "scroll the detail")],
     },
     Tool {
         id: "ports",

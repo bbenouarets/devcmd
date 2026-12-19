@@ -7,7 +7,9 @@ devcmd image push myapp:dev --to mac       # from here to the Mac
 devcmd image pull postgres:17 --from linux # from there to here
 ```
 
-The image goes straight from one Docker engine to the other (`docker save | docker load`) with a progress display – no registry. The other device has to share Docker (`devcmd allow docker`).
+The image goes straight from one Docker engine to the other (`docker save | docker load`) with a progress display – no registry. The other device has to share Docker (`devcmd allow docker`). In the [TUI](tui.md#docker-tool): Docker tool, Images, `s`.
+
+Volumes go as tar.gz through this device: `devcmd docker volume backup <volume> --on <device>` and `restore` ([more](remote-docker.md#managing-engines)).
 
 ## Database snapshots
 

@@ -596,6 +596,114 @@ mod flows {
         (base, app)
     }
 
+    /// The Docker tool with fake data (tests never call docker): sections,
+    /// detail views, per-section keymap modes, confirmations, the filter.
+    #[test]
+    fn docker_tool() {
+        use super::app::docker::{self, Section};
+        use super::devtabs::Container;
+        use crate::dockerm as dm;
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let (base, mut app) = tui_app("dockertool");
+        let mut term = Terminal::new(TestBackend::new(160, 34)).unwrap();
+        let draw = |term: &mut Terminal<TestBackend>, app: &mut App| {
+            term.draw(|f| super::ui::draw(f, app)).unwrap();
+            rows(term).join("\n")
+        };
+        app.run_action("tool.open:docker");
+        assert_eq!(app.tab, Tab::Docker);
+        let eng = dm::Eng { name: "box (this device)".into(), ..Default::default() };
+        let c = |name: &str, project: &str, service: &str, state: &str| Container {
+            device: eng.name.clone(),
+            id: format!("{name:0>12}").chars().take(12).collect(),
+            name: name.into(),
+            image: "nginx:1".into(),
+            state: state.into(),
+            status: if state == "running" { "Up 2 hours".into() } else { "Exited (1) 1 hour ago".into() },
+            ports: "0.0.0.0:8080->80/tcp".into(),
+            project: project.into(),
+            service: service.into(),
+            ..Default::default()
+        };
+        let d = &mut app.docker;
+        d.containers = vec![c("shop-web-1", "shop", "web", "running"), c("shop-db-1", "shop", "db", "exited"), c("loose", "", "", "running")];
+        d.projects = docker::projects(&d.containers);
+        d.rows = docker::compose_rows(&d.projects);
+        d.images = vec![dm::Image { eng: eng.clone(), id: "84962f84a57f".into(), repo: "nginx".into(), tag: "1".into(), size: "190MB".into(), created: "3 days ago".into(), containers: 2 }];
+        d.volumes = vec![dm::Volume { eng: eng.clone(), name: "pgdata".into(), driver: "local".into(), size: "1.1GB".into(), links: 1, ..Default::default() }];
+        d.networks = vec![dm::Network { eng: eng.clone(), id: "d6fd36b50f2e".into(), name: "shop_default".into(), driver: "bridge".into(), subnet: "172.18.0.0/16".into(), containers: vec![("shop-web-1".into(), "172.18.0.2/16".into())], ..Default::default() }];
+        d.systems = vec![dm::System { eng: eng.clone(), df: dm::parse_df(r#"{"Active":"2","Reclaimable":"10GB (67%)","Size":"15GB","TotalCount":"47","Type":"Images"}"#), info: vec![("CPUs".into(), "20".into())] }];
+        for (i, n) in [3, 1, 1, 1, 3, 1].into_iter().enumerate() {
+            d.panes[i].set_len(n);
+        }
+        app.reload_detail(true);
+        let screen = draw(&mut term, &mut app);
+        assert!(screen.contains("1 Containers") && screen.contains("6 System") && screen.contains("logs·stats·info·top·json"), "{screen}");
+        assert!(screen.contains("shop-web-1") && screen.contains(":8080") && screen.contains("2/3 running"), "{screen}");
+        assert!(screen.contains("follow logs") && screen.contains("open port"), "{screen}");
+        assert_eq!(app.key_chain().0[0], "docker");
+
+        // v: stats view; waits for the first sample.
+        press(&mut app, KeyCode::Char('v'));
+        assert!(draw(&mut term, &mut app).contains("waiting for the first sample"));
+        // D asks first; n cancels without running anything.
+        press(&mut app, KeyCode::Char('D'));
+        assert!(matches!(&app.modal, Some(Modal::Confirm { message, danger: true, .. }) if message.contains("Stop and remove shop-web-1")));
+        press(&mut app, KeyCode::Char('n'));
+        assert!(app.modal.is_none() && !app.jobs.iter().any(|j| j.starts_with("docker")));
+        // e picks a shell.
+        press(&mut app, KeyCode::Char('e'));
+        assert!(matches!(&app.modal, Some(Modal::Pick { title, items, .. }) if title.contains("Shell in shop-web-1") && items.len() == 7));
+        press(&mut app, KeyCode::Esc);
+
+        // Sections: own modes, lists and details computed from what is loaded.
+        for (key, sec, mode, want) in [
+            ('2', Section::Images, "docker_images", "used by 2"),
+            ('3', Section::Volumes, "docker_volumes", "1.1GB"),
+            ('4', Section::Networks, "docker_networks", "1 connected"),
+            ('5', Section::Compose, "docker_compose", "files elsewhere"),
+            ('6', Section::System, "docker_system", "images 15GB"),
+        ] {
+            press(&mut app, KeyCode::Char(key));
+            assert_eq!(app.docker.section, sec);
+            assert_eq!(app.key_chain().0[0], mode);
+            let screen = draw(&mut term, &mut app);
+            assert!(screen.contains(want), "{sec:?}: {screen}");
+        }
+        let screen = draw(&mut term, &mut app);
+        assert!(screen.contains("Images") && screen.contains("10GB (67%)"), "{screen}");
+        // X in System: choose what, then confirm.
+        press(&mut app, KeyCode::Char('X'));
+        assert!(matches!(&app.modal, Some(Modal::Pick { items, .. }) if items.len() == 8));
+        press(&mut app, KeyCode::Enter);
+        assert!(matches!(&app.modal, Some(Modal::Confirm { message, .. }) if message.contains("all stopped containers on box")));
+        press(&mut app, KeyCode::Char('n'));
+
+        // Networks: info from the listing; ctrl+f filters the detail.
+        press(&mut app, KeyCode::Char('4'));
+        let screen = draw(&mut term, &mut app);
+        assert!(screen.contains("172.18.0.0/16") && screen.contains("shop-web-1"), "{screen}");
+        ctrl(&mut app, 'f');
+        assert_eq!(app.key_chain().0[0], "filter");
+        typ(&mut app, "subnet");
+        let screen = draw(&mut term, &mut app);
+        assert!(screen.contains("/subnet") && !screen.contains("172.18.0.2/16"), "{screen}");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Esc);
+        assert!(app.docker.filter.is_empty());
+
+        // Compose: a service row and its status; files elsewhere → no up.
+        press(&mut app, KeyCode::Char('5'));
+        press(&mut app, KeyCode::Char('j'));
+        app.reload_detail(false);
+        let screen = draw(&mut term, &mut app);
+        assert!(screen.contains("Status · shop/db") && screen.contains("shop-db-1"), "{screen}");
+        press(&mut app, KeyCode::Char('u'));
+        assert!(app.procs.is_empty() && app.modal.is_none());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// The tools with their own views: launcher, rendering, the command form
     /// (key-driven; nothing is run), the dotfiles list and its editor.
     #[test]

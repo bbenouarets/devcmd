@@ -42,6 +42,7 @@ DEVCMD_SNAPSHOT=/path/to/repo DEVCMD_KEYS="2,3,?" cargo test render_tabs -- --ig
 | `src/profile.rs` | `devcmd profile`: profiler scripts per language, perf → flamegraph SVG |
 | `src/devcontainer.rs` | `devcmd devcontainer`: `devcontainer.json` on another device's Docker engine |
 | `src/dockerx.rs` | Docker engines of other devices for one command; `image push/pull`, `db dump/restore/copy` |
+| `src/dockerm.rs` | Docker management on this and the connected engines: listings and parsers for the TUI's Docker tool (images, volumes, networks, stats, df, inspect facts with masked secrets), `docker stats/df/prune/volume` |
 | `src/expose.rs` | `devcmd expose`: time-limited LAN forward with a QR code |
 | `src/dashboard.rs` | `devcmd dashboard` and `/api/overview`, terminal and web view |
 | `src/schedule.rs` | `devcmd schedule` and the scheduler in the service |
@@ -54,7 +55,7 @@ DEVCMD_SNAPSHOT=/path/to/repo DEVCMD_KEYS="2,3,?" cargo test render_tabs -- --ig
 | `src/git.rs` | git CLI wrapper |
 | `src/config.rs` | `config.toml` |
 | `src/notify.rs` | Desktop notifications |
-| `src/tui/` | TUI: `app.rs` state & input, `ui.rs` rendering (title bar, toolbar, footer, built-in views), `tools.rs` tool registry, `launcher.rs` (`/`), `palette.rs` (`:`), `picker.rs` (Themes tool), `theme.rs` colour schemes and style helpers, `keymap.rs` keymap engine + `keydefs.rs` default actions + `input.rs` keys → actions, `lua.rs` init.lua, `keys.rs` key helpers, `editor.rs`, `highlight.rs`, `devtabs.rs` (Docker and Ports), `gitview.rs` (the Git tool: panels, layout, the extra git actions), `start.rs` (start screen, recent repositories) |
+| `src/tui/` | TUI: `app.rs` state & input, `ui.rs` rendering (title bar, toolbar, footer, built-in views), `tools.rs` tool registry, `launcher.rs` (`/`), `palette.rs` (`:`), `picker.rs` (Themes tool), `theme.rs` colour schemes and style helpers, `keymap.rs` keymap engine + `keydefs.rs` default actions + `input.rs` keys → actions, `lua.rs` init.lua, `keys.rs` key helpers, `editor.rs`, `highlight.rs`, `docker.rs` (Docker tool: sections, one keymap mode each, detail views, actions), `devtabs.rs` (container listing, Ports, Run), `gitview.rs` (the Git tool: panels, layout, the extra git actions), `start.rs` (start screen, recent repositories) |
 
 ## Adding a TUI tool
 
