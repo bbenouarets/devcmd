@@ -1,5 +1,6 @@
 mod appjson;
 mod audit;
+mod backup;
 mod bench;
 mod browse;
 mod build;
@@ -1076,10 +1077,21 @@ enum MirrorCmd {
         #[arg(long, default_value = "all")]
         to: String,
     },
-    /// Show mirrors and when they were updated
+    /// Show mirrors, when they were updated and their newest WIP snapshot
     List,
     /// Update all mirrors now
     Update,
+    /// Recreate a working repository from a mirror: all branches as local
+    /// branches, tags, the device's remotes and stash entries
+    Restore {
+        device: String,
+        repo: String,
+        /// Target folder (default: ./<repo>)
+        dir: Option<std::path::PathBuf>,
+        /// Also apply the newest snapshot of the uncommitted changes
+        #[arg(long)]
+        wip: bool,
+    },
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -1387,6 +1399,7 @@ fn real_main() -> Result<()> {
                 MirrorCmd::Remove { device, repo, delete } => mirror::Action::Remove { device, repo, delete },
                 MirrorCmd::List => mirror::Action::List,
                 MirrorCmd::Update => mirror::Action::Update,
+                MirrorCmd::Restore { device, repo, dir, wip } => mirror::Action::Restore { device, repo, dir, wip },
             };
             // Fetching goes through this device's server.
             let _server = if matches!(action, mirror::Action::Add { .. } | mirror::Action::Update) { local_server(&mut Config::load()?, None, false)? } else { None };

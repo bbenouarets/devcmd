@@ -107,6 +107,7 @@ devcmd top [--on <device>] [-n 15] [-w]  # processes with the highest CPU/memory
 devcmd wake <device> [--no-wait]        # Wake-on-LAN (MAC learned while it was online)
 devcmd address <device> [host[:port]] [--remove]   # extra addresses: Tailscale name/IP, VPN, fixed IP
 devcmd mirror add <device> [repo] | list | update | remove <device> [repo] [--delete]
+devcmd mirror restore <device> <repo> [dir] [--wip]   # working repo from a mirror: all branches local, remotes, stashes (+ uncommitted changes)
 devcmd mirror push [repo|--all] [--to all|<device>,…]   # every paired device keeps a backup of this device's repository
 devcmd ports [--on <device>|all] [--all]   # running dev servers: port, program, project, container, how to reach
 devcmd space [--on <device>] [--deep]                 # what fills the disk: caches, simulators, archives, Docker, models, VMs, largest folders
@@ -125,7 +126,7 @@ devcmd forward --on <device> --auto [ports…]   # forward the device's dev serv
 - **`devcmd dev`, `devcmd debug` and `forward --auto` run until stopped** and wait for a debugger/forever – start them in the background, or leave them to the user. `debug` needs `allow builds` and `allow ports` there.
 - **`devcmd ports --on <device>`** needs `allow ports` there; localhost-only servers are reached with `devcmd forward --on <device> <port>`.
 - **Outside the LAN:** devcmd tries the last address, mDNS, `devcmd address` entries and the addresses the device reported (e.g. its Tailscale IP). The pinned certificate is checked on every address.
-- **Mirrors** are bare repos under `<data>/devcmd/repos/mirrors/<device>/`, updated by the service every 15 minutes. Restore with `git clone <path>`.
+- **Mirrors** are bare repos under `<data>/devcmd/repos/mirrors/<device>/`, updated by the service every 15 minutes. Before each update the source device copies its working copy's local branches/tags (`refs/devcmd/backup/heads|tags/*`), stash entries (`refs/devcmd/backup/stash/<n>`), remotes (`refs/devcmd/backup/meta`) and a snapshot of uncommitted changes (`refs/devcmd/wip/<unix time>`, newest 10, untracked files ≤ 5 MB, built with a temporary index) into its served bare repo (`backup.rs`, `POST /api/mirror/snapshot`; off with `[server] mirror_wip = false`). Restore with `devcmd mirror restore <device> <repo> [dir] [--wip]`.
 
 ### MCP
 `devcmd mcp` is an MCP server on stdio (`claude mcp add devcmd -- devcmd mcp`) with tools like `devcmd_build`, `devcmd_test`, `devcmd_shell`, `devcmd_send`, `devcmd_clipboard_get`, `devcmd_handoff`.
@@ -265,7 +266,7 @@ Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] aut
   - `transfer.rs`: `send`, `clip` (text and PNG images), clipboard sync (`/api/send`, `/api/clip`)
   - `browse.rs`: `ls`, `fetch`, the TUI's file browser (`/api/files/list`, `/api/files/get`)
   - `sysinfo.rs`: stats, interfaces, MAC, Wake-on-LAN
-  - `mirror.rs`: repository mirrors (also `mirror push` to all devices)
+  - `mirror.rs`: repository mirrors (also `mirror push` to all devices, `mirror restore`); `backup.rs`: the source side (branches, stashes, WIP snapshots into `refs/devcmd/`)
   - `envsync.rs`: `.env` sync; `stash.rs`: stash to/from devices; `presets.rs`: vault presets
   - `mcp.rs`: the MCP server
   - `clean.rs`: `devcmd clean`

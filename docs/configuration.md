@@ -22,6 +22,7 @@ name = "Laptop"    # device name on the network, for peers and in the vault hist
 [server]
 serve = true       # run the server in the service
 port = 9420
+mirror_wip = true  # devices mirroring this one also get local branches, stashes and uncommitted changes (docs/mirror.md)
 
 [service]
 auto = true        # set up the service automatically on first use
