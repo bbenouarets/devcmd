@@ -9,7 +9,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::ListItem;
 
-use super::app::{App, Detail, Focus, Hint, Level, ListId, Pane, hint};
+use super::app::{App, Detail, Focus, Hint, Level, ListId, Pane, ctrl_hint, hint};
 use super::theme::{self, *};
 use super::ui;
 use crate::config::{Config, ShareKind, unix_now};
@@ -37,7 +37,7 @@ pub struct SecurityState {
     pub pane: Pane,
     pub rows: Vec<Row>,
     pub audit: Vec<crate::audit::Entry>,
-    /// Text filter of the audit log, typed after `/`.
+    /// Text filter of the audit log, typed after `ctrl+f`.
     pub filter: String,
     pub filtering: bool,
     /// Index into WHAT.
@@ -201,10 +201,6 @@ impl App {
 
     pub(super) fn security_key(&mut self, key: KeyEvent) {
         match key.code {
-            KeyCode::Char('/') => {
-                self.security.filtering = true;
-                self.security_detail();
-            }
             KeyCode::Char('w') => {
                 self.security.what = (self.security.what + 1) % WHAT.len();
                 self.security_detail();
@@ -256,7 +252,7 @@ impl App {
         vec![
             hint("x", "revoke", KeyCode::Char('x')),
             hint("+", "extend 1h", KeyCode::Char('+')),
-            hint("/", "filter log", KeyCode::Char('/')),
+            ctrl_hint("^f", "filter log", 'f'),
             hint("w", if self.security.what == 0 { "all kinds" } else { WHAT[self.security.what] }, KeyCode::Char('w')),
             hint("a", if self.security.all { "all devices" } else { "this device" }, KeyCode::Char('a')),
             hint("r", "reload", KeyCode::Char('r')),

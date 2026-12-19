@@ -6,12 +6,15 @@ mod editor;
 mod gitx;
 mod highlight;
 mod keys;
+mod launcher;
 mod monitor;
 mod notes;
 mod palette;
+mod picker;
 mod repos;
 mod security;
 mod theme;
+mod tools;
 mod ui;
 
 use std::io::{self, Write};
@@ -412,7 +415,7 @@ mod flows {
         assert!(app.status.files.iter().all(|f| f.section == crate::git::Section::Staged));
         // Tab bar.
         term.draw(|f| super::ui::draw(f, &mut app)).unwrap();
-        let (rect, _) = *app.hits.iter().find(|(_, h)| matches!(h, Hit::Tab(Tab::Server))).unwrap();
+        let (rect, _) = *app.hits.iter().find(|(_, h)| matches!(h, Hit::Tool("devices"))).unwrap();
         click(&mut app, rect.x + 1, rect.y);
         assert_eq!(app.tab, Tab::Server);
         // Wheel over the list moves the selection.
@@ -527,6 +530,195 @@ mod flows {
         assert!(screen(&term).contains("Hooks: install"));
         app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.modal.is_none());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Rows of the screen as text.
+    fn rows(term: &ratatui::Terminal<ratatui::backend::TestBackend>) -> Vec<String> {
+        let buf = term.backend().buffer();
+        (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_string()).collect()
+    }
+
+    /// A repository and an app with the default `[tui]` (not the user's).
+    fn tui_app(name: &str) -> (std::path::PathBuf, App) {
+        let base = std::env::temp_dir().join(format!("devcmd-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        git(&base, &["init", "-q", "-b", "main"]);
+        std::fs::write(base.join("a.txt"), "a").unwrap();
+        let mut app = App::new(base.clone());
+        app.cfg.tui = Default::default();
+        app.tui_config_path = Some(base.join("config.toml"));
+        app.apply_tui_config();
+        (base, app)
+    }
+
+    #[test]
+    fn toolbar_and_launcher() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        let (base, mut app) = tui_app("toolbar");
+        let mut term = Terminal::new(TestBackend::new(140, 30)).unwrap();
+        let draw = |term: &mut Terminal<TestBackend>, app: &mut App| {
+            term.draw(|f| super::ui::draw(f, app)).unwrap();
+            rows(term)
+        };
+        // Pinned tools only, with icons and keys; `/ more` at the right.
+        let screen = draw(&mut term, &mut app);
+        assert_eq!(
+            screen[2],
+            "   1 ± Status 1    2 ≡ Log    3 ⎇ Branches    6 ⌂ Devices    0 ▶ Run    9 ⇌ Ports                                                   / more"
+        );
+        assert!(screen[3].contains("━━━━━━━━━━━━━━━"));
+        // A tool that is not pinned opens in the temporary slot, which the next one replaces.
+        press(&mut app, KeyCode::Char('8'));
+        assert_eq!(app.tab, Tab::Docker);
+        let screen = draw(&mut term, &mut app);
+        assert!(screen[2].contains("9 ⇌ Ports  │  8 ◫ Docker"), "{}", screen[2]);
+        press(&mut app, KeyCode::Char('@'));
+        let screen = draw(&mut term, &mut app);
+        assert!(screen[2].contains("│  @ ⚷ Security") && !screen[2].contains("Docker"), "{}", screen[2]);
+        // [ / ] cycle through the toolbar.
+        press(&mut app, KeyCode::Char(']'));
+        assert_eq!(app.tab, Tab::Status);
+        press(&mut app, KeyCode::Char('['));
+        assert_eq!(app.tab, Tab::Security);
+
+        // `/` opens the launcher: recently used first, then the registry.
+        press(&mut app, KeyCode::Char('/'));
+        let l = app.launcher.as_ref().unwrap();
+        assert_eq!(l.matches.iter().take(3).map(|t| t.id).collect::<Vec<_>>(), ["security", "status", "docker"]);
+        let screen = draw(&mut term, &mut app);
+        let all = screen.join("\n");
+        assert!(all.contains(" Tools ") && all.contains(" Preview ") && all.contains("What paired devices may use here"), "{all}");
+        assert!(all.contains("◐ Themes") && all.contains("temporary slot"), "{all}");
+        typ(&mut app, "wor");
+        assert_eq!(app.launcher.as_ref().unwrap().chosen().unwrap().id, "worktrees");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.launcher.is_none());
+        assert_eq!(app.tab, Tab::Worktrees);
+        press(&mut app, KeyCode::Char('/'));
+        press(&mut app, KeyCode::Esc);
+        assert!(app.launcher.is_none());
+
+        // Mouse: `/ more`, a launcher row, a toolbar entry.
+        let click = |app: &mut App, r: ratatui::layout::Rect| app.on_mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: r.x + 1, row: r.y, modifiers: KeyModifiers::NONE });
+        draw(&mut term, &mut app);
+        let (more, _) = *app.hits.iter().find(|(_, h)| matches!(h, Hit::Key(KeyCode::Char('/'), _))).unwrap();
+        click(&mut app, more);
+        assert!(app.launcher.is_some());
+        draw(&mut term, &mut app);
+        let (row, _) = *app.hits.iter().find(|(_, h)| matches!(h, Hit::Launcher(1))).unwrap();
+        let second = app.launcher.as_ref().unwrap().matches[1].id;
+        click(&mut app, row);
+        assert!(app.launcher.is_none());
+        assert_eq!(app.tab.tool().id, second);
+        draw(&mut term, &mut app);
+        let (log, _) = *app.hits.iter().find(|(_, h)| matches!(h, Hit::Tool("log"))).unwrap();
+        click(&mut app, log);
+        assert_eq!(app.tab, Tab::Log);
+
+        // The palette lists tools; pinning saves only `[tui] toolbar`.
+        std::fs::write(base.join("config.toml"), "[server]\nport = 19555\n").unwrap();
+        press(&mut app, KeyCode::Char('8'));
+        app.run_palette(super::palette::Run::Pin("docker", true));
+        assert!(app.toolbar.contains(&"docker") && app.transient.is_none());
+        let saved = std::fs::read_to_string(base.join("config.toml")).unwrap();
+        assert!(saved.contains("port = 19555") && saved.contains("\"docker\""), "{saved}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn theme_picker_previews_saves_and_reverts() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::style::Color;
+        let (base, mut app) = tui_app("picker");
+        let cfg = base.join("config.toml");
+        std::fs::write(&cfg, "[server]\nport = 19556\n\n[tui]\ntheme = \"default\"\n\n[tui.keys]\npalette = \"ctrl+k\"\n").unwrap();
+        let mut term = Terminal::new(TestBackend::new(120, 34)).unwrap();
+        let logo_bg = |term: &mut Terminal<TestBackend>, app: &mut App| {
+            term.draw(|f| super::ui::draw(f, app)).unwrap();
+            term.backend().buffer()[(2, 0)].bg
+        };
+        assert_eq!(logo_bg(&mut term, &mut app), Color::Rgb(137, 180, 250));
+        // Opened from the launcher; moving previews at once.
+        press(&mut app, KeyCode::Char('/'));
+        typ(&mut app, "themes");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.picker.is_some());
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(super::theme::current(), "catppuccin-macchiato");
+        assert_eq!(logo_bg(&mut term, &mut app), Color::Rgb(0x8a, 0xad, 0xf4));
+        let screen = rows(&term).join("\n");
+        assert!(screen.contains(" Themes ") && screen.contains("catppuccin-latte") && screen.contains("light"), "{screen}");
+        // esc reverts.
+        press(&mut app, KeyCode::Esc);
+        assert!(app.picker.is_none());
+        assert_eq!(super::theme::current(), "catppuccin-mocha");
+        assert_eq!(logo_bg(&mut term, &mut app), Color::Rgb(137, 180, 250));
+
+        // Nord, double borders, opaque background; ⏎ saves only [tui].
+        app.open_tool(super::tools::find("themes").unwrap());
+        let nord = app.picker.as_ref().unwrap().rows.iter().position(|r| *r == super::picker::Row::Theme("nord")).unwrap();
+        app.picker_click(nord);
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(super::theme::current(), "nord");
+        press(&mut app, KeyCode::Char('l'));
+        press(&mut app, KeyCode::Char('l'));
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char(' '));
+        let look = super::theme::look();
+        assert_eq!((look.border, look.transparent), (super::theme::BorderStyle::Double, false));
+        press(&mut app, KeyCode::Enter);
+        assert!(app.picker.is_none());
+        let saved = std::fs::read_to_string(&cfg).unwrap();
+        assert!(saved.contains("theme = \"nord\"") && saved.contains("border = \"double\"") && saved.contains("transparent = false"), "{saved}");
+        assert!(saved.contains("port = 19556") && saved.contains("palette = \"ctrl+k\""), "{saved}");
+        assert_eq!(app.cfg.tui.theme, "nord");
+        // The saved look is active: nord colours, double borders, nord background everywhere.
+        assert_eq!(logo_bg(&mut term, &mut app), Color::Rgb(0x88, 0xc0, 0xd0));
+        let screen = rows(&term).join("\n");
+        assert!(screen.contains('╔') && screen.contains('╝'), "{screen}");
+        assert_eq!(term.backend().buffer()[(60, 20)].bg, Color::Rgb(0x2e, 0x34, 0x40));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn styles_render() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::style::Color;
+        let (base, mut app) = tui_app("styles");
+        let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        let mut render = |app: &mut App, tui: crate::config::TuiConfig| {
+            app.cfg.tui = tui;
+            app.apply_tui_config();
+            term.draw(|f| super::ui::draw(f, app)).unwrap();
+            (rows(&term), term.backend().buffer().clone())
+        };
+        // Compact, ascii, plain status line: toolbar right below the title bar, no icons, no pills.
+        let (screen, _) = render(&mut app, crate::config::TuiConfig { density: "compact".into(), icons: "ascii".into(), statusline: "plain".into(), ..Default::default() });
+        assert!(screen[0].starts_with(" devcmd  devcmd-styles"), "{}", screen[0]);
+        assert!(screen[1].starts_with("  1 Status 1  2 Log  3 Branches"), "{}", screen[1]);
+        assert!(screen[3].starts_with("╭"), "{}", screen[3]);
+        // Powerline with Nerd Font glyphs; no borders.
+        let (screen, buf) = render(&mut app, crate::config::TuiConfig { statusline: "powerline".into(), icons: "nerd".into(), border: "none".into(), ..Default::default() });
+        assert!(screen[0].contains('\u{e0b0}') && screen[0].contains('\u{e0a0}'), "{}", screen[0]);
+        assert!(!screen.join("").contains('╭') && screen[5].contains("Changes"), "{}", screen[5]);
+        // The arrow after the logo takes the next segment's colour as background.
+        let arrow = (0..120).find(|x| buf[(*x, 0)].symbol() == "\u{e0b0}").unwrap();
+        assert_eq!(buf[(arrow, 0)].fg, super::theme::ACCENT);
+        // Light scheme with an opaque background; overrides on top.
+        let mut colors = std::collections::BTreeMap::new();
+        colors.insert("accent".to_string(), "#ff8800".to_string());
+        let (_, buf) = render(&mut app, crate::config::TuiConfig { theme: "gruvbox-light".into(), transparent: Some(false), colors, ..Default::default() });
+        assert_eq!(buf[(2, 0)].bg, Color::Rgb(255, 136, 0));
+        assert_eq!(buf[(60, 20)].bg, Color::Rgb(0xfb, 0xf1, 0xc7));
+        assert_eq!(buf[(0, 29)].bg, Color::Rgb(0xf2, 0xe5, 0xbc));
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -7,7 +7,7 @@ use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, List, ListItem, ListState, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap};
+use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap};
 
 use super::app::*;
 use super::highlight;
@@ -19,40 +19,27 @@ pub(super) const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴"
 pub fn draw(f: &mut Frame, app: &mut App) {
     app.hits.clear();
     app.list_areas.clear();
+    // Comfortable: blank rows around the toolbar and above the footer.
+    let gap = if theme::look().compact() { 0 } else { 1 };
     let [header, _gap0, tabs, _rule, _gap, body, _gap2, footer] = Layout::vertical([
         Constraint::Length(1),
+        Constraint::Length(gap),
         Constraint::Length(1),
         Constraint::Length(1),
-        Constraint::Length(1),
-        Constraint::Length(1),
+        Constraint::Length(gap),
         Constraint::Min(3),
-        Constraint::Length(1),
+        Constraint::Length(gap),
         Constraint::Length(1),
     ])
     .areas(f.area());
 
     draw_header(f, app, header);
-    draw_tabs(f, app, tabs);
-    let body = body.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
+    draw_toolbar(f, app, tabs);
+    let body = body.inner(ratatui::layout::Margin { horizontal: gap, vertical: 0 });
     if app.repo.is_none() && app.tab.needs_repo() {
         draw_no_repo(f, app, body);
     } else {
-        match app.tab {
-            Tab::Status => draw_status(f, app, body),
-            Tab::Log => draw_log(f, app, body),
-            Tab::Branches => draw_branches(f, app, body),
-            Tab::Worktrees => draw_worktrees(f, app, body),
-            Tab::Stash => draw_stash(f, app, body),
-            Tab::Server => draw_server(f, app, body),
-            Tab::Sync => draw_sync(f, app, body),
-            Tab::Docker => draw_docker(f, app, body),
-            Tab::Ports => draw_ports(f, app, body),
-            Tab::Run => draw_run(f, app, body),
-            Tab::Clean => draw_clean(f, app, body),
-            Tab::Monitor => super::monitor::draw(f, app, body),
-            Tab::Security => super::security::draw(f, app, body),
-            Tab::Repos => super::repos::draw(f, app, body),
-        }
+        (super::tools::view(app.tab).draw)(f, app, body);
     }
     super::gitx::draw(f, app, body);
     draw_footer(f, app, footer);
@@ -69,36 +56,79 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             draw_help(f, app);
         }
     }
-    if app.palette.is_some() {
+    if app.palette.is_some() || app.launcher.is_some() {
         let all = f.area();
         f.buffer_mut().set_style(all, Style::new().fg(OVERLAY).add_modifier(Modifier::DIM));
         app.hits.clear();
         super::palette::draw(f, app);
+        super::launcher::draw(f, app);
+    }
+    if app.picker.is_some() {
+        // No dimming: the view behind is the preview.
+        app.hits.clear();
+        super::picker::draw(f, app);
     }
     theme::apply(f.buffer_mut());
+}
+
+/// Body of the built-in tabs (`tools::View::draw`).
+pub(super) fn draw_builtin(f: &mut Frame, app: &mut App, body: Rect) {
+    {
+        match app.tab {
+            Tab::Status => draw_status(f, app, body),
+            Tab::Log => draw_log(f, app, body),
+            Tab::Branches => draw_branches(f, app, body),
+            Tab::Worktrees => draw_worktrees(f, app, body),
+            Tab::Stash => draw_stash(f, app, body),
+            Tab::Server => draw_server(f, app, body),
+            Tab::Sync => draw_sync(f, app, body),
+            Tab::Docker => draw_docker(f, app, body),
+            Tab::Ports => draw_ports(f, app, body),
+            Tab::Run => draw_run(f, app, body),
+            Tab::Clean => draw_clean(f, app, body),
+            Tab::Monitor => super::monitor::draw(f, app, body),
+            Tab::Security => super::security::draw(f, app, body),
+            Tab::Repos => super::repos::draw(f, app, body),
+            #[allow(unreachable_patterns)]
+            _ => {}
+        }
+    }
 }
 
 // ---------------------------------------------------------------- chrome
 
 fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
     f.buffer_mut().set_style(area, Style::new().bg(MANTLE));
-    let mut left = vec![Span::styled(" ◆ devcmd ", pill(ACCENT)), Span::styled("  ", Style::new())];
+    let look = theme::look();
+    let logo = format!("{}devcmd", icon("\u{f489} ", "◆ ", ""));
+    // Blocks keep the repository name as plain text; powerline makes it a segment.
+    let mut parts = vec![(logo, ACCENT)];
+    if app.repo.is_some() && look.statusline == theme::Statusline::Powerline {
+        parts.push((app.repo_name.clone(), BORDER));
+    }
+    let mut left = theme::bar_segments(&parts, false);
+    if let (Some(seg), true) = (left.iter_mut().rev().find(|s| s.content.contains(app.repo_name.as_str())), parts.len() > 1) {
+        seg.style = Style::new().bg(BORDER).fg(TEXT).add_modifier(Modifier::BOLD);
+    }
+    left.push(Span::raw(if look.statusline == theme::Statusline::Plain { " " } else { "  " }));
     if app.repo.is_some() {
-        left.push(Span::styled(app.repo_name.clone(), bold(TEXT)));
-        left.push(Span::styled("  ", subtle()));
+        if parts.len() == 1 {
+            left.push(Span::styled(app.repo_name.clone(), bold(TEXT)));
+            left.push(Span::styled("  ", subtle()));
+        }
         let branch = if app.status.branch.is_empty() { "…".to_string() } else { app.status.branch.clone() };
-        left.push(Span::styled(format!(" {branch}"), bold(MAUVE)));
+        left.push(Span::styled(format!("{}{branch}", icon("\u{e0a0} ", "⎇ ", "")), bold(MAUVE)));
         match &app.status.upstream {
             Some(u) => {
-                left.push(Span::styled(format!("  → {u}"), subtle()));
+                left.push(Span::styled(format!("  {} {u}", icon("→", "→", "->")), subtle()));
                 if app.status.ahead > 0 {
-                    left.push(Span::styled(format!(" ↑{}", app.status.ahead), bold(GREEN)));
+                    left.push(Span::styled(format!(" {}{}", icon("↑", "↑", "+"), app.status.ahead), bold(GREEN)));
                 }
                 if app.status.behind > 0 {
-                    left.push(Span::styled(format!(" ↓{}", app.status.behind), bold(RED)));
+                    left.push(Span::styled(format!(" {}{}", icon("↓", "↓", "-"), app.status.behind), bold(RED)));
                 }
                 if app.status.ahead == 0 && app.status.behind == 0 {
-                    left.push(Span::styled(" ✓", Style::new().fg(GREEN)));
+                    left.push(Span::styled(format!(" {}", icon("\u{f00c}", "✓", "ok")), Style::new().fg(GREEN)));
                 }
             }
             None => left.push(Span::styled("  no upstream", subtle())),
@@ -108,63 +138,103 @@ fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
     }
     f.render_widget(Paragraph::new(Line::from(left)), area);
 
-    let mut right = Vec::new();
+    let mut segs = Vec::new();
     if !app.conflicts.is_empty() {
         let n = app.conflicts.len();
-        right.push(Span::styled(format!(" ▲ {n} sync conflict{} ", if n == 1 { "" } else { "s" }), pill(PEACH)));
-        right.push(Span::raw(" "));
+        segs.push((format!("{} {n} sync conflict{}", icon("\u{f071}", "▲", "!"), if n == 1 { "" } else { "s" }), PEACH));
     }
+    if let Some(s) = &app.server {
+        segs.push((format!("{} serving :{}", icon("\u{f233}", "●", "*"), s.options.port), GREEN));
+    }
+    let mut right = Vec::new();
     if !app.jobs.is_empty() {
         right.push(Span::styled(format!("{} {} ", SPINNER[app.spinner % SPINNER.len()], app.jobs.join(", ")), Style::new().fg(YELLOW)));
     }
-    if let Some(s) = &app.server {
-        right.push(Span::styled(format!(" ● serving :{} ", s.options.port), pill(GREEN)));
-    }
+    let bar = theme::bar_segments(&segs, true);
+    // Width of the conflict segment (with its leading arrow) for the click area.
+    let conflict_w: u16 = if app.conflicts.is_empty() { 0 } else { bar.iter().take(if look.statusline == theme::Statusline::Powerline { 2 } else { 1 }).map(|s| s.width() as u16).sum() };
+    right.extend(bar);
     right.push(Span::raw(" "));
     if right.len() > 1 {
-        let total: u16 = right.iter().map(|s| s.content.chars().count() as u16).sum();
-        if !app.conflicts.is_empty() {
-            let w = right[0].content.chars().count() as u16;
-            app.hits.push((Rect::new(area.right().saturating_sub(total), area.y, w, 1), Hit::Tab(Tab::Sync)));
+        let total: u16 = right.iter().map(|s| s.width() as u16).sum();
+        if conflict_w > 0 {
+            let jobs_w: u16 = if app.jobs.is_empty() { 0 } else { right[0].width() as u16 };
+            app.hits.push((Rect::new(area.right().saturating_sub(total) + jobs_w, area.y, conflict_w, 1), Hit::Tab(Tab::Sync)));
         }
         f.render_widget(Paragraph::new(Line::from(right)).alignment(Alignment::Right), area);
     }
 }
 
-fn draw_tabs(f: &mut Frame, app: &mut App, area: Rect) {
+/// The toolbar: pinned tools, then the open tool that is not pinned (a
+/// temporary slot, italic), then `/ more` for the launcher.
+fn draw_toolbar(f: &mut Frame, app: &mut App, area: Rect) {
+    let tools = app.toolbar_tools();
+    let pinned = app.toolbar.len();
+    let more = format!(" / {} ", icon("\u{f002} more", "more", "more"));
+    let label = |t: &super::tools::Tool| {
+        let g = t.glyph();
+        if g.is_empty() { t.title.to_string() } else { format!("{g} {}", t.title) }
+    };
+    let key_w = |t: &super::tools::Tool| t.key.map(|_| 2).unwrap_or(0);
+    let width = |pad: usize, titles: bool| -> usize {
+        tools.iter().map(|t| key_w(t) + if titles { label(t).chars().count() } else { 0 } + 2 * pad + 4).sum::<usize>() + more.chars().count() + 6
+    };
+    // Too narrow: less padding, then only the keys of inactive tools.
+    let compact = theme::look().compact();
+    let (pad, keys_only) = if !compact && width(2, true) <= area.width as usize {
+        ("  ", false)
+    } else if width(1, true) <= area.width as usize {
+        (" ", false)
+    } else {
+        (" ", true)
+    };
     let mut x = area.x + 1;
     let mut spans = vec![Span::raw(" ")];
-    // Too narrow for all tabs: less padding, then only the keys of inactive tabs.
-    let full: usize = TABS.iter().map(|t| t.title().chars().count() + 8).sum::<usize>() + 4;
-    let narrow: usize = TABS.iter().map(|t| t.title().chars().count() + 4).sum::<usize>() + 4;
-    let (pad, keys_only) = if full <= area.width as usize { ("  ", false) } else if narrow <= area.width as usize { (" ", false) } else { (" ", true) };
-    for tab in TABS.iter() {
+    for (i, tool) in tools.iter().enumerate() {
+        if i == pinned {
+            spans.push(Span::styled("│", Style::new().fg(BORDER)));
+            x += 1;
+        }
+        let tab = tool.tab();
         let badge = match tab {
-            Tab::Status if !app.status.files.is_empty() => format!(" {}", app.status.files.len()),
-            Tab::Stash if !app.stashes.is_empty() => format!(" {}", app.stashes.len()),
-            Tab::Sync if !app.conflicts.is_empty() => format!(" {}", app.conflicts.len()),
-            Tab::Worktrees if app.worktrees.len() > 1 => format!(" {}", app.worktrees.len()),
-            Tab::Run if app.procs.iter().any(|p| p.running()) => format!(" {}", app.procs.iter().filter(|p| p.running()).count()),
+            Some(Tab::Status) if !app.status.files.is_empty() => format!(" {}", app.status.files.len()),
+            Some(Tab::Stash) if !app.stashes.is_empty() => format!(" {}", app.stashes.len()),
+            Some(Tab::Sync) if !app.conflicts.is_empty() => format!(" {}", app.conflicts.len()),
+            Some(Tab::Worktrees) if app.worktrees.len() > 1 => format!(" {}", app.worktrees.len()),
+            Some(Tab::Run) if app.procs.iter().any(|p| p.running()) => format!(" {}", app.procs.iter().filter(|p| p.running()).count()),
             _ => String::new(),
         };
-        let active = *tab == app.tab;
-        let bg = Style::new();
-        let title = if keys_only && !active { String::new() } else { tab.title().to_string() };
+        let active = tab == Some(app.tab);
+        let temporary = i >= pinned;
+        let title = if keys_only && !active { tool.glyph().to_string() } else { label(tool) };
+        let key = tool.key.map(|k| format!("{k} ")).unwrap_or_default();
+        let mut title_style = if active { Style::new().fg(TEXT).add_modifier(Modifier::BOLD) } else { Style::new().fg(SUBTLE) };
+        if temporary {
+            title_style = title_style.add_modifier(Modifier::ITALIC);
+        }
         let parts = [
-            Span::styled(format!("{pad}{} ", tab.key()), bg.fg(if active { ACCENT } else { OVERLAY })),
-            Span::styled(title, if active { bg.fg(TEXT).add_modifier(Modifier::BOLD) } else { bg.fg(SUBTLE) }),
-            Span::styled(format!("{badge}{pad}"), bg.fg(if *tab == Tab::Sync { PEACH } else { YELLOW }).add_modifier(Modifier::BOLD)),
+            Span::styled(format!("{pad}{key}"), Style::new().fg(if active { ACCENT } else { OVERLAY })),
+            Span::styled(title, title_style),
+            Span::styled(format!("{badge}{pad}"), Style::new().fg(if tab == Some(Tab::Sync) { PEACH } else { YELLOW }).add_modifier(Modifier::BOLD)),
         ];
-        let w: u16 = parts.iter().map(|p| p.content.chars().count() as u16).sum();
+        let w: u16 = parts.iter().map(|p| p.width() as u16).sum();
         spans.extend(parts);
-        app.hits.push((Rect::new(x, area.y, w, 1), Hit::Tab(*tab)));
+        app.hits.push((Rect::new(x, area.y, w, 1), Hit::Tool(tool.id)));
         x += w;
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
-    // Rule separating the tab bar from the content, accented below the active tab.
+    // `/ more` at the right end.
+    let mw = more.chars().count() as u16;
+    let mr = Rect::new(area.right().saturating_sub(mw + 1), area.y, mw, 1);
+    if mr.x >= x {
+        f.render_widget(Paragraph::new(Line::from(vec![Span::styled(more, Style::new().fg(SUBTLE))])), mr);
+        app.hits.push((mr, Hit::Key(KeyCode::Char('/'), KeyModifiers::NONE)));
+    }
+    // Rule separating the toolbar from the content, accented below the active tool.
     let rule = Rect::new(area.x, area.y + 1, area.width, 1).intersection(f.area());
     f.render_widget(Paragraph::new(Line::styled("─".repeat(rule.width as usize), Style::new().fg(BORDER))), rule);
-    if let Some((r, _)) = app.hits.iter().find(|(_, h)| matches!(h, Hit::Tab(t) if *t == app.tab)) {
+    let active = app.tab.tool().id;
+    if let Some((r, _)) = app.hits.iter().find(|(_, h)| matches!(h, Hit::Tool(id) if *id == active)) {
         let line = Rect::new(r.x, rule.y, r.width, 1).intersection(rule);
         f.render_widget(Paragraph::new(Line::styled("━".repeat(line.width as usize), Style::new().fg(ACCENT))), line);
     }
@@ -172,7 +242,7 @@ fn draw_tabs(f: &mut Frame, app: &mut App, area: Rect) {
 
 fn draw_footer(f: &mut Frame, app: &mut App, area: Rect) {
     f.buffer_mut().set_style(area, Style::new().bg(MANTLE));
-    let key_style = Style::new().bg(SELECTION).fg(ACCENT).add_modifier(Modifier::BOLD);
+    let key_style = theme::key_style();
     let mut spans = vec![Span::raw(" ")];
     let mut x = area.x + 1;
     let unread = app.notes.unread;
@@ -193,7 +263,7 @@ fn draw_footer(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(Paragraph::new(Line::from(spans)), area);
     let mut right = vec![];
     if unread > 0 {
-        right.push(Span::styled(badge, pill(PEACH)));
+        right.push(Span::styled(badge, if theme::look().statusline == theme::Statusline::Plain { bold(PEACH) } else { pill(PEACH) }));
         right.push(Span::raw(" "));
     }
     right.extend([
@@ -214,9 +284,9 @@ fn draw_footer(f: &mut Frame, app: &mut App, area: Rect) {
 fn draw_toast(f: &mut Frame, app: &App, body: Rect) {
     let Some(t) = &app.toast else { return };
     let (icon, color) = match t.level {
-        Level::Info => ("ℹ", ACCENT),
-        Level::Success => ("✓", GREEN),
-        Level::Error => ("✗", RED),
+        Level::Info => (icon("\u{f05a}", "ℹ", "i"), ACCENT),
+        Level::Success => (icon("\u{f00c}", "✓", "ok"), GREEN),
+        Level::Error => (icon("\u{f00d}", "✗", "x"), RED),
     };
     let text: String = t.text.chars().take(200).collect();
     let max_w = (body.width * 2 / 3).max(20);
@@ -224,17 +294,13 @@ fn draw_toast(f: &mut Frame, app: &App, body: Rect) {
     let lines = ((text.chars().count() as u16 + 3) / (w.saturating_sub(4)).max(1) + 1).min(4);
     let area = Rect::new(body.right().saturating_sub(w), body.bottom().saturating_sub(lines + 2), w, lines + 2);
     f.render_widget(Clear, area);
-    let block = Block::bordered().border_type(BorderType::Rounded).border_style(Style::new().fg(color));
+    let block = theme::float_frame().border_style(Style::new().fg(color));
     let p = Paragraph::new(Line::from(vec![Span::styled(format!("{icon} "), bold(color)), Span::styled(text, theme::text())])).wrap(Wrap { trim: true }).block(block);
     f.render_widget(p, area);
 }
 
 pub(super) fn pane_block(title: impl Into<Line<'static>>, focused: bool) -> Block<'static> {
-    Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(theme::border(focused))
-        .title(title.into())
-        .padding(Padding::horizontal(1))
+    theme::pane_frame().border_style(theme::border(focused)).title(title.into()).padding(theme::pane_padding())
 }
 
 pub(super) fn title_line(text: &str, extra: Option<String>, focused: bool) -> Line<'static> {
@@ -264,7 +330,7 @@ pub(super) fn render_list(f: &mut Frame, app: &mut App, id: ListId, area: Rect, 
     }
     let list = List::new(items)
         .block(block)
-        .highlight_style(if focused { selected() } else { Style::new().bg(SELECTION) })
+        .highlight_style(if focused || !theme::look().cursorline { selected() } else { Style::new().bg(SELECTION) })
         .highlight_symbol(Line::styled(if focused { "▌ " } else { "  " }, Style::new().fg(ACCENT)))
         .highlight_spacing(ratatui::widgets::HighlightSpacing::Always)
         .scroll_padding(2);
@@ -923,8 +989,7 @@ fn button(app: &mut App, spans: &mut Vec<Span<'static>>, x: &mut u16, y: u16, ke
 }
 
 fn modal_block(title: &str, color: ratatui::style::Color) -> Block<'static> {
-    Block::bordered()
-        .border_type(BorderType::Rounded)
+    theme::float_frame()
         .border_style(Style::new().fg(color))
         .title(Line::styled(format!(" {title} "), bold(color)))
         .padding(Padding::new(2, 2, 1, 0))
@@ -960,7 +1025,7 @@ fn draw_modal(f: &mut Frame, app: &mut App) {
             f.render_widget(block, area);
             f.render_widget(Paragraph::new(Line::styled(hint.clone(), subtle())), Rect { height: 1, ..inner });
             let field = Rect::new(inner.x, inner.y + 1, inner.width, 3);
-            let fb = Block::bordered().border_type(BorderType::Rounded).border_style(Style::new().fg(ACCENT));
+            let fb = theme::float_frame().border_style(Style::new().fg(ACCENT));
             let edit_area = fb.inner(field);
             f.render_widget(fb, field);
             editor.render(f, edit_area, true);
@@ -988,8 +1053,7 @@ fn draw_modal(f: &mut Frame, app: &mut App) {
             let field = Rect::new(inner.x, inner.y + 1, inner.width, inner.height.saturating_sub(3));
             let len = editor.first_line_len();
             let counter_color = if len > 72 { RED } else if len > 50 { YELLOW } else { SUBTLE };
-            let fb = Block::bordered()
-                .border_type(BorderType::Rounded)
+            let fb = theme::float_frame()
                 .border_style(Style::new().fg(ACCENT))
                 .title_bottom(Line::styled(format!(" {len}/72 "), Style::new().fg(counter_color)).right_aligned());
             let edit_area = fb.inner(field);
@@ -1095,9 +1159,10 @@ fn draw_help(f: &mut Frame, app: &mut App) {
     let head = |t: &str| Line::styled(t.to_string(), bold(MAUVE));
     let global = vec![
         head("Navigation"),
-        row("1-9 0 -", "switch tab"),
+        row("/", "tool launcher: every tool"),
+        row("1-9 0 -", "open a tool by its key"),
         row("! @ #", "Monitor · Security · Repos"),
-        row("[ ]", "previous / next tab"),
+        row("[ ]", "previous / next on the toolbar"),
         row("j/k  ↑/↓", "move selection"),
         row("g/G", "first / last"),
         row("tab  h/l", "switch pane"),
@@ -1112,35 +1177,22 @@ fn draw_help(f: &mut Frame, app: &mut App) {
         Line::raw(""),
         head("Anywhere"),
         row(": / ^p", "command palette"),
+        row("^f", "search (Log, Security)"),
         row("N", "notifications"),
         Line::raw(""),
         head("Mouse"),
-        row("click", "select · tabs · hints"),
+        row("click", "select · toolbar · hints"),
         row("double", "activate (like ⏎)"),
         row("wheel", "scroll list / diff"),
         Line::raw(""),
         row("?", "this help"),
         row("q / ^c", "quit"),
     ];
-    let mut tab_help = vec![head(&format!("{} tab", app.tab.title()))];
+    let mut tab_help = vec![head(app.tab.title())];
     for h in app.hints() {
         tab_help.push(row(h.key, h.label));
     }
-    let extra: &[(&str, &str)] = match app.tab {
-        Tab::Status => &[("X", ""), ("D", "discard everything"), ("", ""), ("Commit dialog", ""), ("ctrl+s", "commit"), ("alt+⏎", "commit"), ("ctrl+a", "toggle amend"), ("esc", "close (keeps draft)")],
-        Tab::Branches => &[("X", "force delete")],
-        Tab::Worktrees => &[("X", "force remove"), ("", ""), ("exit", "leave shell → back here")],
-        Tab::Server => &[("C", "shared clipboard on/off"), ("m / M", "mirror the device's repos / update mirrors"), ("⏎", "show repos / clone"), ("H", "hand off this repo to the device"), ("O", "pick up a handoff here"), ("", ""), ("Pairing", ""), ("p", "show a code here"), ("j", "enter a code from there"), ("u", "unpair")],
-        Tab::Docker => &[("", ""), ("Engines", ""), ("local", "docker on this device"), ("remote", "devcmd docker connect <device>"), ("", ""), ("J/K", "scroll logs")],
-        Tab::Run => &[("⏎", "focus the output"), ("r", "run the same again"), ("u", "devcmd up (.devcmd.toml)"), ("v", "dev server on a device (live sync)"), ("o", "open its forwarded URL"), ("a", "project actions: hooks, env, stash, cache"), ("", ""), ("Debug", ""), ("d", "starts it there, writes .vscode/launch.json"), ("", "attach from VS Code: Run and Debug")],
-        Tab::Clean => &[("R", "scan again"), ("s", "storage: what fills the disk"), ("d", "storage of another device (read-only)"), ("", ""), ("Automatic", ""), ("A", "every 6 h, projects untouched for 30 days"), ("", "(or the age chosen with o)")],
-        Tab::Ports => &[("", ""), ("Remote ports", ""), ("⏎", "forward + open in browser"), ("f", "forward / stop forwarding"), ("", ""), ("share", "devcmd allow ports (there)")],
-        Tab::Monitor => &[("", ""), ("All devices", ""), ("first row", "warnings + top processes of every device"), ("", "refreshes every 10 s while open")],
-        Tab::Security => &[("", ""), ("Audit log", ""), ("/", "filter by text (⏎ keeps, esc clears)"), ("w", "only shell, docker, builds …"), ("a", "selected device / all devices")],
-        Tab::Repos => &[("", ""), ("Bulk", ""), ("f / p", "fetch / pull the marked repos (else all)"), ("", "pull skips repos with local changes")],
-        Tab::Sync => &[("v", "scheduled jobs and mirrors"), ("p", "pause/resume a job"), ("⏎", "merge in editor / run job now"), ("J/K", "scroll diff"), ("", ""), ("Versions", ""), ("current", "version in the vault now"), ("other", "version set aside"), ("both", "other saved next to the note")],
-        _ => &[],
-    };
+    let extra = app.tab.tool().help;
     for (k, d) in extra {
         if *k == "X" && d.is_empty() {
             continue;

@@ -1,7 +1,7 @@
 //! Command palette (`:` or ctrl+p): fuzzy search over tabs and actions.
 //!
 //! Actions are collected fresh each time the palette opens:
-//! - every tab of `TABS`,
+//! - every tool of the registry (`tools::TOOLS`), pin / unpin the current one,
 //! - global actions (fetch, pull, push, refresh, notifications, themes …),
 //! - the key hints of every tab (`App::hints`), so actions a tab shows in its
 //!   footer are found here without registering them twice,
@@ -15,9 +15,9 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
+use ratatui::widgets::{Clear, Paragraph};
 
-use super::app::{App, Level, TABS, Tab};
+use super::app::{App, Level, Tab};
 use super::editor::Editor;
 use super::keys::event;
 use super::theme;
@@ -28,6 +28,10 @@ pub enum Run {
     Key(Option<Tab>, KeyCode, KeyModifiers),
     Notifications,
     Theme(String),
+    /// Open a tool by id.
+    Tool(&'static str),
+    /// Pin (true) or unpin the tool on the toolbar and save `[tui] toolbar`.
+    Pin(&'static str, bool),
 }
 
 #[derive(Debug, Clone)]
@@ -69,12 +73,19 @@ pub fn actions(app: &mut App) -> Vec<PaletteAction> {
         KeyCode::Enter => "⏎".into(),
         other => format!("{other:?}").to_lowercase(),
     };
-    for t in TABS {
+    for t in super::tools::TOOLS {
+        let key = t.key.map(|k| format!(" · {k}")).unwrap_or_default();
         out.push(PaletteAction::new(
-            format!("Go to {}", t.title()),
-            format!("tab · {}", t.key()),
-            Run::Key(None, KeyCode::Char(t.key()), KeyModifiers::NONE),
+            format!("Go to {}", t.title),
+            format!("tool{key}"),
+            Run::Tool(t.id),
         ));
+    }
+    let current = app.tab.tool().id;
+    if app.toolbar.contains(&current) {
+        out.push(PaletteAction::new(format!("Toolbar: unpin {}", app.tab.title()), "[tui] toolbar", Run::Pin(current, false)));
+    } else {
+        out.push(PaletteAction::new(format!("Toolbar: pin {}", app.tab.title()), "[tui] toolbar", Run::Pin(current, true)));
     }
     if has_repo {
         out.push(PaletteAction::new(
@@ -109,6 +120,7 @@ pub fn actions(app: &mut App) -> Vec<PaletteAction> {
         "q",
         Run::Key(None, KeyCode::Char('q'), KeyModifiers::NONE),
     ));
+    out.push(PaletteAction::new("Theme: pick with preview …", "Themes tool", Run::Tool("themes")));
     let active = theme::current();
     for name in theme::THEMES {
         if name != active {
@@ -123,7 +135,7 @@ pub fn actions(app: &mut App) -> Vec<PaletteAction> {
     // Key hints of every tab: the current tab first.
     let current = app.tab;
     let mut order = vec![current];
-    order.extend(TABS.iter().copied().filter(|t| *t != current));
+    order.extend(super::tools::tabs().filter(|t| *t != current));
     for t in order {
         if t.needs_repo() && !has_repo {
             continue;
@@ -280,14 +292,20 @@ impl App {
                 if let Some(t) = tab
                     && t != self.tab
                 {
-                    self.on_key(event(KeyCode::Char(t.key()), KeyModifiers::NONE));
+                    self.set_tab(t);
                 }
                 self.on_key(event(code, mods));
             }
             Run::Notifications => self.open_notifications(),
+            Run::Tool(id) => {
+                if let Some(t) = super::tools::find(id) {
+                    self.open_tool(t);
+                }
+            }
+            Run::Pin(id, pin) => self.pin_tool(id, pin),
             Run::Theme(name) => {
                 let colors = self.cfg.tui.colors.clone();
-                let warnings = super::theme::set(&name, &colors);
+                let warnings = super::theme::set(&name, &colors, super::theme::look());
                 match warnings.first() {
                     Some(w) => self.toast(Level::Error, w.clone()),
                     None => self.toast(
@@ -320,8 +338,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         h,
     );
     f.render_widget(Clear, area);
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
+    let block = theme::float_frame()
         .border_style(Style::new().fg(theme::ACCENT))
         .title(Span::styled(
             " Command palette ",

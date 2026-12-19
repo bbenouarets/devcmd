@@ -296,5 +296,5 @@ Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] aut
   - `update.rs`: self-update and `/api/update`
   - `discovery.rs`: mDNS
   - `sync/`: vault sync and the service
-  - `tui/`: the TUI (`devtabs.rs`: Docker and Ports tabs)
+  - `tui/`: the TUI (`tools.rs`: tool registry – a new view is a `Tab` variant, a module and one `TOOLS` entry; `launcher.rs`: `/`; `picker.rs`/`theme.rs`: colour schemes and `[tui]` styling; `devtabs.rs`: Docker and Ports)
 - **Commit messages:** plain, with no AI attribution trailers.

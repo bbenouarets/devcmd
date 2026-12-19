@@ -7,12 +7,27 @@ devcmd                     # start inside a repository
 devcmd tui ~/code/project
 ```
 
-## Tabs
+## Tools, toolbar and launcher
 
-| Tab | Contents | Main keys |
+Every view is a *tool*. The toolbar under the title bar shows only the pinned tools – by default Status, Log, Branches, Devices, Run and Ports – each with its key and icon. `/` opens the **tool launcher** with all of them:
+
+- type to filter (fuzzy on the name, words of the description also match), `↑`/`↓` (or `ctrl+n`/`ctrl+p`, `tab`) choose, `⏎` opens, `esc` closes;
+- recently used tools come first; the preview on the right shows the description, the key, whether the tool is pinned and its keys;
+- click a result to open it; `/ more` at the right end of the toolbar opens the launcher too.
+
+A tool that is not pinned opens in a **temporary slot** at the end of the toolbar (after `│`, in italics) – like a preview tab: the next unpinned tool you open replaces it. Pin tools with `[tui] toolbar` or the palette's *Toolbar: pin …* / *unpin …* (saved to the config). Every tool keeps its direct key (`1`–`9`, `0`, `-`, `!`, `@`, `#`) and works whether it is pinned or not; `[`/`]` move through the toolbar.
+
+```toml
+[tui]
+toolbar = ["status", "log", "branches", "devices", "run", "ports", "docker"]
+```
+
+Tool ids: `status`, `log`, `branches`, `worktrees`, `stash`, `devices`, `sync`, `docker`, `ports`, `run`, `clean`, `monitor`, `security`, `repos`, `themes`.
+
+| Tool | Contents | Main keys |
 | --- | --- | --- |
 | `1` Status | changed files (staged / changes / untracked / conflicts) + diff | `␣` stage/unstage · `a` all · `c` commit · `A` amend · `d` discard · `e` open in editor · `s` stash · `v` stage hunks or single lines · `b` blame · `H` file history · `m` merge conflicts |
-| `2` Log | commit graph + details | `a` all branches · `b` branch here · `c` checkout · `r` revert · `y` copy hash · `/` search (esc clears) · `i` interactive rebase from here · `C` cherry-pick · `t` tags · `z` reflog / undo · `o` pull requests (`gh`) · `F` history of a file |
+| `2` Log | commit graph + details | `a` all branches · `b` branch here · `c` checkout · `r` revert · `y` copy hash · `ctrl+f` search (esc clears) · `i` interactive rebase from here · `C` cherry-pick · `t` tags · `z` reflog / undo · `o` pull requests (`gh`) · `F` history of a file |
 | `3` Branches | local & remote branches | `⏎` switch · `n` new · `w` as worktree · `m` merge · `r` rebase · `D`/`X` delete |
 | `4` Worktrees | all worktrees incl. status | `⏎` open a shell in the worktree · `n` new · `D`/`X` remove · `p` prune |
 | `5` Stash | stashes + contents | `⏎` apply · `o` pop · `n` new · `D` drop |
@@ -23,10 +38,11 @@ devcmd tui ~/code/project
 | `0` Run | builds, tests, debug sessions, logs and `devcmd up` started here, with live output; the title shows the last result of the tests on push | `b` build · `t` test · `d` debug (writes `.vscode/launch.json`) – each on a device you pick, build/test also on `all` · `L` logs of the devcmd service, a container or a user service, here or on a device · `u` `devcmd up` for the project's `.devcmd.toml` · `v` [`devcmd dev`](remote-builds.md) on a device (forwarded URLs and synced changes above the output, `o` opens the URL) · `a` project actions: pre-push hooks (status, install, remove), `.env` sync (status, keep in sync, send/fetch once), stash to/from a device, build cache status – each runs as an entry with its output · `x` stop (again: kill) · `r` run again · `D` remove |
 | `-` Clean | build output below your project folders (`[clean] paths`, else `~/Projects`, `~/code`, …) and tool caches, with disk space | `␣` mark · `a` mark all · `D` delete · `o` only older than 30/90/180 days · `c` tool caches · `A` automatic cleanup on/off · `p` add a folder · `s` Storage view: what fills the disk ([`devcmd space`](clean.md)) – items safe to delete, items to check first, largest folders, disk bar; `␣` mark · `a` mark all safe · `D` free · `d` another device (read-only) · `r` measure again |
 | `!` Monitor | CPU, memory and disk of this and every paired device, their CPU over the last hour as a sparkline, warnings (low disk, sustained full load, throttling, service not running) and the processes using the most CPU (`devcmd top`); the first row, *All devices*, lists the warnings and top processes of all devices together | `⏎` details · `r` refresh (also every 10 s while open) |
-| `@` Security | what each paired device may use here (shares with all devices first, then per device), time-limited shares with the time left; the audit log of the selected device on the right | `x` revoke the share (`devcmd deny`) · `+` extend a time-limited share by an hour · `/` filter the log by text (`⏎` keeps, `esc` clears) · `w` only one kind (shell, docker, builds …) · `a` log of the selected / all devices · `r` reload |
+| `@` Security | what each paired device may use here (shares with all devices first, then per device), time-limited shares with the time left; the audit log of the selected device on the right | `x` revoke the share (`devcmd deny`) · `+` extend a time-limited share by an hour · `ctrl+f` filter the log by text (`⏎` keeps, `esc` clears; `/` types a slash there) · `w` only one kind (shell, docker, builds …) · `a` log of the selected / all devices · `r` reload |
+| Themes (no key; `/`) | colour schemes and styling with live preview, see [Themes and styling](#themes-and-styling) | `j`/`k` choose · `tab` schemes ⇄ style · `←`/`→` change an option · `⏎` save · `esc` revert |
 | `#` Repos | every git repository below your project folders (`[clean] paths`, else `~/Projects`, `~/code`, …, up to three folders deep) with branch, local changes, ahead/behind and last commit; the right side shows changed files and recent commits | `⏎` switch the TUI to the repository · `␣` mark · `a` mark all · `f` fetch · `p` pull `--ff-only` – both for the marked repositories, else all (pull skips repositories with local changes or without upstream) · `y` copy path · `r` rescan |
 
-`!`, `@` and `#` are shift+1/2/3 on a US layout; on a German layout `"` and `§` work too. When the terminal is too narrow for all tab names, the tab bar shows only the keys of the inactive tabs.
+`!`, `@` and `#` are shift+1/2/3 on a US layout; on a German layout `"` and `§` work too. When the terminal is too narrow for all names, the toolbar shows only the keys and icons of the inactive tools.
 
 The Docker and Ports tabs refresh every 5 seconds; forwardings started there end when the TUI closes or the port disappears. Runs of the Run tab (builds, debug sessions, logs) are stopped when the TUI closes.
 
@@ -52,7 +68,8 @@ Cherry-pick (`C` in Log) applies the selected commit on the current branch; on c
 
 | Key | Action |
 | --- | --- |
-| `1`–`9`, `0`, `-`, `!`, `@`, `#` | switch tab (`[`/`]`: previous/next) |
+| `/` | tool launcher |
+| `1`–`9`, `0`, `-`, `!`, `@`, `#` | open a tool (`[`/`]`: previous/next on the toolbar) |
 | `j`/`k`, arrows | move |
 | `g`/`G` | top/bottom |
 | `Tab`, `h`/`l` | switch pane |
@@ -60,39 +77,57 @@ Cherry-pick (`C` in Log) applies the selected commit on the current branch; on c
 | `f` / `p` / `P` | fetch / pull / push |
 | `R` | refresh |
 | `:` or `ctrl+p` | command palette |
+| `ctrl+f` | search the Log / filter the Security audit log |
 | `N` | notification center |
 | `?` | help |
 | `q` | quit |
 
 ## Command palette
 
-`:` or `ctrl+p` opens a search over all tabs and actions: type a few letters in order (`go dock`, `psh`, `cl del`), `⏎` runs the best match, `↑`/`↓` (or `ctrl+n`/`ctrl+p`) choose another one, `esc` closes. It finds every tab, fetch/pull/push, refresh, the notification center, the themes and every action a tab shows in its footer – the palette switches to that tab and presses the key there, so the action behaves exactly as if you had pressed it.
+`:` or `ctrl+p` opens a search over actions: type a few letters in order (`go dock`, `psh`, `cl del`), `⏎` runs the best match, `↑`/`↓` (or `ctrl+n`/`ctrl+p`) choose another one, `esc` closes. It finds every tool (`Go to …`), pinning the current tool to the toolbar, fetch/pull/push, refresh, the notification center, the themes and every action a tool shows in its footer – the palette switches to that tool and presses the key there, so the action behaves exactly as if you had pressed it. The launcher (`/`) is for tools, the palette for actions.
 
 ## Notification center
 
 `N` lists the notices of this session (finished jobs, errors) and the desktop notifications devcmd showed – low disk space, high load, sync problems, scheduled jobs – also those of the last day from before the TUI started, newest first. Errors and new desktop notifications are counted in the footer (`● 2`, clickable) until you open it. Desktop notifications are kept in `<data dir>/devcmd/notifications.jsonl` (the newest ~500).
 
-## Themes and key bindings
+## Themes and styling
 
-In `config.toml`:
+Open the **Themes** tool (`/` → *Themes*, or the palette's *Theme: pick with preview …*): a list of colour schemes and the style options at the right. Moving through the schemes re-themes the whole interface at once; `tab` jumps to the style options, `←`/`→` (or `space`, a click) change one, also live. `⏎` saves the choice to `[tui]` in `config.toml` – only the `[tui]` keys change, the rest of the file is read again and kept – and `esc` reverts to what was saved.
 
 ```toml
 [tui]
-theme = "light"            # default · light · high-contrast · terminal
+theme = "tokyonight-storm"
+border = "rounded"         # rounded · plain · double · thick · none
+statusline = "powerline"   # blocks · powerline · plain
+icons = "nerd"             # unicode · nerd · ascii
+transparent = true         # false: paint the scheme's background
+density = "compact"        # comfortable · compact
+cursorline = true          # false: mark the selected row only with ▌ and bold
 
-[tui.colors]               # optional, on top of the theme
+[tui.colors]               # optional, on top of the scheme
 accent = "#ff8800"
 text = "white"
+```
 
-[tui.keys]                 # extra keys for actions and tabs
+- **Colour schemes** (their published colours): `catppuccin-mocha` (the default; `default` is an alias), `catppuccin-macchiato`, `catppuccin-frappe`, `catppuccin-latte`, `tokyonight-night` (`tokyonight`), `tokyonight-storm`, `tokyonight-day`, `gruvbox-dark` (`gruvbox`), `gruvbox-light`, `nord`, `rose-pine`, `rose-pine-moon`, `rose-pine-dawn`, `kanagawa`, `onedark`, `everforest`, `dracula`, `solarized-dark` (`solarized`), `solarized-light`, and `light` (for light terminals), `high-contrast`, `terminal` (the terminal's own ANSI colours, so its colour scheme decides). The palette's `Theme: …` entries switch for the running session only.
+- **border:** the frame of panes; `none` drops the frames (dialogs keep a plain one).
+- **statusline:** the title bar and footer – `blocks` (coloured pills), `powerline` (segments joined by arrows like lualine; needs a [Nerd Font](https://www.nerdfonts.com)), `plain` (coloured text, no backgrounds).
+- **icons:** tool icons, the branch and status glyphs – `unicode` (any font), `nerd` (Nerd Font icons), `ascii` (no icons).
+- **transparent:** `true` keeps the terminal's background (default); `false` paints the scheme's background (`terminal` always keeps it).
+- **density:** `compact` drops the blank rows around the toolbar and the padding inside panes.
+- **Colours:** `accent`, `green`, `red`, `yellow`, `mauve`, `teal`, `peach`, `text`, `subtle`, `border`, `selection`, `dark` (text on coloured pills), `mantle` (title and footer bars), `overlay`, `add_bg`, `del_bg` (diff lines), `base` (background with `transparent = false`); values as `#rrggbb` or colour names (`blue`, `lightred`, `darkgray`, `reset` = terminal default).
+
+## Key bindings
+
+```toml
+[tui.keys]                 # extra keys for actions and tools
 palette = "ctrl+k"
 quit = "ctrl+q"
 docker = "D"
+themes = "T"
 ```
 
-- **Themes:** `default` (pastel colours for dark terminals), `light` (for light terminal backgrounds), `high-contrast`, `terminal` (the terminal's own ANSI colours, so its colour scheme decides). The palette (`Theme: …`) switches the theme for the running session to try them.
-- **Colours:** `accent`, `green`, `red`, `yellow`, `mauve`, `teal`, `peach`, `text`, `subtle`, `border`, `selection`, `dark` (text on coloured pills), `mantle` (title and footer bars), `overlay`, `add_bg`, `del_bg` (diff lines); values as `#rrggbb` or colour names (`blue`, `lightred`, `darkgray`, `reset` = terminal default).
-- **Keys:** actions `quit`, `help`, `palette`, `notifications`, `next-tab`, `prev-tab`, `refresh`, `fetch`, `pull`, `push`, `scroll-down`, `scroll-up`, `switch-pane`, and every tab by its title (`status`, `log`, `devices`, `docker`, `clean`, …). Keys are written as `x`, `X`, `ctrl+k`, `alt+1`, `f5`, `enter`, `space`, `pgdn` …. A bound key wins over the keys of the tabs; the built-in keys keep working. Unknown names or keys are reported in a notice when the TUI starts.
+Actions `quit`, `help`, `palette`, `tools` (the launcher), `search` (`ctrl+f`), `notifications`, `next-tab`, `prev-tab`, `refresh`, `fetch`, `pull`, `push`, `scroll-down`, `scroll-up`, `switch-pane`, and every tool by its id or title (`status`, `log`, `devices`, `docker`, `clean`, `themes`, …) – also tools without a key of their own. Keys are written as `x`, `X`, `ctrl+k`, `alt+1`, `f5`, `enter`, `space`, `pgdn` …. A bound key wins over the keys of the tools; the built-in keys keep working. Unknown names, keys or option values are reported in a notice when the TUI starts.
 
 ## Commit dialog
 
@@ -102,7 +137,7 @@ docker = "D"
 
 ## Mouse
 
-Click tabs, list entries and the key hints in the footer; double-click = `⏎`; the wheel scrolls lists and diffs; buttons in dialogs are clickable.
+Click toolbar entries (`/ more` opens the launcher), launcher results, theme picker rows, list entries and the key hints in the footer; double-click = `⏎`; the wheel scrolls lists, diffs, the launcher and the theme picker; buttons in dialogs are clickable.
 
 ## Server
 

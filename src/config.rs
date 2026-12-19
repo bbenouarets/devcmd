@@ -332,13 +332,36 @@ pub struct CleanConfig {
     pub caches: bool,
 }
 
-/// `[tui]`: theme, colour overrides and key bindings of the TUI.
+/// `[tui]`: colour scheme, styling, toolbar and key bindings of the TUI.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct TuiConfig {
-    /// `default`, `light`, `high-contrast` or `terminal` (the terminal's own ANSI colours).
+    /// Colour scheme: `default` (= `catppuccin-mocha`), `tokyonight`, `gruvbox-dark`,
+    /// `nord`, `rose-pine`, … `light`, `high-contrast`, `terminal` (the terminal's own ANSI colours).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub theme: String,
+    /// Pane borders: `rounded` (default), `plain`, `double`, `thick`, `none`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub border: String,
+    /// Title and footer bars: `blocks` (default), `powerline` (needs a Nerd Font), `plain`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub statusline: String,
+    /// Glyphs: `unicode` (default), `nerd` (Nerd Font icons), `ascii`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub icons: String,
+    /// Keep the terminal's background (default); false paints the scheme's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transparent: Option<bool>,
+    /// `comfortable` (default) or `compact` (no spacing rows, no padding).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub density: String,
+    /// Highlight the whole selected row (default true).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursorline: Option<bool>,
+    /// Tools on the toolbar, by id (default: status, log, branches, devices, run, ports).
+    /// The others open with `/` (or their key) in a temporary slot.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub toolbar: Vec<String>,
     /// Single colours on top of the theme, e.g. `accent = "#ff8800"` or `text = "white"`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub colors: BTreeMap<String, String>,
@@ -698,8 +721,12 @@ impl Config {
 
     /// The config file as it is, without ending timed shares.
     pub fn load_raw() -> Result<Self> {
-        let path = Self::path();
-        match fs::read_to_string(&path) {
+        Self::load_raw_at(&Self::path())
+    }
+
+    /// The config file at `path` as it is (missing: defaults).
+    pub fn load_raw_at(path: &std::path::Path) -> Result<Self> {
+        match fs::read_to_string(path) {
             Ok(text) => toml::from_str(&text).with_context(|| format!("invalid config {}", path.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
@@ -724,17 +751,20 @@ impl Config {
     }
 
     pub fn save(&self) -> Result<()> {
-        let path = Self::path();
+        self.save_at(&Self::path())
+    }
+
+    pub fn save_at(&self, path: &std::path::Path) -> Result<()> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
         let text = toml::to_string_pretty(self)?;
-        fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
+        fs::write(path, text).with_context(|| format!("writing {}", path.display()))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             // The file contains tokens: keep it private.
-            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
         }
         Ok(())
     }

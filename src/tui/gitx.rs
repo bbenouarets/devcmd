@@ -15,7 +15,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, List, ListItem, ListState, Padding, Paragraph};
 
-use super::app::{App, ConfirmAction, Effect, Hint, Hit, InputAction, JobResult, Level, Modal, Tab};
+use super::app::{App, ConfirmAction, Effect, Hint, Hit, InputAction, JobResult, Level, Modal, Tab, ctrl_hint};
 use super::editor::Editor;
 use super::highlight;
 use super::theme::{self, *};
@@ -959,6 +959,12 @@ fn open_history(app: &mut App, path: &str) {
     }
 }
 
+/// `ctrl+f` in the Log: search the history.
+pub fn open_search(app: &mut App) {
+    let current = app.gx.log_filter.clone();
+    ask(app, "Search history", "Message, author, branch or hash · empty shows everything", &current, Ask::LogFilter);
+}
+
 /// Keys of the Status and Log tabs that open the overlays. Returns true if used.
 pub fn tab_key(app: &mut App, key: KeyEvent) -> bool {
     let Some(repo) = app.repo.clone() else { return false };
@@ -1001,10 +1007,6 @@ pub fn tab_key(app: &mut App, key: KeyEvent) -> bool {
             }
         }
         (Tab::Status, KeyCode::Char('m')) => open_conflicts(app),
-        (Tab::Log, KeyCode::Char('/')) => {
-            let current = app.gx.log_filter.clone();
-            ask(app, "Search history", "Message, author, branch or hash · empty shows everything", &current, Ask::LogFilter);
-        }
         (Tab::Log, KeyCode::Esc) if !app.gx.log_filter.is_empty() => apply_filter(app, String::new()),
         (Tab::Log, KeyCode::Char('i')) => {
             let Some(h) = selected_commit(app) else { return true };
@@ -1074,7 +1076,7 @@ pub fn tab_hints(app: &App) -> Vec<Hint> {
             h
         }
         Tab::Log => vec![
-            hint("/", if app.gx.log_filter.is_empty() { "search" } else { "search (esc clears)" }, KeyCode::Char('/')),
+            ctrl_hint("^f", if app.gx.log_filter.is_empty() { "search" } else { "search (esc clears)" }, 'f'),
             hint("i", "rebase -i", KeyCode::Char('i')),
             hint("C", "cherry-pick", KeyCode::Char('C')),
             hint("t", "tags", KeyCode::Char('t')),
@@ -2142,7 +2144,7 @@ mod tests {
 
         // Log: search, tags, reflog, rebase editor.
         press(&mut app, KeyCode::Char('2'));
-        press(&mut app, KeyCode::Char('/'));
+        app.on_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
         for c in "first".chars() {
             press(&mut app, KeyCode::Char(c));
         }

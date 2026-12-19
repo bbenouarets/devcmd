@@ -51,7 +51,7 @@ devcmd connects your machines – say a MacBook and a Linux workstation – dire
 | 🤖 **MCP server** | `devcmd mcp` gives AI agents your devices as tools – builds, tests, shell, clipboard, handoff. [More](docs/mcp.md) |
 | 🔒 **Encrypted** | TLS with pinned certificates, pairing via SPAKE2 – the code never crosses the network. `devcmd revoke` locks out a lost device everywhere, `devcmd rotate` replaces keys. [More](docs/security.md) |
 | 🍏 **macOS app** | A native SwiftUI app with every feature in one window – dashboard, builds, Docker, ports, logs, vaults, sharing – plus a menu bar extra, notifications, widgets and one-click updates; attached to every release. [More](apps/macos/README.md) |
-| 🖥️ **Git TUI** | Status, diff, line staging, commit editor, log graph and search, interactive rebase, 3-way conflicts, reflog undo, blame, tags, pull requests, branches, worktrees, stash, devices, sync, Docker and compose, ports, builds/tests/debugging, logs and cleanup across all devices – keyboard and mouse. [More](docs/tui.md) |
+| 🖥️ **Git TUI** | Status, diff, line staging, commit editor, log graph and search, interactive rebase, 3-way conflicts, reflog undo, blame, tags, pull requests, branches, worktrees, stash, devices, sync, Docker and compose, ports, builds/tests/debugging, logs and cleanup across all devices – keyboard and mouse, a toolbar with a `/` tool launcher, Neovim-style colour schemes (Catppuccin, Tokyo Night, Gruvbox, Nord, Rosé Pine, Kanagawa …) with a live-preview picker. [More](docs/tui.md) |
 
 ## Installation
 

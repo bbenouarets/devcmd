@@ -54,7 +54,21 @@ DEVCMD_SNAPSHOT=/path/to/repo DEVCMD_KEYS="2,3,?" cargo test render_tabs -- --ig
 | `src/git.rs` | git CLI wrapper |
 | `src/config.rs` | `config.toml` |
 | `src/notify.rs` | Desktop notifications |
-| `src/tui/` | TUI: `app.rs` state & input, `ui.rs` rendering, `editor.rs`, `highlight.rs`, `theme.rs`, `devtabs.rs` (Docker and Ports tabs) |
+| `src/tui/` | TUI: `app.rs` state & input, `ui.rs` rendering (title bar, toolbar, footer, built-in views), `tools.rs` tool registry, `launcher.rs` (`/`), `palette.rs` (`:`), `picker.rs` (Themes tool), `theme.rs` colour schemes and style helpers, `keys.rs` `[tui.keys]`, `editor.rs`, `highlight.rs`, `devtabs.rs` (Docker and Ports) |
+
+## Adding a TUI tool
+
+Every view of the TUI is a tool in `src/tui/tools.rs` (`TOOLS`): id (for `[tui] toolbar` and `[tui.keys]`), title, optional direct key, Nerd Font and Unicode icon, a one-line description for the launcher, whether it needs a repository, and help rows. The toolbar, the launcher (`/`), the command palette, key bindings and the help overlay all read the registry, so a new tool needs:
+
+1. a variant in `Tab` (`src/tui/app.rs`) – the view's identity;
+2. a module, e.g. `src/tui/dotfiles.rs`, with its state (a field on `App`), and
+   - `draw(f, app, area)` – use `ui::pane_block`, `ui::render_list` (with `ListId::Tool(Tab::…)`), `ui::draw_detail`, and the `theme` helpers (`pane_frame`, `icon`, `selected`, colour constants) instead of literal borders or glyphs, so schemes and styling options apply;
+   - `key(app, key)` – the keys left after the global ones (`j`/`k`/`g`/`G` move the tool's `pane`);
+   - `hints(app)` – footer hints; the palette offers them as actions automatically;
+   - `open(app)` – load data when the tool becomes active; `detail(app, force)` – reload the right pane;
+3. one `Tool { … kind: Kind::View(Tab::…, View { draw, key, hints, open, detail, pane: Some(|a| &mut a.….pane), refresh: None }) }` entry in `TOOLS`.
+
+Pickers that open over the current view (like *Themes*) use `Kind::Overlay(open_fn)` and need no `Tab`. Tools without a key are reached through `/`, the palette or `[tui.keys] <id> = "…"`. `tools::tests::registry_is_consistent` checks ids, keys and icon widths; add a render test with `ratatui::backend::TestBackend` next to the others in `src/tui/mod.rs`.
 
 ## Network
 

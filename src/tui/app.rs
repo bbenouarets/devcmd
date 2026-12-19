@@ -53,49 +53,18 @@ pub enum Tab {
     Repos,
 }
 
-pub const TABS: [Tab; 14] = [Tab::Status, Tab::Log, Tab::Branches, Tab::Worktrees, Tab::Stash, Tab::Server, Tab::Sync, Tab::Docker, Tab::Ports, Tab::Run, Tab::Clean, Tab::Monitor, Tab::Security, Tab::Repos];
-
-/// Keys that switch to the tabs, in TABS order (the last three: shift+1/2/3 on a US layout).
-pub const TAB_KEYS: [char; 14] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '!', '@', '#'];
-
-/// The tab a typed character switches to – shift+2/3 also on a German layout (`"`, `§`).
-pub fn tab_for_key(c: char) -> Option<Tab> {
-    let c = match c {
-        '"' => '@',
-        '§' => '#',
-        c => c,
-    };
-    TAB_KEYS.iter().position(|k| *k == c).map(|i| TABS[i])
-}
-
+/// The views of the TUI; title, key, icon and the rest are registered in
+/// tools.rs (`tools::TOOLS`).
 impl Tab {
+    pub fn tool(self) -> &'static super::tools::Tool {
+        super::tools::of(self)
+    }
     pub fn title(self) -> &'static str {
-        match self {
-            Tab::Status => "Status",
-            Tab::Log => "Log",
-            Tab::Branches => "Branches",
-            Tab::Worktrees => "Worktrees",
-            Tab::Stash => "Stash",
-            Tab::Server => "Devices",
-            Tab::Sync => "Sync",
-            Tab::Docker => "Docker",
-            Tab::Ports => "Ports",
-            Tab::Run => "Run",
-            Tab::Clean => "Clean",
-            Tab::Monitor => "Monitor",
-            Tab::Security => "Security",
-            Tab::Repos => "Repos",
-        }
+        self.tool().title
     }
-    /// Tabs that only make sense inside a git repository.
+    /// Views that only make sense inside a git repository.
     pub fn needs_repo(self) -> bool {
-        !matches!(self, Tab::Server | Tab::Sync | Tab::Docker | Tab::Ports | Tab::Run | Tab::Clean | Tab::Monitor | Tab::Security | Tab::Repos)
-    }
-    fn index(self) -> usize {
-        TABS.iter().position(|t| *t == self).unwrap()
-    }
-    pub fn key(self) -> char {
-        TAB_KEYS[self.index()]
+        self.tool().needs_repo
     }
 }
 
@@ -124,12 +93,20 @@ pub enum ListId {
     RepoList,
     Storage,
     Jobs,
+    /// The list of a registered tool (`View::pane`).
+    Tool(Tab),
 }
 
 /// A clickable screen region, rebuilt on every frame.
 #[derive(Debug, Clone, Copy)]
 pub enum Hit {
     Tab(Tab),
+    /// A toolbar entry, by tool id.
+    Tool(&'static str),
+    /// A row of the tool launcher.
+    Launcher(usize),
+    /// A row of the theme picker.
+    Picker(usize),
     List(ListId),
     Detail,
     Key(KeyCode, KeyModifiers),
@@ -352,6 +329,11 @@ pub(super) const fn hint(key: &'static str, label: &'static str, code: KeyCode) 
     Hint { key, label, code, mods: KeyModifiers::NONE }
 }
 
+/// A hint for a key with ctrl (`^f`).
+pub(super) const fn ctrl_hint(key: &'static str, label: &'static str, c: char) -> Hint {
+    Hint { key, label, code: KeyCode::Char(c), mods: KeyModifiers::CONTROL }
+}
+
 pub struct App {
     pub cwd: PathBuf,
     pub repo: Option<PathBuf>,
@@ -439,6 +421,20 @@ pub struct App {
     pub modal: Option<Modal>,
     /// Command palette (`:` / ctrl+p), see palette.rs.
     pub palette: Option<super::palette::Palette>,
+    /// Tool launcher (`/`), see launcher.rs.
+    pub launcher: Option<super::launcher::Launcher>,
+    /// Theme and style picker, see picker.rs.
+    pub picker: Option<super::picker::Picker>,
+    /// Pinned tools (`[tui] toolbar`), by id.
+    pub toolbar: Vec<&'static str>,
+    /// The last opened tool that is not pinned: shown at the end of the toolbar.
+    pub transient: Option<&'static str>,
+    /// Tool ids, most recently used first (launcher order).
+    pub recent: Vec<&'static str>,
+    /// Pane for tools without a list.
+    scratch_pane: Pane,
+    /// Where `[tui]` changes are saved (tests: a temporary file); None: the config file.
+    pub tui_config_path: Option<PathBuf>,
     /// Notification center (`N`), see notes.rs.
     pub notes: super::notes::Notes,
     /// `[tui.keys]`, see keys.rs.
@@ -538,6 +534,13 @@ impl App {
             dev_forced: false,
             modal: None,
             palette: None,
+            launcher: None,
+            picker: None,
+            toolbar: super::tools::DEFAULT_TOOLBAR.to_vec(),
+            transient: None,
+            recent: Vec::new(),
+            scratch_pane: Pane::default(),
+            tui_config_path: None,
             notes: Default::default(),
             keymap: Default::default(),
             gx: Default::default(),
@@ -798,7 +801,7 @@ impl App {
                     self.stashes = git::stashes(&repo)?;
                     self.stash_pane.set_len(self.stashes.len());
                 }
-                Tab::Server | Tab::Sync | Tab::Docker | Tab::Ports | Tab::Run | Tab::Clean | Tab::Monitor | Tab::Security | Tab::Repos => {}
+                _ => {}
             }
             Ok(())
         })();
@@ -843,6 +846,11 @@ impl App {
     /// Loads the right-hand pane for the current selection.
     pub fn reload_detail(&mut self, force: bool) {
         self.detail_due = None;
+        (super::tools::view(self.tab).detail)(self, force)
+    }
+
+    /// `reload_detail` of the built-in tabs.
+    pub(super) fn builtin_detail(&mut self, force: bool) {
         if self.tab == Tab::Sync && self.scheduled.on {
             return self.load_jobs_detail();
         }
@@ -900,7 +908,7 @@ impl App {
                 }
                 None => ("".into(), "Stash".into(), Ok(String::new())),
             },
-            Tab::Server | Tab::Sync | Tab::Docker | Tab::Ports | Tab::Run | Tab::Clean | Tab::Monitor | Tab::Security | Tab::Repos => return,
+            _ => return,
         };
         let same = key == self.detail.key;
         if same && !force {
@@ -1361,8 +1369,14 @@ impl App {
 
     /// A key from the terminal: custom bindings (`[tui.keys]`) apply.
     pub fn on_user_key(&mut self, key: KeyEvent) {
-        let key = if self.modal.is_none() && self.palette.is_none() && !self.help { self.keymap.translate(key) } else { key };
-        self.on_key(key);
+        let typing = self.modal.is_some() || self.palette.is_some() || self.launcher.is_some() || self.picker.is_some() || self.help || self.security.filtering;
+        if typing {
+            return self.on_key(key);
+        }
+        match self.keymap.translate(key) {
+            super::keys::Bound::Key(k) => self.on_key(k),
+            super::keys::Bound::Tool(t) => self.open_tool(t),
+        }
     }
 
     pub fn on_key(&mut self, key: KeyEvent) {
@@ -1372,6 +1386,12 @@ impl App {
         if self.palette.is_some() {
             self.palette_key(key);
             return;
+        }
+        if self.launcher.is_some() {
+            return self.launcher_key(key);
+        }
+        if self.picker.is_some() {
+            return self.picker_key(key);
         }
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && self.modal.is_none() {
             self.quit = true;
@@ -1391,9 +1411,12 @@ impl App {
         if self.extra_key_first(key) {
             return;
         }
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Char(':') => return self.open_palette(),
-            KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => return self.open_palette(),
+            KeyCode::Char('p') if ctrl => return self.open_palette(),
+            KeyCode::Char('/') if !ctrl => return self.open_launcher(),
+            KeyCode::Char('f') if ctrl => return self.search_key(),
             KeyCode::Char('N') => return self.open_notifications(),
             _ => {}
         }
@@ -1406,6 +1429,11 @@ impl App {
             }
             return;
         }
+        (super::tools::view(self.tab).key)(self, key)
+    }
+
+    /// Keys of the built-in tabs.
+    pub(super) fn builtin_key(&mut self, key: KeyEvent) {
         match self.tab {
             Tab::Status => self.status_key(key),
             Tab::Log => self.log_key(key),
@@ -1424,12 +1452,60 @@ impl App {
         }
     }
 
-    fn set_tab(&mut self, tab: Tab) {
+    /// `ctrl+f`: search or filter in the current view.
+    fn search_key(&mut self) {
+        match self.tab {
+            Tab::Log if self.repo.is_some() => super::gitx::open_search(self),
+            Tab::Security => {
+                self.security.filtering = true;
+                self.security_detail();
+            }
+            _ => self.toast(Level::Info, "Nothing to search here – ctrl+f searches the Log and the Security audit log"),
+        }
+    }
+
+    /// Opens a tool: switches to its view or opens its overlay.
+    pub fn open_tool(&mut self, tool: &'static super::tools::Tool) {
+        match &tool.kind {
+            super::tools::Kind::View(tab, _) => self.set_tab(*tab),
+            super::tools::Kind::Overlay(open) => {
+                self.touch_recent(tool.id);
+                open(self)
+            }
+        }
+    }
+
+    fn touch_recent(&mut self, id: &'static str) {
+        self.recent.retain(|r| *r != id);
+        self.recent.insert(0, id);
+    }
+
+    /// Toolbar entries: the pinned tools, then the temporary one.
+    pub fn toolbar_tools(&self) -> Vec<&'static super::tools::Tool> {
+        let mut out: Vec<_> = self.toolbar.iter().filter_map(|id| super::tools::find(id)).collect();
+        if let Some(t) = self.transient.and_then(super::tools::find) {
+            out.push(t);
+        }
+        out
+    }
+
+    pub(super) fn set_tab(&mut self, tab: Tab) {
+        let id = tab.tool().id;
+        self.touch_recent(id);
+        if !self.toolbar.contains(&id) {
+            self.transient = Some(id);
+        }
         if self.tab == tab {
             return;
         }
         self.tab = tab;
         self.focus = Focus::List;
+        (super::tools::view(tab).open)(self)
+    }
+
+    /// The built-in tabs became active.
+    pub(super) fn builtin_open(&mut self) {
+        let tab = self.tab;
         if tab == Tab::Sync {
             self.refresh_sync(false);
             self.reload_detail(true);
@@ -1460,13 +1536,22 @@ impl App {
         match key.code {
             KeyCode::Char('q') => self.quit = true,
             KeyCode::Char('?') => self.help = true,
-            KeyCode::Char(c) if tab_for_key(c).is_some() => self.set_tab(tab_for_key(c).unwrap_or(Tab::Status)),
-            KeyCode::Char(']') => self.set_tab(TABS[(self.tab.index() + 1) % TABS.len()]),
-            KeyCode::Char('[') => self.set_tab(TABS[(self.tab.index() + TABS.len() - 1) % TABS.len()]),
+            KeyCode::Char(c) if super::tools::for_key(c).is_some() && !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                if let Some(t) = super::tools::for_key(c) {
+                    self.open_tool(t)
+                }
+            }
+            KeyCode::Char(']') => self.cycle_toolbar(1),
+            KeyCode::Char('[') => self.cycle_toolbar(-1),
             KeyCode::Tab | KeyCode::BackTab => self.focus = if self.focus == Focus::List { Focus::Detail } else { Focus::List },
             KeyCode::Char('h') | KeyCode::Left if !shift => self.focus = Focus::List,
             KeyCode::Char('l') | KeyCode::Right if !shift => self.focus = Focus::Detail,
             KeyCode::Esc if self.focus == Focus::Detail => self.focus = Focus::List,
+            KeyCode::Char('R') if super::tools::view(self.tab).refresh.is_some() => {
+                if let Some(refresh) = super::tools::view(self.tab).refresh {
+                    refresh(self)
+                }
+            }
             KeyCode::Char('R') if self.tab == Tab::Clean && self.storage.on => self.load_space(self.storage.device.clone()),
             KeyCode::Char('R') if self.tab == Tab::Sync && self.scheduled.on => self.refresh_jobs(),
             KeyCode::Char('R') if self.tab == Tab::Clean => self.scan_clean(),
@@ -1498,6 +1583,20 @@ impl App {
             }
         }
         true
+    }
+
+    /// `]` / `[`: next / previous view on the toolbar.
+    fn cycle_toolbar(&mut self, delta: isize) {
+        let tabs: Vec<Tab> = self.toolbar_tools().iter().filter_map(|t| t.tab()).collect();
+        if tabs.is_empty() {
+            return;
+        }
+        let n = tabs.len() as isize;
+        let next = match tabs.iter().position(|t| *t == self.tab) {
+            Some(i) => tabs[((i as isize + delta) % n + n) as usize % tabs.len()],
+            None => tabs[0],
+        };
+        self.set_tab(next);
     }
 
     fn detail_key(&mut self, key: KeyEvent) -> bool {
@@ -1533,6 +1632,9 @@ impl App {
             Tab::Monitor => ListId::Monitor,
             Tab::Security => ListId::Shares,
             Tab::Repos => ListId::RepoList,
+            // Tools registered in tools.rs with their own `View`.
+            #[allow(unreachable_patterns)]
+            t => ListId::Tool(t),
         }
     }
 
@@ -1555,6 +1657,10 @@ impl App {
             ListId::RepoList => &mut self.repo_list.pane,
             ListId::Storage => &mut self.storage.pane,
             ListId::Jobs => &mut self.scheduled.pane,
+            ListId::Tool(t) => match super::tools::view(t).pane {
+                Some(pane) => pane(self),
+                None => &mut self.scratch_pane,
+            },
         }
     }
 
@@ -2989,15 +3095,26 @@ impl App {
                     self.help = false;
                     return;
                 }
-                let Some((rect, hit)) = hit else { return };
+                let Some((rect, hit)) = hit else {
+                    // A click outside closes the launcher.
+                    self.launcher = None;
+                    return;
+                };
                 match hit {
                     Hit::Key(code, mods) => self.on_key(KeyEvent { code, modifiers: mods, kind: KeyEventKind::Press, state: KeyEventState::NONE }),
                     Hit::Editor => match self.modal.as_mut() {
                         Some(Modal::Commit { editor, .. }) | Some(Modal::Input { editor, .. }) => editor.click(self.editor_area, m.column, m.row),
                         _ => {}
                     },
+                    Hit::Launcher(i) => self.launcher_click(i),
+                    Hit::Picker(i) => self.picker_click(i),
                     _ if self.modal.is_some() => {}
                     Hit::Tab(t) => self.set_tab(t),
+                    Hit::Tool(id) => {
+                        if let Some(t) = super::tools::find(id) {
+                            self.open_tool(t)
+                        }
+                    }
                     Hit::Detail => self.focus = Focus::Detail,
                     Hit::List(id) => {
                         let inner_y = rect.y;
@@ -3022,7 +3139,10 @@ impl App {
                 }
             }
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
-                let delta = if m.kind == MouseEventKind::ScrollDown { 3 } else { -3 };
+                let delta: isize = if m.kind == MouseEventKind::ScrollDown { 3 } else { -3 };
+                if self.launcher.is_some() || self.picker.is_some() {
+                    return self.overlay_scroll(delta.signum());
+                }
                 match self.modal.as_mut() {
                     Some(Modal::Output { scroll, lines, .. }) => {
                         *scroll = (*scroll as isize + delta).clamp(0, lines.len().saturating_sub(1) as isize) as usize;
@@ -3051,9 +3171,19 @@ impl App {
             return h;
         }
         if self.repo.is_none() && self.tab.needs_repo() {
-            return vec![hint("i", "git init", KeyCode::Char('i')), hint("6", "server", KeyCode::Char('6')), hint("7", "sync", KeyCode::Char('7'))];
+            return vec![hint("i", "git init", KeyCode::Char('i')), hint("6", "devices", KeyCode::Char('6')), hint("/", "tools", KeyCode::Char('/'))];
         }
-        let mut h = match self.tab {
+        let mut h = (super::tools::view(self.tab).hints)(self);
+        h.extend(super::gitx::tab_hints(self));
+        if self.tab.needs_repo() {
+            h.extend([hint("f", "fetch", KeyCode::Char('f')), hint("P", "push", KeyCode::Char('P'))]);
+        }
+        h
+    }
+
+    /// Footer hints of the built-in tabs.
+    pub(super) fn builtin_hints(&self) -> Vec<Hint> {
+        match self.tab {
             Tab::Status => vec![
                 hint("␣", "stage/unstage", KeyCode::Char(' ')),
                 hint("a", "all", KeyCode::Char('a')),
@@ -3168,12 +3298,9 @@ impl App {
                 hint("u", "unpair", KeyCode::Char('u')),
                 hint("r", "rescan", KeyCode::Char('r')),
             ],
-        };
-        h.extend(super::gitx::tab_hints(self));
-        if self.tab.needs_repo() {
-            h.extend([hint("f", "fetch", KeyCode::Char('f')), hint("P", "push", KeyCode::Char('P'))]);
+            #[allow(unreachable_patterns)]
+            _ => Vec::new(),
         }
-        h
     }
 }
 

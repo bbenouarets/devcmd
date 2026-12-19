@@ -98,16 +98,23 @@ upstream = 3773                       # T3 Code on 127.0.0.1 (default: the runni
 names = ["box.lan"]                   # more names for the certificate
 ```
 
-The terminal interface has its own section ([TUI](tui.md#themes-and-key-bindings)):
+The terminal interface has its own section ([TUI](tui.md#themes-and-styling)); the Themes tool writes the style keys with a live preview:
 
 ```toml
 [tui]
-theme = "light"            # default, light, high-contrast or terminal
-[tui.colors]               # single colours on top of the theme
+theme = "gruvbox-dark"     # default (catppuccin-mocha), tokyonight, nord, rose-pine, … light, high-contrast, terminal
+border = "rounded"         # rounded, plain, double, thick, none
+statusline = "blocks"      # blocks, powerline (Nerd Font), plain
+icons = "unicode"          # unicode, nerd, ascii
+transparent = true         # false: paint the scheme's background
+density = "comfortable"    # comfortable, compact
+cursorline = true
+toolbar = ["status", "log", "branches", "devices", "run", "ports"]   # pinned tools; the rest open with /
+[tui.colors]               # single colours on top of the scheme
 accent = "#ff8800"         # #rrggbb or a name (blue, lightred, reset …)
 [tui.keys]                 # extra keys; the built-in keys keep working
 palette = "ctrl+k"
-docker = "D"               # a tab, by its title
+docker = "D"               # a tool, by its id or title
 ```
 
 Time-limited shares (`devcmd allow … --for-time`) are kept as `[[timed]]` entries (`what`, `peer`, `until` as Unix time) until they end.

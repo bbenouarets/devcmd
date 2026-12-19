@@ -450,16 +450,18 @@ mod tests {
             let buf = term.backend().buffer();
             let text: String = (0..buf.area.height).flat_map(|y| (0..buf.area.width).map(move |x| (x, y))).map(|(x, y)| buf[(x, y)].symbol().to_string()).collect();
             assert!(text.contains("Repositories") && text.contains("other"), "{w}x{h}");
-            // The tab bar keeps the keys of all tabs.
-            assert!(text.contains('#') && text.contains('@'));
+            // The toolbar shows the open, unpinned tool with its key.
+            assert!(text.contains("# ") && text.contains("Repos"));
         }
 
-        // Security tab with a filter typed after '/'.
+        // Security tab with a filter typed after ctrl+f ('/' is typed, not the launcher).
         press(&mut app, '@');
         assert_eq!(app.tab, Tab::Security);
-        press(&mut app, '/');
+        app.on_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
         press(&mut app, 'q');
-        assert_eq!(app.security.filter, "q");
+        press(&mut app, '/');
+        assert_eq!(app.security.filter, "q/");
+        assert!(app.launcher.is_none());
         assert!(!app.quit);
         app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.security.filter.is_empty() && !app.security.filtering);
