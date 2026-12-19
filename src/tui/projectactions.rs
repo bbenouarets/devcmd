@@ -115,7 +115,8 @@ impl App {
     /// Dev servers the background service keeps (also those it resumed) as
     /// entries of the Run tab: `x` stops one, quitting only detaches.
     pub(super) fn attach_dev_sessions(&mut self) {
-        if !crate::devsession::service_alive(false) {
+        // Tests never attach to this machine's real sessions.
+        if cfg!(test) || !crate::devsession::service_alive(false) {
             return;
         }
         for s in crate::devsession::list() {
