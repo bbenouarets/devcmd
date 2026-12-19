@@ -168,7 +168,8 @@ end
 /// `file:line` of the Lua code calling into Rust.
 fn caller(lua: &Lua, dir: &Path) -> String {
     lua.inspect_stack(1, |d| {
-        let src = d.source().short_src.map(|s| s.to_string()).unwrap_or_default();
+        // The full chunk name: short_src cuts long paths to "...tail" (60 bytes).
+        let src = d.source().source.map(|s| s.trim_start_matches(['@', '=']).to_string()).unwrap_or_default();
         format!("{}:{}", shorten(&src, dir), d.current_line().unwrap_or(0))
     })
     .unwrap_or_else(|| "lua".into())
@@ -552,7 +553,9 @@ impl Runtime {
     /// Runs a file (init.lua).
     pub fn exec_file(&self, path: &Path) -> Result<(), String> {
         let code = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let name = format!("@{}", path.display());
+        // Relative to the config dir, so messages say `init.lua:12` however
+        // long the path is (Lua cuts chunk names beyond 60 bytes).
+        let name = format!("@{}", path.strip_prefix(&self.dir).unwrap_or(path).display());
         self.guard(|| self.lua.load(code).set_name(name).exec())
     }
 
