@@ -143,14 +143,8 @@ pub fn json() -> serde_json::Value {
 }
 
 fn local_time(t: u64) -> String {
-    // `date` knows the local time zone; fall back to UTC.
-    let out = std::process::Command::new("date")
-        .args(if cfg!(target_os = "macos") { vec!["-r".to_string(), t.to_string(), "+%Y-%m-%d %H:%M".into()] } else { vec!["-d".into(), format!("@{t}"), "+%Y-%m-%d %H:%M".into()] })
-        .output();
-    match out {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
-        _ => format!("{t}"),
-    }
+    let (date, time) = crate::util::local_datetime(t);
+    format!("{date} {time}")
 }
 
 /// `devcmd audit [--since 1d] [--device X] [--what shell] [--json]`
@@ -165,7 +159,7 @@ pub fn run(since: Option<String>, device: Option<String>, what: Option<String>, 
         println!("No use of this device by paired devices recorded{}.", since.map(|s| format!(" in the last {s}")).unwrap_or_default());
         return Ok(());
     }
-    // Local times come from `date` (one call per distinct minute): show the newest 500.
+    // Show the newest 500.
     let shown = &list[list.len().saturating_sub(500)..];
     println!("\x1b[1m{:<16}  {:<16} {:<10} DETAIL\x1b[0m", "TIME", "DEVICE", "WHAT");
     let mut cache: HashMap<u64, String> = HashMap::new();

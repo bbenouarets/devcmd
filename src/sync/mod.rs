@@ -719,17 +719,20 @@ fn watch_peers() {
             if let Ok(mut cfg) = Config::load() {
                 let before = serde_json::to_string(&cfg.peers).unwrap_or_default();
                 let ids: Vec<String> = cfg.peers.iter().filter(|p| !p.fp.is_empty()).map(|p| p.id.clone()).collect();
-                for id in ids {
-                    let Some(p) = cfg.peers.iter().find(|p| p.id == id).cloned() else { continue };
-                    match crate::peers::info_at(&cfg, &p, &p.addr, Duration::from_secs(4)) {
+                // All devices at once: one unreachable device costs 4 s, not 4 s each.
+                let moved = crate::peers::each_peer(&mut cfg, &ids, |cfg, id| {
+                    let Some(p) = cfg.peers.iter().find(|p| p.id == id).cloned() else { return false };
+                    match crate::peers::info_at(cfg, &p, &p.addr, Duration::from_secs(4)) {
                         Ok(info) => {
-                            crate::peers::learn(&mut cfg, &id, &info);
+                            crate::peers::learn(cfg, id, &info);
+                            false
                         }
-                        Err(_) => {
-                            if crate::peers::locate(&mut cfg, &id, Duration::from_secs(4)).is_some() {
-                                log(format!("device {} at {}", p.name, cfg.peers.iter().find(|q| q.id == id).map(|q| q.addr.as_str()).unwrap_or("")));
-                            }
-                        }
+                        Err(_) => crate::peers::locate(cfg, id, Duration::from_secs(4)).is_some(),
+                    }
+                });
+                for id in moved {
+                    if let Some(p) = cfg.peers.iter().find(|q| q.id == id) {
+                        log(format!("device {} at {}", p.name, p.addr));
                     }
                 }
                 if serde_json::to_string(&cfg.peers).unwrap_or_default() != before {

@@ -82,22 +82,8 @@ pub fn timestamp() -> String {
 }
 
 pub fn local_utc_offset_secs() -> i64 {
-    static OFFSET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
-    *OFFSET.get_or_init(|| {
-        Command::new("date")
-            .arg("+%z")
-            .output()
-            .ok()
-            .and_then(|o| {
-                let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-                let sign = if s.starts_with('-') { -1 } else { 1 };
-                let digits = s.trim_start_matches(['+', '-']);
-                let h: i64 = digits.get(0..2)?.parse().ok()?;
-                let m: i64 = digits.get(2..4)?.parse().ok()?;
-                Some(sign * (h * 3600 + m * 60))
-            })
-            .unwrap_or(0)
-    })
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    crate::util::utc_offset_at(now as i64)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -137,7 +123,7 @@ pub struct ServerInfo {
 pub struct ServerHandle {
     server: Arc<tiny_http::Server>,
     thread: Option<JoinHandle<()>>,
-    mdns: Option<mdns_sd::ServiceDaemon>,
+    mdns: Option<crate::discovery::Announcement>,
     front: Option<crate::tls::Front>,
     pub options: ServerOptions,
 }
@@ -162,9 +148,7 @@ impl ServerHandle {
     }
 
     fn shutdown(&mut self) {
-        if let Some(m) = self.mdns.take() {
-            let _ = m.shutdown();
-        }
+        drop(self.mdns.take());
         if let Some(mut f) = self.front.take() {
             f.stop();
         }
@@ -230,8 +214,10 @@ pub fn start(options: ServerOptions, logger: Logger) -> Result<ServerHandle> {
     Ok(ServerHandle { server, thread: Some(thread), mdns, front, options })
 }
 
+/// git must run (`http-backend` ships with it). `git http-backend --help`
+/// used to be the probe – it starts `man`, which cost ~30 ms per server start.
 fn check_git_http_backend() -> Result<()> {
-    let out = Command::new("git").args(["http-backend", "--help"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let out = Command::new("git").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status();
     match out {
         Ok(_) => Ok(()),
         Err(e) => Err(anyhow!("git is not available: {e}")),

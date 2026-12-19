@@ -535,14 +535,45 @@ pub fn locate(cfg: &mut Config, id: &str, timeout: Duration) -> Option<crate::se
     Some(info)
 }
 
+/// Runs `f` for every peer in `ids` at the same time (each on its own copy of
+/// the config) and copies what it learned about the peer – address, MAC, other
+/// addresses – back. Returns the ids for which `f` returned true. A slow or
+/// unreachable device costs one timeout instead of one per device.
+pub fn each_peer(cfg: &mut Config, ids: &[String], f: impl Fn(&mut Config, &str) -> bool + Sync) -> Vec<String> {
+    let results: Vec<(String, bool, Option<Peer>)> = std::thread::scope(|s| {
+        let (cfg, f) = (&*cfg, &f);
+        let handles: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                s.spawn(move || {
+                    let mut own = cfg.clone();
+                    let hit = f(&mut own, id);
+                    (id.clone(), hit, own.peers.into_iter().find(|p| p.id == *id))
+                })
+            })
+            .collect();
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
+    });
+    let mut hits = Vec::new();
+    for (id, hit, peer) in results {
+        if let (Some(new), Some(p)) = (peer, cfg.peers.iter_mut().find(|p| p.id == id)) {
+            p.addr = new.addr;
+            p.mac = new.mac;
+            p.seen = new.seen;
+        }
+        if hit {
+            hits.push(id);
+        }
+    }
+    hits
+}
+
 /// Looks for every peer at its other addresses (devices outside the local
 /// network, without mDNS). Saves the config if anything changed.
 pub fn probe_all(cfg: &mut Config, skip: &[String]) {
     let before = serde_json::to_string(&cfg.peers).unwrap_or_default();
     let ids: Vec<String> = cfg.peers.iter().map(|p| p.id.clone()).filter(|id| !skip.contains(id)).collect();
-    for id in ids {
-        locate(cfg, &id, Duration::from_secs(3));
-    }
+    each_peer(cfg, &ids, |cfg, id| locate(cfg, id, Duration::from_secs(3)).is_some());
     if serde_json::to_string(&cfg.peers).unwrap_or_default() != before {
         let _ = cfg.save();
         let _ = write_gitconfig(cfg);
@@ -691,6 +722,26 @@ pub fn link_repo(dir: &Path, url: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every peer is asked at once; what each learned is merged back.
+    #[test]
+    fn each_peer_runs_in_parallel() {
+        let mut cfg = Config::default();
+        for id in ["a", "b", "c"] {
+            cfg.peers.push(Peer { id: id.into(), addr: "old:1".into(), ..Default::default() });
+        }
+        let ids: Vec<String> = cfg.peers.iter().map(|p| p.id.clone()).collect();
+        let t = std::time::Instant::now();
+        let hits = each_peer(&mut cfg, &ids, |cfg, id| {
+            std::thread::sleep(Duration::from_millis(200));
+            let p = cfg.peers.iter_mut().find(|p| p.id == id).unwrap();
+            p.addr = format!("{id}:2");
+            id != "b"
+        });
+        assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
+        assert_eq!(hits, ["a", "c"]);
+        assert_eq!(cfg.peers.iter().map(|p| p.addr.as_str()).collect::<Vec<_>>(), ["a:2", "b:2", "c:2"]);
+    }
 
     #[test]
     fn codes() {

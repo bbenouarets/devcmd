@@ -1990,12 +1990,14 @@ fn devices() -> Result<()> {
         println!("Paired devices:");
     }
     let mut learned: Vec<(String, server::ServerInfo)> = Vec::new();
-    for p in &cfg.peers {
-        if p.fp.is_empty() {
+    // Every device at once; printed in order.
+    let answers = util::par_map(&cfg.peers, |p| (!p.fp.is_empty()).then(|| server::http("GET", &peers::endpoint(&cfg, Some(p)), "/api/info", None, Duration::from_secs(2))));
+    for (p, answer) in cfg.peers.iter().zip(answers) {
+        let Some(answer) = answer else {
             println!("  \x1b[33m●\x1b[0m {:<20} {:<22} paired before encryption – pair again (devcmd pair)", p.name, p.addr);
             continue;
-        }
-        match server::http("GET", &peers::endpoint(&cfg, Some(p)), "/api/info", None, Duration::from_secs(2)) {
+        };
+        match answer {
             Ok((200, body)) => {
                 let info = serde_json::from_str::<server::ServerInfo>(&body).ok();
                 if let Some(i) = &info {
@@ -2438,14 +2440,9 @@ fn find_vault_host(cfg: &mut Config, repo: &str) -> Result<Option<config::Peer>>
         return Ok(None);
     }
     peers::refresh(cfg);
-    let mut hosts = Vec::new();
-    for p in &cfg.peers {
-        if let Ok(info) = server::fetch_info(&peers::endpoint(cfg, Some(p)))
-            && info.repos.iter().any(|r| r.name == repo)
-        {
-            hosts.push(p.clone());
-        }
-    }
+    let cfg_ref = &*cfg;
+    let has = util::par_map(&cfg.peers, |p| server::fetch_info(&peers::endpoint(cfg_ref, Some(p))).is_ok_and(|info| info.repos.iter().any(|r| r.name == repo)));
+    let mut hosts: Vec<_> = cfg.peers.iter().zip(has).filter(|(_, h)| *h).map(|(p, _)| p.clone()).collect();
     match hosts.len() {
         0 => Ok(None),
         1 => Ok(hosts.pop()),

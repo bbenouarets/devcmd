@@ -304,9 +304,11 @@ pub fn run(o: Opts) -> Result<()> {
     println!();
     let mut rows: Vec<Row> = Vec::new();
     let mut waiting: Vec<(usize, &crate::config::Peer)> = Vec::new();
-    for p in &cfg.peers {
+    // Ask every device at once, then go through them in order.
+    let infos = crate::util::par_map(&cfg.peers, |p| server::http("GET", &peers::endpoint(&cfg, Some(p)), "/api/info", None, Duration::from_secs(3)));
+    for (p, info) in cfg.peers.iter().zip(infos) {
         let ep = peers::endpoint(&cfg, Some(p));
-        let version = match server::http("GET", &ep, "/api/info", None, Duration::from_secs(3)) {
+        let version = match info {
             Ok((200, body)) => serde_json::from_str::<server::ServerInfo>(&body).map(|i| i.version).unwrap_or_default(),
             _ => {
                 println!("  \x1b[2m○ {:<20} offline or not reachable\x1b[0m", p.name);

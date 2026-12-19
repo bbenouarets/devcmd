@@ -26,14 +26,61 @@ impl Discovered {
     }
 }
 
-/// Announces the local server. Keep the returned daemon alive while serving.
-pub fn announce(name: &str, port: u16, auth: bool, id: Option<&str>) -> Result<ServiceDaemon> {
-    let daemon = ServiceDaemon::new()?;
+// One mDNS daemon per process for the long-lived users (the server's
+// announcement, the service's browser): every daemon wakes up for every mDNS
+// packet on the network, so two of them doubled the idle wakeups.
+struct Shared {
+    daemon: Option<ServiceDaemon>,
+    users: usize,
+}
+static SHARED: std::sync::Mutex<Shared> = std::sync::Mutex::new(Shared { daemon: None, users: 0 });
+
+fn acquire() -> Result<ServiceDaemon> {
+    let mut s = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    let daemon = match &s.daemon {
+        Some(d) => d.clone(),
+        None => ServiceDaemon::new()?,
+    };
+    s.daemon = Some(daemon.clone());
+    s.users += 1;
+    Ok(daemon)
+}
+
+fn release() {
+    let mut s = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    s.users = s.users.saturating_sub(1);
+    if s.users == 0
+        && let Some(d) = s.daemon.take()
+    {
+        let _ = d.shutdown();
+    }
+}
+
+/// The local server's announcement; dropping it says goodbye on the network.
+pub struct Announcement {
+    daemon: ServiceDaemon,
+    fullname: String,
+}
+
+impl Drop for Announcement {
+    fn drop(&mut self) {
+        let _ = self.daemon.unregister(&self.fullname);
+        release();
+    }
+}
+
+/// Announces the local server. Keep the returned announcement while serving.
+pub fn announce(name: &str, port: u16, auth: bool, id: Option<&str>) -> Result<Announcement> {
     let host = format!("{}.local.", crate::util::hostname());
     let props = [("v", env!("CARGO_PKG_VERSION")), ("auth", if auth { "1" } else { "0" }), ("id", id.unwrap_or(""))];
     let info = ServiceInfo::new(SERVICE_TYPE, name, &host, "", port, &props[..])?.enable_addr_auto();
-    daemon.register(info)?;
-    Ok(daemon)
+    let fullname = info.get_fullname().to_string();
+    let daemon = acquire()?;
+    if let Err(e) = daemon.register(info) {
+        release();
+        return Err(e.into());
+    }
+    Ok(Announcement { daemon, fullname })
 }
 
 /// Browses the network for `timeout` and returns all servers found.
@@ -80,10 +127,16 @@ pub struct Browser {
 }
 
 impl Browser {
+    /// Browses on the process's shared daemon (see [`announce`]).
     pub fn new() -> Result<Self> {
-        let daemon = ServiceDaemon::new()?;
-        let rx = daemon.browse(SERVICE_TYPE)?;
-        Ok(Self { daemon, rx })
+        let daemon = acquire()?;
+        match daemon.browse(SERVICE_TYPE) {
+            Ok(rx) => Ok(Self { daemon, rx }),
+            Err(e) => {
+                release();
+                Err(e.into())
+            }
+        }
     }
 
     /// Announcements received since the last call.
@@ -100,7 +153,8 @@ impl Browser {
 
 impl Drop for Browser {
     fn drop(&mut self) {
-        let _ = self.daemon.shutdown();
+        let _ = self.daemon.stop_browse(SERVICE_TYPE);
+        release();
     }
 }
 

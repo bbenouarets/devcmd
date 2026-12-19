@@ -816,8 +816,11 @@ fn find_host(cfg: &mut Config) -> Result<Option<Peer>> {
     }
     peers::refresh(cfg);
     let mut hosts = Vec::new();
-    for p in cfg.peers.iter().filter(|p| !p.fp.is_empty()) {
-        match probe(cfg, p) {
+    let paired: Vec<&Peer> = cfg.peers.iter().filter(|p| !p.fp.is_empty()).collect();
+    let cfg_ref = &*cfg;
+    let answers = crate::util::par_map(&paired, |p| probe(cfg_ref, p));
+    for (p, answer) in paired.into_iter().zip(answers) {
+        match answer {
             Ok((200, _)) => hosts.push(p.clone()),
             Ok((403, _)) => bail!("{} keeps dotfiles but does not share them with this device – run `devcmd allow dotfiles` there (and here), then again", p.name),
             _ => {}

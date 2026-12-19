@@ -118,9 +118,55 @@ pub fn host_port(url: &str) -> Option<String> {
     }
 }
 
+/// Offset of local time from UTC at the unix time `ts` in seconds, daylight
+/// saving time included (the C library's time zone; no `date` process).
+#[cfg(unix)]
+pub fn utc_offset_at(ts: i64) -> i64 {
+    // SAFETY: `localtime_r` writes only into `tm`, which outlives the call.
+    unsafe {
+        let t = ts as libc::time_t;
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&t, &mut tm).is_null() { 0 } else { tm.tm_gmtoff as i64 }
+    }
+}
+
+/// Offset of local time from UTC (Windows: from `date +%z` once, else UTC).
+#[cfg(not(unix))]
+pub fn utc_offset_at(_ts: i64) -> i64 {
+    static OFFSET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *OFFSET.get_or_init(|| {
+        std::process::Command::new("date")
+            .arg("+%z")
+            .output()
+            .ok()
+            .and_then(|o| {
+                let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                let sign = if s.starts_with('-') { -1 } else { 1 };
+                let digits = s.trim_start_matches(['+', '-']);
+                let h: i64 = digits.get(0..2)?.parse().ok()?;
+                let m: i64 = digits.get(2..4)?.parse().ok()?;
+                Some(sign * (h * 3600 + m * 60))
+            })
+            .unwrap_or(0)
+    })
+}
+
+/// `f` for every item at the same time (one thread each), results in order:
+/// requests to several devices cost the slowest one, not their sum.
+pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    if items.len() < 2 {
+        return items.iter().map(&f).collect();
+    }
+    std::thread::scope(|s| {
+        let f = &f;
+        let handles: Vec<_> = items.iter().map(|i| s.spawn(move || f(i))).collect();
+        handles.into_iter().map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    })
+}
+
 /// Local date and time (`2026-12-16`, `18:30`) of a unix timestamp.
 pub fn local_datetime(ts: u64) -> (String, String) {
-    let t = ts as i64 + crate::server::local_utc_offset_secs();
+    let t = ts as i64 + utc_offset_at(ts as i64);
     let (days, secs) = (t.div_euclid(86_400), t.rem_euclid(86_400));
     // Civil-from-days (Howard Hinnant's algorithm).
     let z = days + 719_468;
@@ -172,6 +218,33 @@ pub fn strip_ansi(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn par_map_keeps_order_and_overlaps() {
+        let t = std::time::Instant::now();
+        let out = par_map(&[3u64, 1, 2], |n| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            n * 10
+        });
+        assert_eq!(out, [30, 10, 20]);
+        assert!(t.elapsed() < std::time::Duration::from_millis(250));
+    }
+
+    /// The C library's offset matches `date` (now and half a year ago, across DST).
+    #[cfg(unix)]
+    #[test]
+    fn utc_offset_matches_date() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        for ts in [now, now - 182 * 86_400] {
+            let flag = if cfg!(target_os = "macos") { format!("-r{ts}") } else { format!("-d@{ts}") };
+            let out = std::process::Command::new("date").args([flag.as_str(), "+%z"]).output().unwrap();
+            let z = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let sign = if z.starts_with('-') { -1 } else { 1 };
+            let d = z.trim_start_matches(['+', '-']);
+            let want = sign * (d[0..2].parse::<i64>().unwrap() * 3600 + d[2..4].parse::<i64>().unwrap() * 60);
+            assert_eq!(utc_offset_at(ts), want, "{z}");
+        }
+    }
 
     #[test]
     fn repo_names() {
