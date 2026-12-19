@@ -354,6 +354,10 @@ pub struct T3Config {
     /// T3 Code over HTTPS for other devices (`devcmd t3 proxy on`); absent: off.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proxy: Option<T3Proxy>,
+    /// The background service may restart T3 Code by itself when a trusted proxy
+    /// certificate changed and no agent is working (`devcmd t3 restart --auto on`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub auto_restart: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

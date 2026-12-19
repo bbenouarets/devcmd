@@ -34,6 +34,7 @@ mod session;
 mod sync;
 mod sysinfo;
 mod t3;
+mod t3link;
 mod t3proxy;
 mod testsplit;
 mod tls;
@@ -810,6 +811,30 @@ enum T3Cmd {
         #[command(subcommand)]
         cmd: Option<T3ProxyCmd>,
     },
+    /// Link T3 Code here with T3 Code on a paired device (there: devcmd allow t3):
+    /// proxy on and trusted on both devices, linked over it
+    Link {
+        device: String,
+        /// What T3 Code's agents here may do there
+        #[arg(long, default_value = "approval-required", value_parser = clap::builder::PossibleValuesParser::new(t3link::ACCESS))]
+        access: String,
+        /// Restart T3 Code here without asking when it must load the new certificate
+        #[arg(long)]
+        restart: bool,
+    },
+    /// Restart T3 Code here (it loads trusted certificates only when it starts)
+    Restart {
+        /// Once no agent is working (in the background)
+        #[arg(long)]
+        when_idle: bool,
+        /// Wait in this process (used by --when-idle)
+        #[arg(long, hide = true)]
+        wait: bool,
+        /// Let the background service restart T3 Code by itself when a trusted
+        /// certificate changed and no agent is working
+        #[arg(long, value_parser = ["on", "off"])]
+        auto: Option<String>,
+    },
     /// Move a thread to a paired device (there: devcmd allow t3)
     Move {
         /// Thread id, id prefix or part of its title (default: the thread this runs in)
@@ -1256,6 +1281,8 @@ fn real_main() -> Result<()> {
         },
         Some(Cmd::T3(T3Cmd::Move { thread, to, env, no_restart, full, keep, dry_run })) => t3::move_thread(t3::MoveOpts { thread, to, env, no_restart, full, keep, dry_run }),
         Some(Cmd::T3(T3Cmd::ArchiveWhenIdle { thread })) => t3::archive_when_idle(&thread),
+        Some(Cmd::T3(T3Cmd::Link { device, access, restart })) => t3link::link(t3link::LinkOpts { device, access, restart }),
+        Some(Cmd::T3(T3Cmd::Restart { when_idle, wait, auto })) => t3::restart(when_idle, wait, auto.map(|a| a == "on")),
         Some(Cmd::Space { on, deep, clean, dry_run, yes }) => space::run(space::Opts { on, deep, clean, yes, dry_run }),
         Some(Cmd::Expose { port, minutes, path }) => expose::run(port, minutes, path),
         Some(Cmd::Image(ImageCmd::Push { images, to })) => dockerx::image(true, images, to),

@@ -576,7 +576,8 @@ pub fn move_thread(o: MoveOpts) -> Result<()> {
 
 // ------------------------------------------------------------------ receiver
 
-/// `GET /api/t3/threads` and `POST /api/t3/import` (paired devices with the `t3` share).
+/// `GET /api/t3/threads`, `POST /api/t3/import` and `POST /api/t3/link` (paired
+/// devices with the `t3` share); `GET /api/t3/ca` for every paired device.
 pub fn serve(mut req: Request, path: &str, own_token: Option<&str>, password: Option<String>, log: &dyn Fn(String)) -> Result<()> {
     let Some(client) = build::requester(own_token, password.as_deref()) else {
         return req.respond(Response::from_string("only for paired devices\n").with_status_code(403)).map_err(Into::into);
@@ -600,6 +601,17 @@ pub fn serve(mut req: Request, path: &str, own_token: Option<&str>, password: Op
                 Err(e) => return req.respond(Response::from_string(format!("{e:#}\n")).with_status_code(400)).map_err(Into::into),
             };
             req.respond(Response::from_string(body)).map_err(Into::into)
+        }
+        "/api/t3/link" => {
+            let mut body = String::new();
+            req.as_reader().take(64 * 1024).read_to_string(&mut body)?;
+            match crate::t3link::offer(&client, &body, log) {
+                Ok(o) => req.respond(Response::from_string(serde_json::to_string(&o)?)).map_err(Into::into),
+                Err(e) => {
+                    log(format!("t3: link: {e:#}"));
+                    req.respond(Response::from_string(format!("{e:#}\n")).with_status_code(400)).map_err(Into::into)
+                }
+            }
         }
         "/api/t3/import" => {
             let name = cfg.peers.iter().find(|p| p.id == client).map(|p| p.name.clone()).unwrap_or_else(|| client.clone());
@@ -953,14 +965,16 @@ fn import(cfg: &Config, peer_id: &str, peer_name: &str, body: &mut dyn Read, log
 
 // ------------------------------------------------------------------ T3 Code's own session import
 
-/// The running T3 Code server here: its origin (`http://127.0.0.1:3773`).
-fn running_server() -> Option<String> {
+/// What the running T3 Code server wrote about itself (`server-runtime.json`),
+/// when its process lives.
+fn runtime() -> Option<Value> {
     let v: Value = serde_json::from_str(&fs::read_to_string(t3_home().join("userdata").join("server-runtime.json")).ok()?).ok()?;
-    let pid = v["pid"].as_u64()? as u32;
-    if !alive(pid) {
-        return None;
-    }
-    v["origin"].as_str().map(str::to_string)
+    alive(v["pid"].as_u64()? as u32).then_some(v)
+}
+
+/// The running T3 Code server here: its origin (`http://127.0.0.1:3773`).
+pub(crate) fn running_server() -> Option<String> {
+    runtime()?["origin"].as_str().map(str::to_string)
 }
 
 /// How to run T3 Code's `t3` command here: the launcher it installs, `t3` on
@@ -1010,11 +1024,14 @@ fn t3_cmd(args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-/// A minimal HTTP/1.1 POST to the local T3 Code server.
-fn local_post(host: &str, path: &str, bearer: &str) -> Result<(u16, String)> {
+/// A minimal HTTP/1.1 request to the local T3 Code server (JSON body).
+fn local_http(method: &str, host: &str, path: &str, bearer: Option<&str>, body: Option<&str>) -> Result<(u16, String)> {
     let mut s = std::net::TcpStream::connect(host)?;
     s.set_read_timeout(Some(Duration::from_secs(30)))?;
-    write!(s, "POST {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {bearer}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+    let auth = bearer.map(|b| format!("Authorization: Bearer {b}\r\n")).unwrap_or_default();
+    let body = body.unwrap_or_default();
+    let kind = if body.is_empty() { "" } else { "Content-Type: application/json\r\n" };
+    write!(s, "{method} {path} HTTP/1.1\r\nHost: {host}\r\n{auth}{kind}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())?;
     let mut raw = Vec::new();
     s.read_to_end(&mut raw)?;
     let text = String::from_utf8_lossy(&raw).to_string();
@@ -1039,22 +1056,66 @@ fn local_post(host: &str, path: &str, bearer: &str) -> Result<(u16, String)> {
     Ok((status, body))
 }
 
+/// `http://127.0.0.1:3773` → `127.0.0.1:3773`.
+fn host_of(origin: &str) -> String {
+    origin.trim_start_matches("http://").trim_end_matches('/').to_string()
+}
+
+/// An owner session for T3 Code's API here, issued by its `t3` command.
+fn session_token(label: &str) -> Result<String> {
+    let issued = t3_cmd(&["auth", "session", "issue", "--token-only", "--ttl", "10m", "--label", label])?;
+    Ok(issued.lines().map(str::trim).rfind(|l| !l.is_empty()).ok_or_else(|| anyhow!("t3 issued no token"))?.to_string())
+}
+
+/// The running T3 Code's own description (`environmentId`, `label`, `capabilities`).
+pub(crate) fn descriptor(origin: &str) -> Result<Value> {
+    let (status, body) = local_http("GET", &host_of(origin), "/.well-known/t3/environment", None, None)?;
+    if status != 200 {
+        bail!("T3 Code did not describe itself ({status})");
+    }
+    Ok(serde_json::from_str(&body)?)
+}
+
+/// A one-time pairing code with which another T3 Code links to this one at
+/// `access` (what *Link* → pairing code in T3 Code's settings issues).
+pub(crate) fn link_code(origin: &str, access: &str) -> Result<String> {
+    let token = session_token("devcmd t3 link")?;
+    let body = json!({ "label": "devcmd t3 link", "access": access, "purpose": "peer-link" }).to_string();
+    let (status, text) = local_http("POST", &host_of(origin), "/api/auth/pairing-token", Some(&token), Some(&body))?;
+    if status != 200 {
+        bail!("T3 Code issued no pairing code ({status}): {}", text.trim().chars().take(300).collect::<String>());
+    }
+    let v: Value = serde_json::from_str(&text)?;
+    if v["purpose"].as_str() != Some("peer-link") {
+        bail!("this T3 Code version issues no link pairing codes – update it");
+    }
+    v["credential"].as_str().map(str::to_string).ok_or_else(|| anyhow!("T3 Code sent no pairing code"))
+}
+
+/// The readable part of a failed RPC's cause (`{"_tag":"Fail","error":{"message":…}}`).
+fn cause_message(v: &Value) -> Option<String> {
+    match v {
+        Value::Object(o) => o.get("message").and_then(Value::as_str).map(str::to_string).or_else(|| o.values().find_map(cause_message)),
+        Value::Array(a) => a.iter().find_map(cause_message),
+        _ => None,
+    }
+}
+
 /// Calls on T3 Code's WebSocket RPC (JSON, as its own clients do), with an
 /// owner session the local `t3` command issues.
-struct Rpc {
+pub(crate) struct Rpc {
     ws: tungstenite::WebSocket<std::net::TcpStream>,
     next: u64,
 }
 
 impl Rpc {
-    fn connect(origin: &str) -> Result<Rpc> {
-        let host = origin.trim_start_matches("http://").trim_end_matches('/').to_string();
+    pub(crate) fn connect(origin: &str) -> Result<Rpc> {
+        let host = host_of(origin);
         if origin.starts_with("https://") {
             bail!("T3 Code serves https here – not supported");
         }
-        let issued = t3_cmd(&["auth", "session", "issue", "--token-only", "--ttl", "10m", "--label", "devcmd t3 move"])?;
-        let token = issued.lines().map(str::trim).rfind(|l| !l.is_empty()).ok_or_else(|| anyhow!("t3 issued no token"))?.to_string();
-        let (status, body) = local_post(&host, "/api/auth/websocket-ticket", &token)?;
+        let token = session_token("devcmd")?;
+        let (status, body) = local_http("POST", &host, "/api/auth/websocket-ticket", Some(&token), None)?;
         if status != 200 {
             bail!("T3 Code refused the session ({status}): {}", body.trim());
         }
@@ -1067,7 +1128,7 @@ impl Rpc {
         Ok(Rpc { ws, next: 0 })
     }
 
-    fn call(&mut self, tag: &str, payload: Value) -> Result<Value> {
+    pub(crate) fn call(&mut self, tag: &str, payload: Value) -> Result<Value> {
         use tungstenite::Message;
         let id = self.next.to_string();
         self.next += 1;
@@ -1084,8 +1145,8 @@ impl Rpc {
                     if exit["_tag"] == "Success" {
                         return Ok(exit["value"].clone());
                     }
-                    let cause = exit["cause"].to_string();
-                    bail!("T3 Code: {tag} failed: {}", cause.chars().take(400).collect::<String>());
+                    let cause = cause_message(&exit["cause"]).unwrap_or_else(|| exit["cause"].to_string().chars().take(400).collect());
+                    bail!("T3 Code: {tag} failed: {cause}");
                 }
                 _ => {}
             }
@@ -1365,7 +1426,7 @@ impl DesktopApp {
     }
 
     fn stop(&self, log: &dyn Fn(String)) -> bool {
-        log("t3: quitting T3 Code for the move".into());
+        log("t3: quitting T3 Code".into());
         #[cfg(target_os = "macos")]
         {
             let name = self.bundle.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
@@ -1412,6 +1473,190 @@ impl DesktopApp {
 pub fn server_port() -> Option<u16> {
     let origin = running_server()?;
     origin.rsplit(':').next()?.trim_end_matches('/').parse().ok()
+}
+
+// ------------------------------------------------------------------ restart (certificates)
+
+/// `2026-12-19T10:30:46.673Z` → milliseconds since 1970 (UTC only).
+fn parse_iso_ms(s: &str) -> Option<u64> {
+    let (date, time) = s.trim().trim_end_matches('Z').split_once('T')?;
+    let mut d = date.split('-').map(|x| x.parse::<i64>().ok());
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    let (hms, frac) = time.split_once('.').unwrap_or((time, "0"));
+    let mut t = hms.split(':').map(|x| x.parse::<i64>().ok());
+    let (hh, mm, ss) = (t.next()??, t.next()??, t.next()??);
+    let ms: i64 = format!("{frac:0<3}").get(..3)?.parse().ok()?;
+    // Days from civil (Howard Hinnant).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(((days * 24 + hh) * 60 + mm) * 60 * 1000 + ss * 1000 + ms).ok()
+}
+
+/// When the running T3 Code server started (ms since 1970).
+pub fn server_started() -> Option<u64> {
+    parse_iso_ms(runtime()?["startedAt"].as_str()?)
+}
+
+/// Whether the running T3 Code server started before the trusted certificates
+/// (`t3-trusted.pem`) last changed: its Node reads them only at start. `None`:
+/// T3 Code is not running here.
+pub fn restart_needed() -> Option<bool> {
+    let started = server_started()?;
+    let changed = fs::metadata(crate::t3proxy::bundle_path()).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    Some(changed.is_some_and(|c| c.as_millis() as u64 > started))
+}
+
+/// What [`restart_now`] did.
+#[derive(Debug, PartialEq)]
+pub enum Restarted {
+    Yes,
+    NotRunning,
+    /// An agent is working: not restarted.
+    Busy,
+    /// devcmd can't restart it (not the desktop app or T3 Code's service), or it did not come back.
+    No(String),
+}
+
+fn any_busy(c: &Connection) -> bool {
+    c.query_row("SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE status = 'running')", [], |r| r.get(0)).unwrap_or(false)
+}
+
+/// Restarts T3 Code here (the desktop app or its service) – only while no
+/// agent works – and waits until its server answers again.
+pub fn restart_now(log: &dyn Fn(String)) -> Restarted {
+    let Some(before) = server_started() else { return Restarted::NotRunning };
+    let Ok(c) = open_ro() else { return Restarted::No("T3 Code's data is not readable".into()) };
+    if any_busy(&c) {
+        return Restarted::Busy;
+    }
+    let here = Config::load().map(|c| c.device_name()).unwrap_or_default();
+    let restart = Restart::prepare(&c, &[], &here);
+    drop(c);
+    match restart {
+        Restart::App(app) => {
+            if !app.stop(log) {
+                return Restarted::No("T3 Code did not quit".into());
+            }
+            if !app.start(log) {
+                return Restarted::No("T3 Code did not start again – open it".into());
+            }
+        }
+        Restart::Service(cmd) => {
+            log("t3: restarting T3 Code's service".into());
+            if !std::process::Command::new(&cmd[0]).args(&cmd[1..]).status().is_ok_and(|s| s.success()) {
+                return Restarted::No(format!("{} failed", cmd.join(" ")));
+            }
+        }
+        Restart::Skip(_) => return Restarted::No("this T3 Code is neither the desktop app nor its service – restart it yourself".into()),
+    }
+    // Up again: a new server that answers.
+    for _ in 0..180 {
+        std::thread::sleep(Duration::from_millis(500));
+        if server_started().is_some_and(|s| s != before)
+            && let Some(origin) = running_server()
+            && std::net::TcpStream::connect(host_of(&origin)).is_ok()
+        {
+            return Restarted::Yes;
+        }
+    }
+    Restarted::No("T3 Code did not come back within 90 seconds".into())
+}
+
+/// After trust changed: says whether T3 Code must restart, and restarts it when
+/// `yes` or confirmed at the terminal. `true`: T3 Code uses the certificates now
+/// (or is not running and will when it starts).
+pub fn offer_restart(yes: bool) -> bool {
+    use std::io::IsTerminal;
+    if restart_needed() != Some(true) {
+        return true;
+    }
+    println!("\x1b[33m!\x1b[0m T3 Code here started before the certificates changed – its server reads them only when it starts.");
+    let go = yes || {
+        std::io::stdin().is_terminal() && {
+            print!("  Restart T3 Code now? [y/N] ");
+            let _ = std::io::stdout().flush();
+            let mut a = String::new();
+            std::io::stdin().read_line(&mut a).is_ok() && matches!(a.trim(), "y" | "Y" | "yes")
+        }
+    };
+    if !go {
+        println!("  Restart it: devcmd t3 restart (or --when-idle: once no agent is working).");
+        return false;
+    }
+    match restart_now(&|m| println!("  \x1b[2m{m}\x1b[0m")) {
+        Restarted::Yes | Restarted::NotRunning => {
+            println!("\x1b[32m✓\x1b[0m T3 Code restarted");
+            true
+        }
+        Restarted::Busy => {
+            println!("  An agent is working in T3 Code – devcmd t3 restart --when-idle restarts it once all are done.");
+            false
+        }
+        Restarted::No(why) => {
+            println!("  Not restarted: {why}.");
+            false
+        }
+    }
+}
+
+/// `devcmd t3 restart [--when-idle]`; `--auto on|off` sets whether the
+/// background service may restart T3 Code by itself after a certificate changed.
+pub fn restart(when_idle: bool, wait: bool, auto: Option<bool>) -> Result<()> {
+    if let Some(on) = auto {
+        let mut cfg = Config::load_raw()?;
+        cfg.t3.auto_restart = on;
+        cfg.save()?;
+        println!(
+            "\x1b[32m✓\x1b[0m {}",
+            if on {
+                "The background service restarts T3 Code by itself when a trusted certificate changed and no agent is working."
+            } else {
+                "The background service only tells you when T3 Code needs a restart."
+            }
+        );
+        return Ok(());
+    }
+    let log = |m: String| println!("  \x1b[2m{m}\x1b[0m");
+    let deadline = std::time::Instant::now() + Duration::from_secs(12 * 3600);
+    loop {
+        match restart_now(&log) {
+            Restarted::Yes => {
+                println!("\x1b[32m✓\x1b[0m T3 Code restarted");
+                return Ok(());
+            }
+            Restarted::NotRunning => {
+                println!("T3 Code is not running here.");
+                return Ok(());
+            }
+            Restarted::No(why) => bail!("{why}"),
+            Restarted::Busy if !when_idle => bail!("an agent is working in T3 Code – devcmd t3 restart --when-idle restarts it once all are done"),
+            Restarted::Busy if !wait => {
+                // In the background: this may run inside one of those agents.
+                let mut cmd = std::process::Command::new(std::env::current_exe()?);
+                cmd.args(["t3", "restart", "--when-idle", "--wait"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+                #[cfg(unix)]
+                {
+                    use std::os::unix::process::CommandExt;
+                    // SAFETY: setsid is async-signal-safe.
+                    unsafe {
+                        cmd.pre_exec(|| {
+                            libc::setsid();
+                            Ok(())
+                        });
+                    }
+                }
+                cmd.spawn().context("starting the restart in the background")?;
+                println!("T3 Code restarts once no agent is working.");
+                return Ok(());
+            }
+            Restarted::Busy if std::time::Instant::now() > deadline => bail!("agents kept working for 12 hours – not restarted"),
+            Restarted::Busy => std::thread::sleep(Duration::from_secs(5)),
+        }
+    }
 }
 
 // ------------------------------------------------------------------ CLI
@@ -1478,6 +1723,21 @@ mod tests {
         assert_eq!(p.map("/home/ab/y"), "/home/ab/y");
         assert_eq!(p.map("\"cwd\":\"/home/a/.t3/worktrees/p/t1\""), "\"cwd\":\"/Users/a/.t3/worktrees/p/t1\"");
         assert_eq!(p.map("/home/a/Projects/pq"), "/Users/a/Projects/pq");
+    }
+
+    #[test]
+    fn iso_times() {
+        assert_eq!(parse_iso_ms("1970-01-01T00:00:00.000Z"), Some(0));
+        assert_eq!(parse_iso_ms("2026-01-01T00:00:01.5Z"), Some(20_454 * 86_400_000 + 1500));
+        assert_eq!(parse_iso_ms("2000-03-01T12:00:00Z"), Some((11_017 * 24 + 12) * 3_600_000));
+        assert_eq!(parse_iso_ms("nonsense"), None);
+    }
+
+    #[test]
+    fn rpc_causes() {
+        let cause = json!({ "_tag": "Fail", "error": { "_tag": "PeerLinkError", "reason": "unreachable", "message": "x did not answer." } });
+        assert_eq!(cause_message(&cause).as_deref(), Some("x did not answer."));
+        assert_eq!(cause_message(&json!([{ "a": 1 }])), None);
     }
 
     #[test]
