@@ -80,10 +80,12 @@ devcmd t3 list [--on <device>]      # T3 Code threads
 devcmd t3 move [thread] --to <device> [--full]   # T3 Code thread (default: the one this agent runs in) + transcript + repo state; continues there
 devcmd t3 proxy on                  # T3 Code here over HTTPS: https://0.0.0.0:13773 → http://127.0.0.1:3773
 devcmd t3 proxy trust <device>      # trust that device's proxy certificate here (keychain / NSS)
+devcmd t3 doctor [--on <device>]    # ✓/!/✗ overview of the T3 setup here and on paired devices, with the fixing command
 devcmd allow shell                  # on the device to reach (opt-in)
 devcmd shell [--on <device>] [-- '<command>']
 ```
 - **Pickup needs a clean working tree** (tracked files) and stops if the local branch has commits the handoff lacks – then use `--as <new-branch>`.
+- **T3 not working across devices** (move refused, link fails, certificate errors): run `devcmd t3 doctor` first and follow its `→` lines.
 - **`t3 move`** only when the user asks to move the session; it needs `devcmd allow t3` on the target. By default T3 Code imports the agent's own session there (full context, history shown as text); `--full` copies the thread 1:1. The thread is archived here once moved (after the agent's current answer); `--keep` leaves it. After a move, tell the user to continue on the target and stop working here.
 - **Handoff does not carry** ignored files (unless `--env` / `--include <path>`), stashes or other branches. The sender's copy is deleted after the pickup.
 

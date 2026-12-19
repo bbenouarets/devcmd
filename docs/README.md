@@ -46,6 +46,7 @@
 | `devcmd pickup [name] [--dir D] [--as B]` | Take over a handoff | [Handoff](handoff.md) |
 | `devcmd t3 move [thread] --to D [--full]` | Move a T3 Code thread with its context, repository and changes | [T3 Code](t3.md) |
 | `devcmd t3 proxy [on\|off]` · `t3 proxy trust D` · `t3 list [--on D]` | T3 Code over HTTPS on port 13773, trusted on your devices | [T3 Code](t3.md#t3-code-over-https) |
+| `devcmd t3 doctor [--on D\|--all]` | Check T3 Code across devices: versions, `allow t3`, proxy, certificates, restart needed | [T3 Code](t3.md#checking-the-setup) |
 | `devcmd stash --to D [-m M] [--move] \| --from D` | Park uncommitted changes there as a git stash entry | [Handoff](handoff.md#stash-to-another-device) |
 | `devcmd env sync on\|off [--with D] \| push --to D \| pull --from D \| status` | `.env` files in sync with paired devices | [`.env` sync](env-sync.md) |
 | `devcmd shell [--on D] [-- command]` | Shell on another device | [Remote shell](shell.md) |
@@ -89,7 +90,7 @@
 | `devcmd session --to D [--session S]` | Hand over a tmux/zellij session | [Overview](overview.md#handing-over-terminal-sessions) |
 | `devcmd revoke <device>` | Lock out a lost device everywhere | [Security](security.md#locking-out-a-lost-device) |
 | `devcmd rotate [--force]` | New certificate and tokens | [Security](security.md#rotating-keys) |
-| `devcmd update [--all] [--check]` | Update to the latest release (also paired devices) | [Installation](installation.md#updating) |
+| `devcmd update [--all] [--check]` | Update to the latest release (also paired devices, then verifies the version each runs) | [Installation](installation.md#updating) |
 | `devcmd service status\|install\|uninstall\|run` | Background service | [Installation](installation.md) |
 
 Every command has `--help`.

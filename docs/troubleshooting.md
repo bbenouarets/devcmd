@@ -65,6 +65,17 @@ Versions before 0.2.0 cannot be updated from another device. Update it once ther
 **"devcmd was installed with Homebrew"**
 Use `brew upgrade devcmd`.
 
+**After `devcmd update --all`: "did not come back" or "still <old version>"**
+The device restarts its service after the update. If it does not answer within 90 seconds, check there with `devcmd service status`; if it still runs the old version, its service did not restart – run `devcmd service install` there.
+
+**"devcmd versions differ"**
+`devcmd devices` and `devcmd status` show this when a paired device runs another version. Run `devcmd update --all`; if another device is newer, run `devcmd update` here first.
+
+## T3 Code
+
+**A move is refused, linking fails, or T3 Code shows certificate errors.**
+Run `devcmd t3 doctor`. It checks this device and every paired device – `devcmd allow t3`, the proxy, the trusted certificates, `NODE_EXTRA_CA_CERTS` and whether T3 Code must be restarted – and prints the command that fixes each problem. See [T3 Code](t3.md#checking-the-setup).
+
 ## Vault sync
 
 **Changes do not arrive.**
