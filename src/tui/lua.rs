@@ -30,7 +30,7 @@ use crate::tui::ui;
 pub const EVENTS: [&str; 5] = ["UIEnter", "ToolEnter", "RepoChanged", "RunFinished", "JobDone"];
 
 /// Options of `devcmd.o` (the `[tui]` keys plus timeouts).
-pub const OPTIONS: [&str; 11] = ["timeoutlen", "whichkey_delay", "theme", "border", "statusline", "icons", "transparent", "density", "cursorline", "toolbar", "colors"];
+pub const OPTIONS: [&str; 12] = ["timeoutlen", "whichkey_delay", "theme", "border", "statusline", "icons", "transparent", "density", "cursorline", "toolbar", "colors", "plugins_autocheck"];
 
 /// Longest a single call into Lua may run.
 const CALL_LIMIT: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(5) };
@@ -39,6 +39,8 @@ pub struct MapOp {
     pub mode: String,
     pub lhs: Vec<Key>,
     pub op: Op,
+    /// The plugin that made it (None: init.lua and its modules).
+    pub plugin: Option<String>,
 }
 
 pub enum Op {
@@ -50,6 +52,7 @@ pub enum Op {
 pub struct UserCmd {
     pub func: Rc<RegistryKey>,
     pub desc: String,
+    pub plugin: Option<String>,
 }
 
 pub struct Autocmd {
@@ -57,6 +60,7 @@ pub struct Autocmd {
     pub event: String,
     pub pattern: Option<String>,
     pub func: Rc<RegistryKey>,
+    pub plugin: Option<String>,
 }
 
 /// A tool registered with `devcmd.tool.register`.
@@ -67,6 +71,7 @@ pub struct LuaTool {
     pub desc: String,
     pub needs_repo: bool,
     pub render: Rc<RegistryKey>,
+    pub plugin: Option<String>,
 }
 
 /// What Lua asked the app to do.
@@ -78,6 +83,8 @@ pub enum Req {
     Select { prompt: String, labels: Vec<String>, cb: Rc<RegistryKey> },
     Input { prompt: String, default: String, cb: Rc<RegistryKey> },
     Refresh,
+    /// Keys to press (a lazy plugin's key after loading it).
+    Feed(String),
 }
 
 /// The app's state as Lua sees it during a call.
@@ -105,6 +112,7 @@ pub struct Shared {
     pub ctx: Ctx,
     /// The keymaps in effect (for `devcmd.keymap.list`).
     pub keymaps: Rc<keymap::Keymaps>,
+    pub plugins: super::plugins::PluginRt,
     next_id: i64,
 }
 
@@ -166,7 +174,7 @@ end
 "##;
 
 /// `file:line` of the Lua code calling into Rust.
-fn caller(lua: &Lua, dir: &Path) -> String {
+pub(super) fn caller(lua: &Lua, dir: &Path) -> String {
     lua.inspect_stack(1, |d| {
         let src = d.source().short_src.map(|s| s.to_string()).unwrap_or_default();
         format!("{}:{}", shorten(&src, dir), d.current_line().unwrap_or(0))
@@ -176,7 +184,8 @@ fn caller(lua: &Lua, dir: &Path) -> String {
 
 fn shorten(s: &str, dir: &Path) -> String {
     let d = format!("{}/", dir.display());
-    s.replace(&d, "")
+    let s = s.replace(&d, "");
+    super::plugins::ROOT.with(|r| if r.borrow().is_empty() { s.clone() } else { s.replace(&format!("{}/", r.borrow()), "") })
 }
 
 /// A Lua error as one line: `init.lua:12: message`.
@@ -272,9 +281,10 @@ impl Runtime {
                 };
                 // Empty: described by its action when the keymaps are built.
                 let desc = desc.unwrap_or_default();
+                let plugin = s.borrow().plugins.owner.clone();
                 for mode in modes(mode)? {
                     let m = Mapping { rhs: rhs.clone(), desc: desc.clone(), source: Source::User(at.clone()) };
-                    s.borrow_mut().maps.push(MapOp { mode, lhs: seq.clone(), op: Op::Set(m) });
+                    s.borrow_mut().maps.push(MapOp { mode, lhs: seq.clone(), op: Op::Set(m), plugin: plugin.clone() });
                 }
                 Ok(())
             })?,
@@ -285,8 +295,9 @@ impl Runtime {
             lua.create_function(move |lua, (mode, lhs): (Value, String)| {
                 let at = caller(lua, &dd);
                 let seq = keymap::parse_seq(&lhs, &leader_of(lua)?).map_err(rt_err)?;
+                let plugin = s.borrow().plugins.owner.clone();
                 for mode in modes(mode)? {
-                    s.borrow_mut().maps.push(MapOp { mode, lhs: seq.clone(), op: Op::Del(at.clone()) });
+                    s.borrow_mut().maps.push(MapOp { mode, lhs: seq.clone(), op: Op::Del(at.clone()), plugin: plugin.clone() });
                 }
                 Ok(())
             })?,
@@ -296,8 +307,9 @@ impl Runtime {
             "group",
             lua.create_function(move |lua, (mode, lhs, name): (Value, String, String)| {
                 let seq = keymap::parse_seq(&lhs, &leader_of(lua)?).map_err(rt_err)?;
+                let plugin = s.borrow().plugins.owner.clone();
                 for mode in modes(mode)? {
-                    s.borrow_mut().maps.push(MapOp { mode, lhs: seq.clone(), op: Op::Group(name.clone()) });
+                    s.borrow_mut().maps.push(MapOp { mode, lhs: seq.clone(), op: Op::Group(name.clone()), plugin: plugin.clone() });
                 }
                 Ok(())
             })?,
@@ -422,7 +434,8 @@ impl Runtime {
                 }
                 let desc = opts.and_then(|o| o.get::<Option<String>>("desc").ok().flatten()).unwrap_or_default();
                 let func = Rc::new(lua.create_registry_value(f)?);
-                s.borrow_mut().commands.insert(name, UserCmd { func, desc });
+                let plugin = s.borrow().plugins.owner.clone();
+                s.borrow_mut().commands.insert(name, UserCmd { func, desc, plugin });
                 Ok(())
             })?,
         )?;
@@ -453,7 +466,8 @@ impl Runtime {
                     if !EVENTS.contains(&e.as_str()) {
                         return Err(rt_err(format!("unknown event \"{e}\" (events: {})", EVENTS.join(", "))));
                     }
-                    sh.autocmds.push(Autocmd { id, event: e, pattern: pattern.clone(), func: func.clone() });
+                    let plugin = sh.plugins.owner.clone();
+                    sh.autocmds.push(Autocmd { id, event: e, pattern: pattern.clone(), func: func.clone(), plugin });
                 }
                 Ok(id)
             })?,
@@ -524,12 +538,14 @@ impl Runtime {
                             _ => return Err(rt_err(format!("tool {id}: key {lhs}: a function or an action name"))),
                         };
                         let seq = keymap::parse_seq(&lhs, &leader).map_err(rt_err)?;
-                        sh.maps.push(MapOp { mode: id.clone(), lhs: seq, op: Op::Set(Mapping { rhs, desc, source: Source::User(at.clone()) }) });
+                        let plugin = sh.plugins.owner.clone();
+                        sh.maps.push(MapOp { mode: id.clone(), lhs: seq, op: Op::Set(Mapping { rhs, desc, source: Source::User(at.clone()) }), plugin });
                     }
                 }
                 let render = Rc::new(lua.create_registry_value(render)?);
                 sh.tools.retain(|t| t.id != id);
-                sh.tools.push(LuaTool { id, title, icon, desc, needs_repo, render });
+                let plugin = sh.plugins.owner.clone();
+                sh.tools.push(LuaTool { id, title, icon, desc, needs_repo, render, plugin });
                 Ok(())
             })?,
         )?;
@@ -538,6 +554,7 @@ impl Runtime {
         devcmd.set("api", api)?;
         devcmd.set("ui", ui_t)?;
         devcmd.set("tool", tool)?;
+        super::plugins::api(&lua, &devcmd, &r, &sh, dir)?;
         devcmd.set("_r", r)?;
         g.set("devcmd", devcmd)?;
         // require() finds modules in <config>/lua, like Neovim's runtimepath.
@@ -546,6 +563,7 @@ impl Runtime {
         let lua_dir = dir.join("lua");
         package.set("path", format!("{0}/?.lua;{0}/?/init.lua;{path}", lua_dir.display()))?;
         lua.load(PRELUDE).set_name("=devcmd").exec()?;
+        lua.load(super::plugins::PRELUDE).set_name("=devcmd.plugins").exec()?;
         Ok(Runtime { lua, sh, deadline, dir: dir.to_path_buf() })
     }
 
@@ -567,7 +585,8 @@ impl Runtime {
         self.guard(|| self.lua.registry_value::<Function>(f)?.call::<Value>(args))
     }
 
-    fn guard<R>(&self, f: impl FnOnce() -> mlua::Result<R>) -> Result<R, String> {
+    /// Runs `f` with the time limit (unless a call is running already).
+    pub fn guard<R>(&self, f: impl FnOnce() -> mlua::Result<R>) -> Result<R, String> {
         let outer = self.deadline.get();
         if outer.is_none() {
             self.deadline.set(Some(Instant::now() + CALL_LIMIT));
@@ -664,6 +683,16 @@ devcmd.g.mapleader = " "
 -- devcmd.o.density = "compact"
 -- devcmd.o.cursorline = true
 -- devcmd.o.toolbar = { "status", "log", "branches", "devices", "run", "ports" }
+
+-- Plugins (docs/plugins.md): git repositories with Lua code, managed in the
+-- Plugin Explorer (<leader>P) or with `devcmd plugins`. They run with your
+-- permissions; nothing is installed until you press I there.
+-- devcmd.plugins({
+--   -- devcmd:plugins (the explorer's `a` adds plugins below this line)
+--   "user/repo",
+--   { "user/other", tag = "v1.*", event = "ToolEnter", opts = { … } },
+-- })
+-- devcmd.o.plugins_autocheck = true   -- look for plugin updates at startup (never installs)
 
 -- Mappings: an action name or a Lua function.
 -- devcmd.keymap.set("normal", "<C-s>", "git.push", { desc = "push" })
@@ -811,14 +840,20 @@ impl App {
         self.lua_tools.clear();
         self.lua = Some(rt);
         if let Some(rt) = &self.lua {
-            rt.sh.borrow_mut().ctx = self.lua_snapshot();
+            let mut sh = rt.sh.borrow_mut();
+            sh.ctx = self.lua_snapshot();
+            sh.plugins.root = self.plugins.root.clone();
+            sh.plugins.load = true;
+            super::plugins::ROOT.with(|r| *r.borrow_mut() = self.plugins.root.display().to_string());
         }
+        let t0 = Instant::now();
         if path.exists() {
             let res = self.lua.as_ref().map(|rt| rt.exec_file(&path)).unwrap_or(Ok(()));
             if let Err(e) = res {
                 self.toast(Level::Error, format!("Lua: {e}"));
             }
         }
+        self.plugins.init_ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.lua_apply(true);
         self.lua_drain();
     }
@@ -863,7 +898,7 @@ impl App {
 
     /// Applies keymap changes, options and tools recorded by Lua.
     /// `all`: apply `[tui]` and rebuild the keymaps even if nothing changed.
-    fn lua_apply(&mut self, all: bool) {
+    pub(super) fn lua_apply(&mut self, all: bool) {
         let Some(rt) = &self.lua else { return };
         let leader_changed = rt.leader().and_then(|l| keymap::parse_seq(&l, &[]).ok()).is_some_and(|l| l != self.keys.leader);
         let opts = rt.take_options();
@@ -1077,6 +1112,15 @@ impl App {
                 Req::Input { prompt, default, cb } => self.ask_text(&prompt, "", &default, move |app, text| {
                     app.lua_call(&cb, move |rt| (text,).into_lua_multi(&rt.lua));
                 }),
+                Req::Feed(lhs) => match keymap::parse_seq(&lhs, &self.keys.leader) {
+                    Ok(seq) => {
+                        let now = Instant::now();
+                        for k in seq {
+                            self.feed_key(k.event(), now);
+                        }
+                    }
+                    Err(e) => self.toast(Level::Error, e),
+                },
                 Req::Refresh => {
                     if let Tab::Lua(_) = self.tab {
                         self.lua_view.stale = true;

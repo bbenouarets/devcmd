@@ -4,7 +4,7 @@ The TUI is driven by a keymap engine modelled on Neovim: every action has a stab
 
 - [Leader sequences and which-key](#leader-sequences-and-which-key)
 - [Modes and lookup](#modes-and-lookup)
-- [init.lua](#initlua) · [API reference](#api-reference) · [Events](#events) · [Custom tools](#custom-tools)
+- [init.lua](#initlua) · [API reference](#api-reference) · [Events](#events) · [Custom tools](#custom-tools) · [Plugins](#plugins)
 - [Default keymaps](#default-keymaps)
 
 ## Leader sequences and which-key
@@ -24,6 +24,7 @@ Tools open with `<leader>` sequences (leader = space by default): `␣gs` Status
 | `␣p` | Ports | | `␣u` | Updates |
 | `␣k` | Docker | | `␣x` | Commands |
 | `␣v` | Sync (vaults) | | `␣T` | Themes |
+| `␣P` | Plugins | | | |
 | `␣e…` | +extra: `d` db, `i` image, `e` expose, `c` devcontainer, `b` bench, `r` release, `p` profile, `s` schedule | | `␣␣` / `␣n` / `␣?` | launcher / notifications / all keymaps |
 
 `/` (launcher), `:` (palette), `[`/`]` (toolbar) and the other single keys stay. Because space is the leader, the tools' former space actions moved: **stage/unstage** in Status is `⏎` (as before also), switching a branch `⏎`, **mark** in Clean, Storage and Repos is `x`. Inside overlays where you type or that have their own keys (dialogs, the palette, the command form, the editor, line staging) space keeps its meaning.
@@ -35,7 +36,7 @@ Counts (`3j`) are not supported.
 | Mode | Active when |
 | --- | --- |
 | `normal` | always in a tool (global keys, the leader) |
-| a tool id: `status`, `log`, `branches`, `worktrees`, `stash`, `devices`, `sync`, `docker`, `ports`, `run`, `clean`, `monitor`, `security`, `repos`, `dotfiles`, `t3`, `backups`, `cache`, `updates`, `commands`, or the id of a tool from init.lua | that tool is shown |
+| a tool id: `status`, `log`, `branches`, `worktrees`, `stash`, `devices`, `sync`, `docker`, `ports`, `run`, `clean`, `monitor`, `security`, `repos`, `dotfiles`, `t3`, `backups`, `cache`, `updates`, `commands`, `plugins`, or the id of a tool from init.lua | that tool is shown |
 | `storage`, `jobs` | the Storage view of Clean (`s`), the jobs view of Sync (`v`) – instead of the tool's mode |
 | `hunks`, `rebase`, `conflicts`, `reflog`, `tags`, `prs`, `text` | a git overlay is open (line staging, rebase editor, conflicts, reflog, tags, pull requests, blame/history/commit text, the keymaps list) |
 | `palette`, `launcher`, `picker`, `prompt` (dialogs, the commit message), `help`, `form`, `editor` (dotfiles editor), `filter` (typing a filter) | typing goes to the input; only mappings you add apply |
@@ -106,7 +107,7 @@ Everything lives in the global `devcmd`.
 | Function | |
 | --- | --- |
 | `devcmd.g.mapleader` | leader key (vim notation, default `" "`) |
-| `devcmd.o.<option>` | `timeoutlen`, `whichkey_delay` (ms), `theme`, `border`, `statusline`, `icons`, `transparent`, `density`, `cursorline`, `toolbar` (list of tool ids), `colors` (table like `[tui.colors]`); the `[tui]` value is the default, init.lua wins; unknown names are an error |
+| `devcmd.o.<option>` | `timeoutlen`, `whichkey_delay` (ms), `theme`, `border`, `statusline`, `icons`, `transparent`, `density`, `cursorline`, `toolbar` (list of tool ids), `colors` (table like `[tui.colors]`), `plugins_autocheck` (look for plugin updates at startup); the `[tui]` value is the default, init.lua wins; unknown names are an error |
 | `devcmd.keymap.set(mode, lhs, rhs, opts)` | `mode`: a name (`"n"` = `"normal"`) or a list; `rhs`: an action / user command name or a function (gets the context table); `opts.desc` for help and which-key |
 | `devcmd.keymap.del(mode, lhs)` | removes a mapping (also a built-in one) |
 | `devcmd.keymap.group(mode, lhs, name)` | names a prefix in the which-key popup (`"+git"`) |
@@ -127,6 +128,7 @@ Everything lives in the global `devcmd`.
 | `devcmd.ui.select(items, opts, on_choice)` | a list to pick from like `vim.ui.select` (`opts.prompt`, `opts.format_item`); `on_choice(item, index)` – not called when cancelled |
 | `devcmd.ui.input(opts, on_confirm)` | a one-line prompt (`opts.prompt`, `opts.default`); `on_confirm(text)` |
 | `devcmd.tool.register(spec)` | a tool of your own, see below |
+| `devcmd.plugins(specs)` | plugins, see [below](#plugins) and [Plugins](plugins.md) |
 | `devcmd.version`, `devcmd.config_dir` | |
 
 Lua sees the state of the TUI as it was when the call started; actions, runs, notices and dialogs it requests happen right after it returns, in order.
@@ -166,9 +168,24 @@ devcmd.keymap.set("normal", "<leader>o", "tool.open:todo", { desc = "TODO" })
 
 `render(ctx)` returns a list of items – strings or tables `{ text, detail, hl }` (`hl`: `green`, `red`, `yellow`, `accent`, `mauve`, `teal`, `peach`, `subtle`) – or `{ title, items, detail, empty }`. devcmd draws the list (and a detail pane when an item or the result has `detail`: a string or a list of lines); `j`/`k`, the mouse and `R` work as everywhere. `keys` are mappings in the tool's mode (its id); functions get the context with the selected `item`. `render` runs when the tool opens, after its keys and after `R`/`devcmd.api.refresh()`. The tool appears in the launcher (`/`), the palette and can be pinned (`toolbar`).
 
+## Plugins
+
+```lua
+devcmd.plugins({
+  -- devcmd:plugins
+  "someone/devcmd-todo",
+  { "someone/devcmd-jira", tag = "v1.*", opts = { project = "DEV" } },
+  { "someone/heavy", keys = { "<leader>H" }, cmd = "Heavy", event = "ToolEnter log" },
+  { "me/wip", dev = "~/code/devcmd-wip" },
+})
+devcmd.o.plugins_autocheck = true   -- only checks, never updates
+```
+
+Plugins are git repositories with `lua/` (modules for `require`) and `plugin/*.lua` (runs when the plugin loads), like Neovim's runtimepath. `devcmd.plugins` loads installed plugins right away (lazy ones on their `event`, `keys`, `cmd` or first `require`); missing ones are only reported – the **Plugin Explorer** (`␣P`, `:Plugins`) or `devcmd plugins install` installs them after showing their URLs. Versions are pinned in `plugins-lock.json` next to init.lua. What a plugin registers (keymaps, commands, autocommands, tools) is tracked: the explorer shows it and `r` unloads and reloads the plugin. Spec reference, explorer, CLI, lockfile and how to write a plugin: [Plugins](plugins.md).
+
 ## Security
 
-init.lua is code you run, like a shell rc file or Neovim's init.lua: it has the full Lua standard library (`io`, `os`), runs with your permissions and is not sandboxed. devcmd never sends it to other devices or accepts it from them. If you sync it yourself as a dotfile (`devcmd dotfiles add ~/.config/devcmd/init.lua ~/.config/devcmd/lua`), every device you sync dotfiles with can change code that runs in your TUI – the same trust as for a synced `.zshrc`. See [Security](security.md#tui-configuration-initlua).
+init.lua and plugins are code you run, like a shell rc file or Neovim's init.lua and its plugins: they have the full Lua standard library (`io`, `os`), run with your permissions and are not sandboxed. devcmd never sends it to other devices or accepts it from them. If you sync it yourself as a dotfile (`devcmd dotfiles add ~/.config/devcmd/init.lua ~/.config/devcmd/lua`), every device you sync dotfiles with can change code that runs in your TUI – the same trust as for a synced `.zshrc`. See [Security](security.md#tui-configuration-initlua).
 
 ## Default keymaps
 
@@ -212,6 +229,7 @@ Tool modes, sub-modes and overlays (action names are `<mode>.<name>`, e.g. `stat
 | `cache` | run `<CR>` · status `s` · host `h` · stop_hosting `H` · use_device `u` · clear `c` · env `e` |
 | `updates` | run `<CR>` · check `c` · update_here `u` · update_all `U` |
 | `commands` | form `<CR>` `r` · filter `f` · clear_filter – |
+| `plugins` | install `I` · update_all `U` · update `u` · sync `S` · clean `X` · check `C` · restore `R` · log `L` · profile `p` · details `<CR>` · reload `r` · add `a` |
 | `storage` | build_output `s` · measure `r` · device `d` · mark `x` · mark_all `a` · free `D` |
 | `jobs` | run `<CR>` `r` · pause `p` · remove `D` · update_mirrors `u` · sync_now `s` · conflicts `v` |
 | `hunks` | stage_hunk `<Space>` · stage_lines `s` `<CR>` · select_range `v` · next_hunk `n` `<PageDown>` · prev_hunk `N` `<PageUp>` · toggle_staged `<Tab>` `<S-Tab>` · down `j` `<Down>` · up `k` `<Up>` · top `g` `<Home>` · bottom `G` `<End>` · close `<Esc>` `q` |

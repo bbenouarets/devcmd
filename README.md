@@ -51,7 +51,7 @@ devcmd connects your machines – say a MacBook and a Linux workstation – dire
 | 🤖 **MCP server** | `devcmd mcp` gives AI agents your devices as tools – builds, tests, shell, clipboard, handoff. [More](docs/mcp.md) |
 | 🔒 **Encrypted** | TLS with pinned certificates, pairing via SPAKE2 – the code never crosses the network. `devcmd revoke` locks out a lost device everywhere, `devcmd rotate` replaces keys. [More](docs/security.md) |
 | 🍏 **macOS app** | A native SwiftUI app with every feature in one window – dashboard, builds, Docker, ports, logs, vaults, sharing – plus a menu bar extra, notifications, widgets and one-click updates; attached to every release. [More](apps/macos/README.md) |
-| 🖥️ **Git TUI** | Status, diff, line staging, commit editor, log graph and search, interactive rebase, 3-way conflicts, reflog undo, blame, tags, pull requests, branches, worktrees, stash, devices, sync, Docker and compose, ports, builds/tests/debugging, logs and cleanup across all devices; a dotfiles editor, T3 Code threads (move, pull, doctor), mirror backups with restore, build cache and updates – and every other devcmd command as a form that runs with live output – keyboard and mouse, Neovim-style leader sequences with a which-key popup, every key remappable and an `init.lua` for keymaps, commands, autocommands and tools of your own, a toolbar with a `/` tool launcher, Neovim-style colour schemes (Catppuccin, Tokyo Night, Gruvbox, Nord, Rosé Pine, Kanagawa …) with a live-preview picker. [More](docs/tui.md) |
+| 🖥️ **Git TUI** | Status, diff, line staging, commit editor, log graph and search, interactive rebase, 3-way conflicts, reflog undo, blame, tags, pull requests, branches, worktrees, stash, devices, sync, Docker and compose, ports, builds/tests/debugging, logs and cleanup across all devices; a dotfiles editor, T3 Code threads (move, pull, doctor), mirror backups with restore, build cache and updates – and every other devcmd command as a form that runs with live output – keyboard and mouse, Neovim-style leader sequences with a which-key popup, every key remappable and an `init.lua` for keymaps, commands, autocommands and tools of your own, plugins with a lazy.nvim-style manager and Plugin Explorer, a toolbar with a `/` tool launcher, Neovim-style colour schemes (Catppuccin, Tokyo Night, Gruvbox, Nord, Rosé Pine, Kanagawa …) with a live-preview picker. [More](docs/tui.md) |
 
 ## Installation
 
@@ -122,7 +122,7 @@ Or as an MCP server: `claude mcp add devcmd -- devcmd mcp`. [More](docs/mcp.md)
 | [Mirrors](docs/mirror.md) · [MCP server](docs/mcp.md) | Backups of other devices' repositories, devices as AI tools |
 | [Development tools](docs/dev-tools.md) · [Data & services](docs/data-services.md) · [Overview](docs/overview.md) | Project environments, tests on push, tests, benchmarks, releases, profiling, dev containers, images, databases, dashboard, schedules |
 | [Cleaning up](docs/clean.md) · [Dev servers & ports](docs/ports.md) | Free disk space, see running dev servers |
-| [TUI](docs/tui.md) · [Keymaps & init.lua](docs/lua.md) · [Configuration](docs/configuration.md) | Interface, keymaps and Lua configuration, `config.toml`, paths |
+| [TUI](docs/tui.md) · [Keymaps & init.lua](docs/lua.md) · [Plugins](docs/plugins.md) · [Configuration](docs/configuration.md) | Interface, keymaps and Lua configuration, plugins, `config.toml`, paths |
 | [Troubleshooting](docs/troubleshooting.md) · [Development](docs/development.md) | Help and contributing |
 
 ## Roadmap

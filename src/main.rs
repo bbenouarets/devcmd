@@ -29,6 +29,7 @@ mod mcp;
 mod mirror;
 mod notify;
 mod peers;
+mod plugins;
 mod profile;
 mod release;
 mod ports;
@@ -90,6 +91,12 @@ enum Cmd {
         /// Write a commented starter ~/.config/devcmd/init.lua (never overwrites) and exit
         #[arg(long, conflicts_with_all = ["path", "clean"])]
         init: bool,
+    },
+    /// TUI plugins of init.lua (devcmd.plugins): list, install, update, sync,
+    /// clean, restore (lockfile), check – like lazy.nvim
+    Plugins {
+        #[command(subcommand)]
+        cmd: Option<PluginsCmd>,
     },
     /// Link this device with another one: without a code, show one; with the
     /// code shown on the other device, connect to it
@@ -1089,6 +1096,36 @@ enum EnvCmd {
 }
 
 #[derive(Subcommand)]
+enum PluginsCmd {
+    /// The plugins of the spec with state, commit and lockfile commit
+    List,
+    /// Clone missing plugins (shows their URLs and asks first)
+    Install {
+        /// Only this plugin
+        name: Option<String>,
+        /// Do not ask
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Fetch and check out what the spec asks for; shows the new commits
+    Update { name: Option<String> },
+    /// Install missing, update the rest, remove plugins no longer in the spec
+    Sync {
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Remove plugin directories no longer in the spec
+    Clean {
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Check out the commits of plugins-lock.json
+    Restore { name: Option<String> },
+    /// Fetch and show which plugins have updates (changes nothing)
+    Check { name: Option<String> },
+}
+
+#[derive(Subcommand)]
 enum MirrorCmd {
     /// Mirror all repositories of a device, or one: devcmd mirror add <device> [repo]
     Add { device: String, repo: Option<String> },
@@ -1303,7 +1340,7 @@ fn real_main() -> Result<()> {
     let cli = Cli::parse();
     // Every installation is server and client: make sure the service runs.
     // Not for the macOS app's queries: app and service run independently.
-    if !matches!(cli.command, Some(Cmd::Service(_) | Cmd::Credential { .. } | Cmd::Serve { .. } | Cmd::Mcp | Cmd::App { .. }) | Some(Cmd::Vault(VaultCmd::Daemon { .. } | VaultCmd::Uninstall)) | Some(Cmd::Cache { cmd: Some(CacheCmd::Goprog) })) {
+    if !matches!(cli.command, Some(Cmd::Service(_) | Cmd::Credential { .. } | Cmd::Serve { .. } | Cmd::Mcp | Cmd::App { .. } | Cmd::Plugins { .. }) | Some(Cmd::Vault(VaultCmd::Daemon { .. } | VaultCmd::Uninstall)) | Some(Cmd::Cache { cmd: Some(CacheCmd::Goprog) })) {
         sync::service::ensure();
     }
     match cli.command {
@@ -1314,6 +1351,20 @@ fn real_main() -> Result<()> {
             Ok(())
         }
         Some(Cmd::Tui { path, clean, .. }) => tui::run(path.map_or_else(std::env::current_dir, Ok)?, clean),
+        Some(Cmd::Plugins { cmd }) => {
+            use plugins::Op;
+            let (op, name, yes) = match cmd {
+                None | Some(PluginsCmd::List) => (None, None, false),
+                Some(PluginsCmd::Install { name, yes }) => (Some(Op::Install), name, yes),
+                Some(PluginsCmd::Update { name }) => (Some(Op::Update), name, false),
+                Some(PluginsCmd::Sync { yes }) => (Some(Op::Sync), None, yes),
+                Some(PluginsCmd::Clean { yes }) => (Some(Op::Clean), None, yes),
+                Some(PluginsCmd::Restore { name }) => (Some(Op::Restore), name, false),
+                Some(PluginsCmd::Check { name }) => (Some(Op::Check), name, false),
+            };
+            let (specs, warnings) = tui::plugin_specs();
+            plugins::cli(op, name.as_deref(), yes, &specs, &warnings, &tui::config_dir())
+        }
         Some(Cmd::Pair { code: Some(code), host }) => {
             println!("Looking for the device showing {}…", peers::format_code(&peers::normalize_code(&code)));
             let p = peers::join(&code, host.as_deref())?;

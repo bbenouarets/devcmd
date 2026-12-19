@@ -49,6 +49,7 @@ Full documentation: https://github.com/bbenouarets/devcmd/tree/main/docs
 - **`devcmd db restore|copy` overwrite databases.** Never pass `-y` unless the user asked for exactly that target.
 - **`devcmd expose` opens a port to the whole LAN; `dashboard --watch|--web`, `profile` (until `--seconds`), `session` (attaches), `up` (with ports or logs) and `devcontainer shell` without a command run or block.** Use `session --no-attach`, `devcontainer shell -- <cmd>`, and start the others in the background.
 - **`devcmd schedule add` creates a recurring job** in the user's background service – only on request.
+- **`devcmd plugins install|update|sync` download and later run third-party Lua code in the user's TUI**, and `clean` deletes plugin directories. Only on request, and never with `--yes` for plugins the user did not name. `devcmd plugins` (list) and `check` change nothing.
 
 ## Commands
 
@@ -205,6 +206,14 @@ devcmd profile [--on d] [--seconds 30] [--no-open] [-- args]   # perf/xctrace/py
 devcmd devcontainer up|shell|sync|down [--on d]   # devcontainer.json on another device's Docker (needs builds + docker shares)
 ```
 
+### TUI plugins (init.lua: `devcmd.plugins({ "user/repo", … })`, docs/plugins.md)
+```sh
+devcmd plugins                         # list: state, commit, locked commit, URL (changes nothing)
+devcmd plugins check [name]            # are updates available (fetches, changes nothing)
+devcmd plugins install [name] [-y]     # clone missing plugins (lists URLs, asks; -y without a terminal)
+devcmd plugins update [name] | sync [-y] | clean [-y] | restore [name]   # lockfile: ~/.config/devcmd/plugins-lock.json
+```
+
 ### Data, overview, sessions
 ```sh
 devcmd image push <img…> --to d | image pull <img…> --from d   # docker save | load between engines
@@ -303,5 +312,5 @@ Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] aut
   - `update.rs`: self-update and `/api/update`
   - `discovery.rs`: mDNS
   - `sync/`: vault sync and the service
-  - `tui/`: the TUI (`tools.rs`: tool registry – a new view is a `Tab` variant, a module, one `TOOLS` entry and its actions in `keydefs.rs`; `keymap.rs`: keymap engine – vim-notation sequences, leader, modes, which-key, `[tui.keys]` translation; `input.rs`: keys → actions; `lua.rs`: `~/.config/devcmd/init.lua` (mlua, Lua 5.4) – keymaps, options, user commands, autocmds, custom tools; `commands.rs` + `form.rs`: every CLI subcommand as a form from clap's command tree; `dotfiles.rs`, `t3.rs`, `backups.rs`, `panels.rs` (build cache, updates): their tools; `launcher.rs`: `/`; `picker.rs`/`theme.rs`: colour schemes and `[tui]` styling; `devtabs.rs`: Docker and Ports)
+  - `tui/`: the TUI (`tools.rs`: tool registry – a new view is a `Tab` variant, a module, one `TOOLS` entry and its actions in `keydefs.rs`; `keymap.rs`: keymap engine – vim-notation sequences, leader, modes, which-key, `[tui.keys]` translation; `input.rs`: keys → actions; `lua.rs`: `~/.config/devcmd/init.lua` (mlua, Lua 5.4) – keymaps, options, user commands, autocmds, custom tools; `plugins.rs`: `devcmd.plugins` – loading, lazy stubs, ownership, the Plugin Explorer (git operations and lockfile: `src/plugins.rs`); `commands.rs` + `form.rs`: every CLI subcommand as a form from clap's command tree; `dotfiles.rs`, `t3.rs`, `backups.rs`, `panels.rs` (build cache, updates): their tools; `launcher.rs`: `/`; `picker.rs`/`theme.rs`: colour schemes and `[tui]` styling; `devtabs.rs`: Docker and Ports)
 - **Commit messages:** plain, with no AI attribution trailers.

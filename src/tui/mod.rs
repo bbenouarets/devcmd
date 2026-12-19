@@ -48,6 +48,11 @@ pub fn write_starter() -> Result<PathBuf> {
     Ok(path)
 }
 
+/// The plugin spec of init.lua, read without loading plugins (`devcmd plugins`).
+pub fn plugin_specs() -> (Vec<crate::plugins::Spec>, Vec<String>) {
+    app::plugins::read_specs(&config_dir())
+}
+
 /// Starts the TUI; `clean`: without init.lua.
 pub fn run(cwd: PathBuf, clean: bool) -> Result<()> {
     let mut terminal = ratatui::init();
@@ -63,6 +68,7 @@ pub fn run(cwd: PathBuf, clean: bool) -> Result<()> {
         app.load_init(&config_dir());
     }
     app.fire("UIEnter", "", Vec::new());
+    app.plugins_startup();
     // Every installation serves; without background service the TUI does.
     app.ensure_server();
     let result = event_loop(&mut terminal, &mut app);
