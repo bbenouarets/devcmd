@@ -49,9 +49,16 @@ impl App {
         if self.tab == Tab::Dotfiles && self.dotfiles.edit.is_some() {
             return overlay("editor");
         }
+        if self.tab == Tab::Docker && self.docker.filtering {
+            return overlay("filter");
+        }
+        if self.tab == Tab::Docker && self.docker.edit.is_some() {
+            return overlay("editor");
+        }
         let mode = match self.tab {
             Tab::Clean if self.storage.on => "storage",
             Tab::Sync if self.scheduled.on => "jobs",
+            Tab::Docker => self.docker.section.mode(),
             t => t.tool().id,
         };
         (vec![mode.to_string(), "normal".to_string()], false)

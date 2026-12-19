@@ -992,7 +992,7 @@ impl App {
                     sel.extend(s.slug.clone().map(|s| ("slug", s)));
                 }
             }
-            Tab::Docker => sel.extend(self.selected_container().map(|c| ("container", c.name.clone()))),
+            Tab::Docker => sel.extend(super::docker::selected(self)),
             Tab::Run => sel.extend(self.procs.get(self.proc_pane.selected()).map(|p| ("run", p.title.clone()))),
             _ => {}
         }

@@ -42,7 +42,7 @@ impl Engine {
         c
     }
 
-    fn output(&self, args: &[&str]) -> Result<String> {
+    pub(crate) fn output(&self, args: &[&str]) -> Result<String> {
         let out = self.docker().args(args).stdin(Stdio::null()).output().context("docker is not installed here")?;
         if !out.status.success() {
             bail!("{} ({}): {}", args.join(" "), self.name, String::from_utf8_lossy(&out.stderr).trim().trim_start_matches("Error response from daemon: "));
@@ -193,7 +193,7 @@ pub enum DbAction {
     Copy { from: String, to: String, yes: bool },
 }
 
-fn confirm(what: &str, yes: bool) -> Result<()> {
+pub(crate) fn confirm(what: &str, yes: bool) -> Result<()> {
     if yes {
         return Ok(());
     }

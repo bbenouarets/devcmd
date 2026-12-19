@@ -119,7 +119,6 @@ pub(super) fn draw_builtin(f: &mut Frame, app: &mut App, body: Rect) {
             Tab::Stash => draw_stash(f, app, body),
             Tab::Server => draw_server(f, app, body),
             Tab::Sync => draw_sync(f, app, body),
-            Tab::Docker => draw_docker(f, app, body),
             Tab::Ports => draw_ports(f, app, body),
             Tab::Run => draw_run(f, app, body),
             Tab::Clean => draw_clean(f, app, body),
@@ -762,67 +761,6 @@ pub(super) fn with_errors(area: Rect, errors: &[String]) -> (Option<Rect>, Rect)
     let h = errors.len().min(4) as u16;
     let [top, rest] = Layout::vertical([Constraint::Length(h), Constraint::Min(4)]).areas(area);
     (Some(top), rest)
-}
-
-fn draw_docker(f: &mut Frame, app: &mut App, area: Rect) {
-    let (top, rest) = with_errors(area, &app.container_errors);
-    if let Some(top) = top {
-        f.render_widget(Paragraph::new(error_lines(&app.container_errors)), top);
-    }
-    let (list_area, detail_area) = split(rest, 45);
-    let focused = app.focus == Focus::List;
-    let multi = app.containers.iter().any(|c| c.host.is_some());
-    let has_projects = app.containers.iter().any(|c| !c.project.is_empty());
-    let mut items = Vec::new();
-    for c in &app.containers {
-        let (icon, color) = match c.state.as_str() {
-            "running" => ("●", GREEN),
-            "paused" | "restarting" => ("◐", YELLOW),
-            "exited" | "dead" if !c.status.contains("(0)") => ("✗", RED),
-            _ => ("○", SUBTLE),
-        };
-        let mut spans = vec![Span::styled(format!("{icon} "), bold(color)), Span::styled(format!("{:<22}", truncate(&c.name, 22)), bold(TEXT))];
-        spans.push(Span::styled(format!(" {:<24}", truncate(&c.image, 24)), Style::new().fg(ACCENT)));
-        let ports = short_ports(&c.ports);
-        if !ports.is_empty() {
-            spans.push(Span::styled(format!(" {ports}"), Style::new().fg(TEAL)));
-        }
-        spans.push(Span::styled(format!("  {}", c.status), subtle()));
-        if has_projects {
-            let p = if c.project.is_empty() { "–".to_string() } else { truncate(&c.project, 14) };
-            spans.insert(0, Span::styled(format!("{p:<14} "), Style::new().fg(PEACH)));
-        }
-        if multi {
-            spans.insert(0, Span::styled(format!("{:<10} ", truncate(&c.device, 10)), Style::new().fg(MAUVE)));
-        }
-        items.push(ListItem::new(Line::from(spans)));
-    }
-    let running = app.containers.iter().filter(|c| c.running()).count();
-    let extra = format!("{running}/{} running", app.containers.len());
-    let block = pane_block(title_line("Containers", Some(extra), focused), focused);
-    let empty = if app.cfg.docker.connect.is_empty() {
-        "No containers.\nOther devices' engines: devcmd docker connect <device>"
-    } else {
-        "No containers"
-    };
-    render_list(f, app, ListId::Containers, list_area, block, items, focused, empty);
-    draw_detail(f, app, detail_area);
-}
-
-/// "0.0.0.0:5432->5432/tcp, [::]:5432->5432/tcp" → ":5432"
-fn short_ports(ports: &str) -> String {
-    let mut out: Vec<String> = Vec::new();
-    for p in ports.split(", ") {
-        if let Some((host, _)) = p.split_once("->")
-            && let Some((_, port)) = host.rsplit_once(':')
-        {
-            let s = format!(":{port}");
-            if !out.contains(&s) {
-                out.push(s);
-            }
-        }
-    }
-    out.join(" ")
 }
 
 pub(super) fn truncate(s: &str, n: usize) -> String {

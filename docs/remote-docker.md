@@ -33,6 +33,25 @@ devcmd docker proxy workstation        # socket in the foreground, without the b
 
 If the context name is already taken, it is called `devcmd-<device>`.
 
+## Managing engines
+
+The [TUI](tui.md#docker-tool)'s Docker tool (`␣k`) manages this device's engine and every connected one side by side, lazydocker-style: containers (logs, live stats, inspect, shells, attach, pause, kill, rename, ports, file copies, restart policy, commit), images (pull, run, tag, push, history, send to another device), volumes (sizes, files, backup/restore), networks (create, connect, disconnect), compose projects and their services (up, down, restart, logs, pull, build, scale, config, edit the compose file) and the engine (disk usage, prune).
+
+For the rest, `docker --context <device>` does everything. devcmd adds what plain docker lacks across devices – no context needed, `--on` opens the tunnel itself:
+
+```sh
+devcmd docker stats --on workstation          # CPU, memory, network, block I/O of running containers
+devcmd docker stats --on all -w               # this device and every connected engine, refreshed every 2 s
+devcmd docker df --on all                     # disk usage per engine
+devcmd docker prune images --unused --on workstation        # asks first; -y: don't ask
+devcmd docker prune containers networks --filter label=ci=1 # only matching objects
+devcmd docker volume backup pgdata --on workstation -o pgdata.tar.gz   # the volume as tar.gz here
+devcmd docker volume restore pgdata pgdata.tar.gz --on mac [--replace]
+```
+
+- `prune` without a kind is `docker system prune` (stopped containers, unused networks, dangling images, dangling build cache) – volumes are never pruned unless you name them (`prune volumes`, `--unused` includes named ones).
+- Volume backups and restores run a short-lived `alpine` helper container (`--rm`, no network, label `devcmd-helper=1`) on the volume's engine; the archive streams through devcmd, so it is always a file on **this** device. `restore` creates a missing volume, adds to an existing one, or empties it first with `--replace` – it asks before touching an existing volume. Stop containers that write to the volume first.
+
 ## Compose with project files
 
 ```sh

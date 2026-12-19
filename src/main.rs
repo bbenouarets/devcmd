@@ -16,6 +16,7 @@ mod devcontainer;
 mod discovery;
 mod dotfiles;
 mod dockerx;
+mod dockerm;
 mod envsync;
 mod expose;
 mod git;
@@ -1062,6 +1063,72 @@ enum DockerCmd {
     Status,
     /// Serve the socket in the foreground (when the background service is off)
     Proxy { device: String },
+    /// CPU, memory, network and disk I/O of the running containers
+    /// (`--on all`: this device and every connected engine)
+    Stats {
+        /// Device whose engine to read (repeatable; "all"); default: this device
+        #[arg(long)]
+        on: Vec<String>,
+        /// Refresh every 2 seconds until Ctrl-C
+        #[arg(short, long)]
+        watch: bool,
+    },
+    /// Disk usage of images, containers, volumes and build cache
+    Df {
+        /// Device whose engine to read (repeatable; "all"); default: this device
+        #[arg(long)]
+        on: Vec<String>,
+    },
+    /// Remove unused Docker data (asks first): devcmd docker prune images --unused --on mac
+    Prune {
+        /// What to remove (default: all – containers, networks, dangling images, build cache; never volumes)
+        #[arg(value_enum)]
+        what: Vec<dockerm::Prune>,
+        /// Unused too, not only dangling (images, build cache) / named volumes too
+        #[arg(long)]
+        unused: bool,
+        /// Only matching objects, e.g. label=project=x or until=24h (repeatable)
+        #[arg(long)]
+        filter: Vec<String>,
+        /// Device whose engine to clean; default: this device
+        #[arg(long)]
+        on: Option<String>,
+        /// Don't ask
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Back up or restore a volume as tar.gz on this device (through a
+    /// short-lived alpine helper container on the volume's engine)
+    #[command(subcommand)]
+    Volume(VolumeCmd),
+}
+
+#[derive(Subcommand)]
+enum VolumeCmd {
+    /// Write a volume's files to a tar.gz here
+    Backup {
+        volume: String,
+        /// Output file (default: <volume>-<date>-<time>.tar.gz)
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// Device whose engine has the volume; default: this device
+        #[arg(long)]
+        on: Option<String>,
+    },
+    /// Unpack a tar.gz into a volume (created if missing)
+    Restore {
+        volume: String,
+        file: PathBuf,
+        /// Empty the volume first (otherwise files are added/overwritten)
+        #[arg(long)]
+        replace: bool,
+        /// Device whose engine has the volume; default: this device
+        #[arg(long)]
+        on: Option<String>,
+        /// Don't ask
+        #[arg(short, long)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1541,6 +1608,11 @@ fn real_main() -> Result<()> {
             DockerCmd::Disconnect { device } => tunnel::docker_disconnect(&device),
             DockerCmd::Status => tunnel::docker_status(),
             DockerCmd::Proxy { device } => tunnel::docker_proxy(&device),
+            DockerCmd::Stats { on, watch } => dockerm::stats_cli(on, watch),
+            DockerCmd::Df { on } => dockerm::df_cli(on),
+            DockerCmd::Prune { what, unused, filter, on, yes } => dockerm::prune_cli(on, what, unused, filter, yes),
+            DockerCmd::Volume(VolumeCmd::Backup { volume, out, on }) => dockerm::volume_backup(on, volume, out),
+            DockerCmd::Volume(VolumeCmd::Restore { volume, file, replace, on, yes }) => dockerm::volume_restore(on, volume, file, replace, yes),
         },
         Some(Cmd::Compose { on, args }) => compose(on, args),
         Some(Cmd::Up { on, init, force, no_logs }) => up::up(up::Opts { on, init, force, no_logs }),
