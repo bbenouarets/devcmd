@@ -532,8 +532,12 @@ mod tests {
         let remote = Remote { addr: format!("127.0.0.1:{port}"), auth: String::new(), down: AtomicBool::new(false) };
         let root = tmp("down");
         let a = [5u8; 32];
-        let r = session(&format!("{}{}{}", get_req(1, &a), put_req(2, &a, b"x"), get_req(3, &a)), &root, Some(&remote));
+        // Lookups run on workers: the miss is checked in its own session, so a
+        // put right after it cannot turn it into a hit.
+        let r = session(&get_req(1, &a), &root, Some(&remote));
         assert_eq!(r[&1]["Miss"], true);
+        assert!(!remote.up());
+        let r = session(&format!("{}{}", put_req(2, &a, b"x"), get_req(3, &a)), &root, Some(&remote));
         assert_eq!(disk(&r[&3]), b"x");
         assert!(!remote.up());
         fs::remove_dir_all(&root).unwrap();
