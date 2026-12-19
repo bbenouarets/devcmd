@@ -41,6 +41,10 @@ devcmd remote --on workstation -- 'make all && ./check.sh'   # any command
 devcmd dev --on workstation              # the project's dev script (package.json: dev, start)
 devcmd dev --on workstation -- npx vite  # any command
 devcmd dev --on workstation -p 3000      # forward exactly this port
+devcmd dev --on workstation -d           # leave it running in the background
+devcmd dev ls                            # dev servers the background service keeps
+devcmd dev logs [id] [-f]                # their output · devcmd dev attach [id]
+devcmd dev stop [id|all]                 # stop one (default: the one of this folder) or all
 ```
 
 Which dev server – the first that applies, from the current folder upwards to the repository root:
@@ -61,6 +65,16 @@ The dev server (Next.js, Vite, Nuxt, Astro, Django, Rails …) runs on the other
 - The ports the dev server opens are forwarded to the **same port** on `localhost` (`http://localhost:3000`), WebSockets included, so HMR works in the browser. If the port is taken here, the next free one (`13000`, …) is used and shown.
 - Node.js: dependencies are installed there with the project's package manager the first time and whenever `package.json` or the lockfile changes.
 - Ctrl-C stops the dev server there.
+
+### Kept by the background service
+
+When the [background service](installation.md#background-service) runs, `devcmd dev` hands the dev server to it and shows its output (attached): it keeps running when the terminal closes, and **comes back by itself** after the service restarts (`devcmd update`, a reboot, a new login) – on the same local ports, with the same forwardings.
+
+- **Ctrl-C stops it** and forgets it. Closing the terminal (or quitting the TUI) only detaches; `-d` / `--detach` does not attach at all.
+- `devcmd dev` again in the same folder (same device and command) attaches to the running one instead of starting a second.
+- On resume, changes made in the meantime are sent first, then the dev server starts again there. If the local port it had is taken now, devcmd says so (`localhost:3000 … is taken here – retrying`) and keeps trying instead of moving to another port.
+- A device that is away (asleep, other network) is woken once and then retried until it is back; a dev server that ends by itself is restarted (after 2 s, up to a minute when it keeps failing). `devcmd dev ls` shows the state: `running`, `waiting` (device unreachable), `restarting`, `paused` (service not running).
+- Sessions live in `<data>/devcmd/dev/` (`<id>.json`, `<id>.state.json` with the local ports, `<id>.log`). Without the service (`DEVCMD_NO_SERVICE=1`, or not installed) `devcmd dev` runs in the foreground as before and ends with the terminal.
 
 The device needs `devcmd allow builds` and `devcmd allow ports`. Files that git ignores (`node_modules`, `.next`, `.env` – see [handoff](handoff.md) for env files) stay on each side.
 

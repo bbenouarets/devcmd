@@ -576,6 +576,14 @@ impl Forwarding {
         serve_forward(l, slug.to_string(), local, remote, stop.clone());
         Ok(Forwarding { local, stop })
     }
+
+    /// Forwards exactly `localhost:local` to `remote` on `slug` (no other port).
+    pub fn start_exact(slug: &str, local: u16, remote: u16) -> Result<Forwarding> {
+        let l = TcpListener::bind(("127.0.0.1", local)).with_context(|| format!("port {local} is taken here"))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        serve_forward(l, slug.to_string(), local, remote, stop.clone());
+        Ok(Forwarding { local, stop })
+    }
 }
 
 impl Drop for Forwarding {

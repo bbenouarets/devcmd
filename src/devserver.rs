@@ -3,12 +3,14 @@
 //! afterwards is mirrored within a fraction of a second – so the dev server's
 //! own file watcher and hot reload react as usual – and the ports it opens are
 //! forwarded to the same `localhost` ports here, WebSocket (HMR) included.
+//! With the background service running, the service runs it as a session
+//! (devsession.rs) and `devcmd dev` only attaches; otherwise it runs here.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -24,6 +26,8 @@ pub struct Opts {
     pub ports: Vec<u16>,
     /// The command; empty: the project's dev script.
     pub args: Vec<String>,
+    /// Leave it running in the background service, do not attach.
+    pub detach: bool,
 }
 
 /// The dev script of a Node.js project, installing dependencies when the
@@ -94,8 +98,31 @@ fn send_patch(http: &Http, project: &str, changed: &[(String, PathBuf)], deleted
     Ok(())
 }
 
+/// Where the messages of a dev server go: the terminal, or a session's log.
+pub(crate) type Out = Arc<dyn Fn(String) + Send + Sync>;
+
+/// What the live sync and the forwardings of one dev server share.
+#[derive(Clone)]
+pub(crate) struct Live {
+    pub(crate) out: Out,
+    /// Local port of every forwarding, by remote port: a dev server that comes
+    /// back (restarted, resumed) is reached at the same address again.
+    pub(crate) pins: Arc<Mutex<BTreeMap<u16, u16>>>,
+    /// Local ports that are taken by something else right now.
+    pub(crate) blocked: Arc<Mutex<BTreeSet<u16>>>,
+    /// Called after `pins` changed (the service persists them).
+    pub(crate) saved: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl Live {
+    /// Messages to stderr, nothing persisted (`devcmd dev` without the service).
+    pub(crate) fn terminal() -> Live {
+        Live { out: Arc::new(|l| eprintln!("{l}")), pins: Default::default(), blocked: Default::default(), saved: Arc::new(|| {}) }
+    }
+}
+
 /// Mirrors every change below `root` to the device until `stop`.
-fn live_sync(http: Http, project: String, root: PathBuf, device: String, stop: Arc<AtomicBool>) {
+fn live_sync(http: Http, project: String, root: PathBuf, device: String, live: Live, stop: Arc<AtomicBool>) {
     let mut known = snapshot(&root);
     let mut warned = false;
     while !stop.load(Ordering::SeqCst) {
@@ -120,12 +147,12 @@ fn live_sync(http: Http, project: String, root: PathBuf, device: String, stop: A
                     (0, d) => format!("{d} deleted"),
                     (c, d) => format!("{c} files, {d} deleted"),
                 };
-                eprintln!("\x1b[2m  ↻ {what} → {device} ({} ms)\x1b[0m", started.elapsed().as_millis());
+                (live.out)(format!("\x1b[2m  ↻ {what} → {device} ({} ms)\x1b[0m", started.elapsed().as_millis()));
                 known = now;
             }
             Err(e) => {
                 if !warned {
-                    eprintln!("\x1b[33m!\x1b[0m syncing to {device}: {e:#} – retrying");
+                    (live.out)(format!("\x1b[33m!\x1b[0m syncing to {device}: {e:#} – retrying"));
                     warned = true;
                 }
                 std::thread::sleep(Duration::from_secs(1));
@@ -134,43 +161,83 @@ fn live_sync(http: Http, project: String, root: PathBuf, device: String, stop: A
     }
 }
 
-/// Forwards the ports the dev server opens (or `fixed`) until `stop`.
-fn follow_ports(http: Http, slug: String, device: String, remote_dir: String, fixed: Vec<u16>, stop: Arc<AtomicBool>) {
+/// Forwards the ports the dev server opens (or `fixed`) until `stop`. A port
+/// forwarded before keeps its local port; if that is taken now, it is retried
+/// instead of moved.
+fn follow_ports(http: Http, slug: String, device: String, remote_dir: String, fixed: Vec<u16>, live: Live, stop: Arc<AtomicBool>) {
     let mut active: HashMap<u16, Forwarding> = HashMap::new();
-    let start = |port: u16, active: &mut HashMap<u16, Forwarding>, what: &str| match Forwarding::start(&slug, port, port) {
-        Ok(f) => {
-            let moved = if f.local != port { format!(" \x1b[33m(port {port} is taken here)\x1b[0m") } else { String::new() };
-            eprintln!("\x1b[32m●\x1b[0m \x1b[1mhttp://localhost:{}\x1b[0m → {device} port {port}{what}{moved}", f.local);
-            active.insert(port, f);
+    let start = |port: u16, active: &mut HashMap<u16, Forwarding>, what: &str| {
+        let pinned = live.pins.lock().unwrap().get(&port).copied();
+        let res = match pinned {
+            Some(local) => Forwarding::start_exact(&slug, local, port),
+            None => Forwarding::start(&slug, port, port),
+        };
+        match res {
+            Ok(f) => {
+                let moved = if f.local != port && pinned.is_none() { format!(" \x1b[33m(port {port} is taken here)\x1b[0m") } else { String::new() };
+                (live.out)(format!("\x1b[32m●\x1b[0m \x1b[1mhttp://localhost:{}\x1b[0m → {device} port {port}{what}{moved}", f.local));
+                let unblocked = live.blocked.lock().unwrap().remove(&f.local);
+                if pinned.is_none() {
+                    live.pins.lock().unwrap().insert(port, f.local);
+                }
+                if pinned.is_none() || unblocked {
+                    (live.saved)();
+                }
+                active.insert(port, f);
+            }
+            Err(e) => {
+                let local = pinned.unwrap_or(port);
+                if live.blocked.lock().unwrap().insert(local) {
+                    let hint = if pinned.is_some() { " – retrying; free it (or stop this dev server) to get it back" } else { "" };
+                    (live.out)(format!("\x1b[33m!\x1b[0m localhost:{local} → {device} port {port}: {e:#}{hint}"));
+                    (live.saved)();
+                }
+            }
         }
-        Err(e) => eprintln!("\x1b[33m!\x1b[0m port {port}: {e:#}"),
     };
-    for p in &fixed {
-        start(*p, &mut active, "");
-    }
-    if !fixed.is_empty() {
-        while !stop.load(Ordering::SeqCst) {
-            std::thread::sleep(Duration::from_millis(500));
-        }
-        return;
-    }
     // The workspace path below the data folder identifies the dev server's processes.
     let marker = remote_dir.find("devcmd/builds/").map(|i| remote_dir[i..].to_string()).unwrap_or(remote_dir);
     while !stop.load(Ordering::SeqCst) {
-        if let Ok((200, body)) = crate::server::http("GET", &http.ep, "/api/ports", None, Duration::from_secs(5))
+        let wanted: Option<Vec<(u16, String)>> = if !fixed.is_empty() {
+            Some(fixed.iter().map(|p| (*p, String::new())).collect())
+        } else if let Ok((200, body)) = crate::server::http("GET", &http.ep, "/api/ports", None, Duration::from_secs(5))
             && let Ok(list) = serde_json::from_str::<Vec<crate::ports::Listener>>(&body)
         {
-            let ours: Vec<&crate::ports::Listener> = list.iter().filter(|l| !marker.is_empty() && l.dir.as_deref().is_some_and(|d| d.contains(&marker))).collect();
-            for l in &ours {
-                if !active.contains_key(&l.port) {
-                    let what = if l.kind.is_empty() { String::new() } else { format!(" \x1b[2m({})\x1b[0m", l.kind) };
-                    start(l.port, &mut active, &what);
+            let ours = list.into_iter().filter(|l| !marker.is_empty() && l.dir.as_deref().is_some_and(|d| d.contains(&marker)));
+            Some(ours.map(|l| (l.port, if l.kind.is_empty() { String::new() } else { format!(" \x1b[2m({})\x1b[0m", l.kind) })).collect())
+        } else {
+            None
+        };
+        if let Some(wanted) = wanted {
+            for (port, what) in &wanted {
+                if !active.contains_key(port) {
+                    start(*port, &mut active, what);
                 }
             }
-            active.retain(|port, _| ours.iter().any(|l| l.port == *port));
+            active.retain(|port, _| wanted.iter().any(|(p, _)| p == port));
         }
         std::thread::sleep(Duration::from_secs(1));
     }
+}
+
+/// Runs the dev server `script` of `p` on `target` – live sync and forwardings
+/// from the moment it starts – until it ends (or `con` cancels it).
+pub(crate) fn run_live(target: &build::Target, p: &build::Prepared, script: &str, fixed: &[u16], live: &Live, con: &Console) -> Result<i32> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let started = AtomicBool::new(false);
+    let on_start = |remote_dir: &str| {
+        if started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (http, project, root, device, l, st) = (Http { ep: target.http.ep.clone() }, p.project().to_string(), p.root.clone(), target.name.clone(), live.clone(), stop.clone());
+        std::thread::spawn(move || live_sync(http, project, root, device, l, st));
+        let (http, slug, device, dir, ports, l, st) = (Http { ep: target.http.ep.clone() }, target.slug.clone(), target.name.clone(), remote_dir.to_string(), fixed.to_vec(), live.clone(), stop.clone());
+        std::thread::spawn(move || follow_ports(http, slug, device, dir, ports, l, st));
+    };
+    let opts = build::Opts { on: Some(target.slug.clone()), action: Action::Exec, release: false, lang: p.lang, args: vec![script.to_string()] };
+    let code = build::run_on(target, p, &opts, con, &on_start);
+    stop.store(true, Ordering::SeqCst);
+    code
 }
 
 /// A Django project: dependencies with uv or a venv, then `manage.py runserver`.
@@ -297,23 +364,26 @@ pub fn run(o: Opts) -> Result<i32> {
     {
         bail!("the dev server on {} is reached through its ports share – run `devcmd allow ports` there", target.name);
     }
-    eprintln!("\x1b[1;34m▶\x1b[0m \x1b[1mdev server\x1b[0m on \x1b[1m{}\x1b[0m \x1b[2m({}) – changes here reach it right away, Ctrl-C stops it\x1b[0m", target.name, target.info.platform());
-
-    let stop = Arc::new(AtomicBool::new(false));
-    let started = AtomicBool::new(false);
-    let on_start = |remote_dir: &str| {
-        if started.swap(true, Ordering::SeqCst) {
-            return;
+    // The background service owns it: it survives this terminal and restarts.
+    if crate::devsession::service_alive(true) {
+        let def = crate::devsession::Session::new(p.root.join(&p.rel), &target, script, p.lang, ports);
+        let (id, fresh) = crate::devsession::register(def)?;
+        if fresh {
+            eprintln!("\x1b[1;34m▶\x1b[0m \x1b[1mdev server\x1b[0m on \x1b[1m{}\x1b[0m \x1b[2m({}) – session {id}, kept by the background service (comes back after restarts)\x1b[0m", target.name, target.info.platform());
+        } else {
+            eprintln!("\x1b[2m  this dev server runs already (session {id}) – attaching\x1b[0m");
         }
-        let (http, project, root, device, st) = (Http { ep: target.http.ep.clone() }, p.project().to_string(), p.root.clone(), target.name.clone(), stop.clone());
-        std::thread::spawn(move || live_sync(http, project, root, device, st));
-        let (http, slug, device, dir, ports, st) = (Http { ep: target.http.ep.clone() }, target.slug.clone(), target.name.clone(), remote_dir.to_string(), ports.clone(), stop.clone());
-        std::thread::spawn(move || follow_ports(http, slug, device, dir, ports, st));
-    };
-    let opts = build::Opts { on: on.clone(), action: Action::Exec, release: false, lang: p.lang, args: vec![script] };
-    let code = build::run_on(&target, &p, &opts, &Console::Direct, &on_start);
-    stop.store(true, Ordering::SeqCst);
-    code
+        if o.detach {
+            eprintln!("  logs: devcmd dev logs {id} -f · attach: devcmd dev attach {id} · stop: devcmd dev stop {id}");
+            return Ok(0);
+        }
+        return crate::devsession::attach(&id, !fresh);
+    }
+    if o.detach {
+        bail!("--detach needs the background service (devcmd service install), and DEVCMD_NO_SERVICE unset");
+    }
+    eprintln!("\x1b[1;34m▶\x1b[0m \x1b[1mdev server\x1b[0m on \x1b[1m{}\x1b[0m \x1b[2m({}) – changes here reach it right away, Ctrl-C stops it\x1b[0m", target.name, target.info.platform());
+    run_live(&target, &p, &script, &ports, &Live::terminal(), &Console::Direct)
 }
 
 #[cfg(test)]

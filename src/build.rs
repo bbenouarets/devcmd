@@ -1855,7 +1855,12 @@ impl Prepared {
 }
 
 pub(crate) fn prepare(opts: &Opts) -> Result<Prepared> {
-    let cwd = std::env::current_dir()?.canonicalize()?;
+    prepare_in(&std::env::current_dir()?, opts)
+}
+
+/// Like `prepare`, for the project at `cwd` instead of the current directory.
+pub(crate) fn prepare_in(cwd: &Path, opts: &Opts) -> Result<Prepared> {
+    let cwd = cwd.canonicalize().with_context(|| format!("{} is gone", cwd.display()))?;
     let root = git_root(&cwd).and_then(|r| r.canonicalize().ok()).unwrap_or_else(|| cwd.clone());
 
     // The project directory: nearest directory with a go.mod / Cargo.toml / *.csproj.
@@ -1908,6 +1913,9 @@ pub fn run(opts: Opts) -> Result<i32> {
     run_on(&target, &p, &opts, &Console::Direct, &|_| {})
 }
 
+/// Receives a job's output and status lines (`Console::Sink`).
+pub(crate) type Sink = std::sync::Arc<dyn Fn(&[u8]) + Send + Sync>;
+
 /// Where the output of a job goes: straight to the terminal, or line by line
 /// with the device name in front (several devices at once).
 pub(crate) enum Console {
@@ -1915,6 +1923,9 @@ pub(crate) enum Console {
     Tagged(String),
     /// Status lines tagged, the program output collected (benchmarks).
     Capture(String, std::sync::Arc<Mutex<Vec<u8>>>),
+    /// Everything to `write` (a dev session's log in the service); the job
+    /// ends as soon as `cancel` is set.
+    Sink { write: Sink, cancel: std::sync::Arc<std::sync::atomic::AtomicBool> },
 }
 
 static CONSOLE: Mutex<()> = Mutex::new(());
@@ -1923,6 +1934,7 @@ impl Console {
     fn status(&self, line: &str) {
         match self {
             Console::Direct => eprintln!("{line}"),
+            Console::Sink { write, .. } => write(format!("{line}\n").as_bytes()),
             Console::Tagged(tag) | Console::Capture(tag, _) => {
                 let _g = CONSOLE.lock().unwrap();
                 eprintln!("{tag} \x1b[0m{line}");
@@ -1942,6 +1954,10 @@ impl Console {
                 out.write_all(data)?;
                 out.flush()
             }
+            Console::Sink { write, .. } => {
+                write(data);
+                Ok(())
+            }
             Console::Tagged(tag) => {
                 pending.extend_from_slice(data);
                 let Some(last) = pending.iter().rposition(|b| *b == b'\n') else { return Ok(()) };
@@ -1956,6 +1972,15 @@ impl Console {
                 out.flush()
             }
         }
+    }
+
+    /// Colored output: a terminal, or a log shown in one later.
+    fn color(&self) -> bool {
+        matches!(self, Console::Sink { .. }) || io::stdout().is_terminal()
+    }
+
+    fn cancelled(&self) -> bool {
+        matches!(self, Console::Sink { cancel, .. } if cancel.load(std::sync::atomic::Ordering::SeqCst))
     }
 
     fn finish(&self, pending: &mut Vec<u8>) -> io::Result<()> {
@@ -2008,7 +2033,7 @@ pub(crate) fn run_on_timed(target: &Target, p: &Prepared, opts: &Opts, con: &Con
         action: opts.action,
         release: opts.release,
         args: opts.args.clone(),
-        color: io::stdout().is_terminal(),
+        color: con.color(),
     };
     let body = serde_json::to_vec(&job)?;
     let mut s = target.http.send("POST", "/api/build/run", "application/json", body.len() as u64)?;
@@ -2021,6 +2046,10 @@ pub(crate) fn run_on_timed(target: &Target, p: &Prepared, opts: &Opts, con: &Con
     }
     let mut pending = Vec::new();
     let exit: Exit = loop {
+        // The device sends a heartbeat every second: a cancel takes effect quickly.
+        if con.cancelled() {
+            bail!("stopped");
+        }
         let mut head = [0u8; 5];
         stream.read_exact(&mut head).context("connection to the build device lost")?;
         let mut data = vec![0u8; u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize];
