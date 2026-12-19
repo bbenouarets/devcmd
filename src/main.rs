@@ -36,6 +36,7 @@ mod sync;
 mod sysinfo;
 mod t3;
 mod t3link;
+mod t3doctor;
 mod t3proxy;
 mod testsplit;
 mod tls;
@@ -863,6 +864,16 @@ enum T3Cmd {
         #[arg(short = 'n', long)]
         dry_run: bool,
     },
+    /// Check everything T3 Code across devices needs: versions, T3 Code, the
+    /// proxy, its certificates, `allow t3` – with the command that fixes each
+    Doctor {
+        /// Only this paired device (default: all)
+        #[arg(long, conflicts_with = "all")]
+        on: Option<String>,
+        /// All paired devices (the default)
+        #[arg(long)]
+        all: bool,
+    },
     /// Archives a moved thread once its agent is done (started by `move`)
     #[command(hide = true)]
     ArchiveWhenIdle { thread: String },
@@ -1285,6 +1296,7 @@ fn real_main() -> Result<()> {
             Some(T3ProxyCmd::Ca) => t3proxy::print_ca(),
         },
         Some(Cmd::T3(T3Cmd::Move { thread, to, env, no_restart, full, keep, dry_run })) => t3::move_thread(t3::MoveOpts { thread, to, env, no_restart, full, keep, dry_run }),
+        Some(Cmd::T3(T3Cmd::Doctor { on, all: _ })) => t3doctor::run(on.as_deref()),
         Some(Cmd::T3(T3Cmd::ArchiveWhenIdle { thread })) => t3::archive_when_idle(&thread),
         Some(Cmd::T3(T3Cmd::Link { device, access, restart })) => t3link::link(t3link::LinkOpts { device, access, restart }),
         Some(Cmd::T3(T3Cmd::Restart { when_idle, wait, auto })) => t3::restart(when_idle, wait, auto.map(|a| a == "on")),
@@ -1542,10 +1554,12 @@ fn status(only: Option<String>) -> Result<()> {
         *info = peers::locate(&mut cfg, id, Duration::from_secs(3));
         learned |= info.is_some();
     }
+    let mut versions = Vec::new();
     for (id, name, info) in infos {
         match info {
             Some(i) => {
                 learned |= peers::learn(&mut cfg, &id, &i);
+                versions.push((name.clone(), i.version.clone()));
                 let note = if i.stats.is_none() { "update devcmd there for status".to_string() } else { String::new() };
                 rows.push((name, i.stats, note));
             }
@@ -1575,6 +1589,9 @@ fn status(only: Option<String>) -> Result<()> {
             ),
             None => println!("\x1b[2m{name:<24} {note}\x1b[0m"),
         }
+    }
+    if let Some(note) = update::mismatch_note(&versions) {
+        println!("{note}");
     }
     Ok(())
 }
@@ -1674,14 +1691,18 @@ fn devices() -> Result<()> {
                         builds.push_str(" · clipboard");
                     }
                 }
-                if let Some(v) = version.filter(|v| update::newer(update::VERSION, v)) {
-                    builds.push_str(&format!(" · \x1b[33mdevcmd {v} (update: devcmd update --all)\x1b[0m"));
+                if let Some(v) = version.filter(|v| v != update::VERSION) {
+                    builds.push_str(&format!(" · \x1b[33mdevcmd {v}\x1b[0m"));
                 }
                 println!("  \x1b[32m●\x1b[0m {:<20} {:<22} online · {n} repositories{builds}", p.name, p.addr);
             }
             Ok((401, _)) => println!("  \x1b[31m●\x1b[0m {:<20} {:<22} refuses access – pair again", p.name, p.addr),
             _ => println!("  \x1b[2m○ {:<20} {:<22} offline\x1b[0m", p.name, p.addr),
         }
+    }
+    let versions: Vec<(String, String)> = learned.iter().filter_map(|(id, i)| cfg.peers.iter().find(|p| &p.id == id).map(|p| (p.name.clone(), i.version.clone()))).collect();
+    if let Some(note) = update::mismatch_note(&versions) {
+        println!("{note}");
     }
     let mut changed = false;
     for (id, info) in &learned {

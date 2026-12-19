@@ -171,7 +171,7 @@ fn max_migration(c: &Connection) -> i64 {
     c.query_row("SELECT max(migration_id) FROM effect_sql_migrations", [], |r| r.get::<_, Option<i64>>(0)).ok().flatten().unwrap_or(0)
 }
 
-fn server_version() -> String {
+pub(crate) fn server_version() -> String {
     fs::read_to_string(t3_home().join("userdata").join("server-runtime.json"))
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
@@ -591,6 +591,10 @@ pub fn serve(mut req: Request, path: &str, own_token: Option<&str>, password: Op
         .map_err(Into::into);
     }
     let cfg = Config::load()?;
+    if path == "/api/t3/status" {
+        // Read-only and without secrets (`devcmd t3 doctor`): also for devices without the share.
+        return req.respond(Response::from_string(serde_json::to_string(&crate::t3doctor::local_status(&cfg, &client))?)).map_err(Into::into);
+    }
     if !cfg.allows(ShareKind::T3, &client) {
         return req.respond(Response::from_string("T3 threads are not shared with this device – here: devcmd allow t3\n").with_status_code(403)).map_err(Into::into);
     }

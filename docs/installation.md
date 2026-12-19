@@ -79,7 +79,9 @@ devcmd update --check    # only show what is available (here and on paired devic
 
 `devcmd update` downloads the release binary for this platform, verifies its SHA-256 checksum and replaces itself atomically. With `--all`, each paired device downloads the latest official release itself and restarts its service – a paired device can trigger an update, but cannot make another device install anything else.
 
-`devcmd devices` marks paired devices that run an older version.
+After `--all`, devcmd waits until each updated device answers again (up to 90 seconds) and prints a table: the version each device ran before, the one it runs now and whether its background service is up. A device that did not come back, still runs the old version or whose service is down is listed below the table with what to do there.
+
+`devcmd devices` and `devcmd status` mark paired devices that run another version and say once what to do (`devcmd update --all`, or `devcmd update` here first when another device is newer).
 
 If the macOS app is installed in `/Applications` (and not through Homebrew), `devcmd update` replaces it with the release's app as well. The app itself shows a new version in its dashboard and menu bar and updates with one click (`devcmd update --all`).
 

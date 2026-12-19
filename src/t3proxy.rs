@@ -228,7 +228,7 @@ fn random_serial() -> SerialNumber {
 
 /// Version 1 constrained IP addresses too, which BoringSSL (the Node in T3 Code's
 /// Electron) rejects with "unsupported name constraint type".
-const CA_VERSION: u32 = 2;
+pub(crate) const CA_VERSION: u32 = 2;
 
 /// The name constraints: DNS names only. BoringSSL does not support IP address
 /// constraints; IP addresses in server certificates are limited to private ones

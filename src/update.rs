@@ -302,17 +302,22 @@ pub fn run(o: Opts) -> Result<()> {
         return Ok(());
     }
     println!();
+    let mut rows: Vec<Row> = Vec::new();
+    let mut waiting: Vec<(usize, &crate::config::Peer)> = Vec::new();
     for p in &cfg.peers {
         let ep = peers::endpoint(&cfg, Some(p));
         let version = match server::http("GET", &ep, "/api/info", None, Duration::from_secs(3)) {
             Ok((200, body)) => serde_json::from_str::<server::ServerInfo>(&body).map(|i| i.version).unwrap_or_default(),
             _ => {
                 println!("  \x1b[2m○ {:<20} offline or not reachable\x1b[0m", p.name);
+                rows.push(Row { device: p.name.clone(), slug: p.slug.clone(), before: None, now: None, up: None, note: "offline – update it later: devcmd update --all".into() });
                 continue;
             }
         };
+        let mut row = Row { device: p.name.clone(), slug: p.slug.clone(), before: Some(version.clone()), now: Some(version.clone()), up: Some(true), note: String::new() };
         if !newer(&latest, &version) {
             println!("  \x1b[32m●\x1b[0m {:<20} {version} – up to date", p.name);
+            rows.push(row);
             continue;
         }
         if !o.all || o.check {
@@ -324,16 +329,174 @@ pub fn run(o: Opts) -> Result<()> {
         let _ = std::io::stdout().flush();
         match server::http("POST", &ep, "/api/update", Some("{}"), Duration::from_secs(360)) {
             Ok((200, body)) => match serde_json::from_str::<RemoteResult>(&body) {
-                Ok(r) if r.updated => println!("\x1b[32mupdated\x1b[0m, restarting"),
-                Ok(r) => println!("already on {}", r.to),
-                Err(_) => println!("done"),
+                Ok(r) if r.updated => {
+                    println!("\x1b[32mupdated\x1b[0m, restarting");
+                    waiting.push((rows.len(), p));
+                }
+                Ok(r) => {
+                    println!("already on {}", r.to);
+                    row.now = Some(r.to);
+                }
+                Err(_) => {
+                    println!("done");
+                    waiting.push((rows.len(), p));
+                }
             },
-            Ok((404, _)) => println!("\x1b[33mits devcmd is too old to update remotely\x1b[0m – run `devcmd update` (or scripts/update.sh) there once"),
-            Ok((_, text)) => println!("\x1b[31mfailed\x1b[0m: {}", text.trim()),
-            Err(e) => println!("\x1b[31mfailed\x1b[0m: {e:#}"),
+            Ok((404, _)) => {
+                println!("\x1b[33mits devcmd is too old to update remotely\x1b[0m – run `devcmd update` (or scripts/update.sh) there once");
+                row.note = "too old to update remotely – there: devcmd update (or scripts/update.sh)".into();
+            }
+            Ok((_, text)) => {
+                println!("\x1b[31mfailed\x1b[0m: {}", text.trim());
+                row.note = text.trim().to_string();
+            }
+            Err(e) => {
+                println!("\x1b[31mfailed\x1b[0m: {e:#}");
+                row.note = format!("{e:#}");
+            }
+        }
+        rows.push(row);
+    }
+    if !o.all || o.check {
+        return Ok(());
+    }
+    // The updated devices restart: wait for each to answer with its new version.
+    if !waiting.is_empty() {
+        println!("Waiting for {} device(s) to come back …", waiting.len());
+        let back: Vec<(usize, Option<String>)> = std::thread::scope(|s| {
+            let cfg = &cfg;
+            let latest = latest.as_str();
+            let hs: Vec<_> = waiting
+                .iter()
+                .map(|(i, p)| {
+                    let ep = peers::endpoint(cfg, Some(p));
+                    let fetch = move || match server::http("GET", &ep, "/api/info", None, Duration::from_secs(3)) {
+                        Ok((200, body)) => serde_json::from_str::<server::ServerInfo>(&body).ok().map(|i| i.version),
+                        _ => None,
+                    };
+                    (*i, s.spawn(move || wait_version(fetch, latest, Duration::from_secs(90), Duration::from_secs(2))))
+                })
+                .collect();
+            hs.into_iter().map(|(i, h)| (i, h.join().ok().flatten())).collect()
+        });
+        for (i, v) in back {
+            rows[i].up = Some(v.is_some());
+            rows[i].now = v;
         }
     }
+    rows.insert(0, Row { device: format!("{} (this)", cfg.device_name()), slug: String::new(), before: Some(VERSION.into()), now: Some(installed_version(&latest)), up: local_service(), note: String::new() });
+    println!();
+    print_summary(&rows, &latest);
     Ok(())
+}
+
+/// One device in the summary after `devcmd update --all`.
+#[derive(Debug, Clone, PartialEq)]
+struct Row {
+    device: String,
+    /// What `devcmd wake` and friends take.
+    slug: String,
+    before: Option<String>,
+    /// The version it runs now (`None`: did not answer).
+    now: Option<String>,
+    /// Its background service answers (`None`: not installed / not known).
+    up: Option<bool>,
+    /// Why it was not updated.
+    note: String,
+}
+
+/// The version installed here now (the running process is still the old one).
+fn installed_version(latest: &str) -> String {
+    let exe = std::env::current_exe().ok();
+    exe.and_then(|e| Command::new(e).arg("--version").output().ok())
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().nth(1).map(str::to_string))
+        .filter(|v| parse_version(v).is_some())
+        .unwrap_or_else(|| if newer(latest, VERSION) { VERSION.into() } else { latest.into() })
+}
+
+/// This device's background service answers (`None`: not installed).
+fn local_service() -> Option<bool> {
+    if !crate::sync::service::installed() {
+        return None;
+    }
+    // A restarted service needs a moment to open its port.
+    Some((0..20).any(|i| {
+        if i > 0 {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        crate::sync::service::running()
+    }))
+}
+
+/// Polls `fetch` (a device's version, `None` while it does not answer) until
+/// it reports `want` or newer, at most `max`. The first poll waits `every`: the
+/// old process answers until it exits. Returns the last version seen.
+fn wait_version(fetch: impl Fn() -> Option<String>, want: &str, max: Duration, every: Duration) -> Option<String> {
+    let start = std::time::Instant::now();
+    let mut last = None;
+    loop {
+        std::thread::sleep(every);
+        if let Some(v) = fetch() {
+            let done = !newer(want, &v);
+            last = Some(v);
+            if done {
+                return last;
+            }
+        }
+        if start.elapsed() >= max {
+            return last;
+        }
+    }
+}
+
+/// The verdict for a row: is it on `latest`, and if not, what to do.
+fn verdict(r: &Row, latest: &str) -> (bool, String) {
+    match (&r.now, r.up) {
+        (None, _) if !r.note.is_empty() => (false, r.note.clone()),
+        (None, _) => (false, format!("did not come back – there: devcmd service status (or devcmd wake {})", r.slug)),
+        (Some(v), _) if newer(latest, v) && !r.note.is_empty() => (false, r.note.clone()),
+        (Some(v), _) if r.before.as_deref() == Some(v.as_str()) && newer(latest, v) => (false, format!("still {v} – the service did not restart: there devcmd service install")),
+        (Some(v), _) if newer(latest, v) => (false, format!("{v}, not {latest} – there: devcmd update")),
+        (Some(_), Some(false)) => (false, "the background service does not answer – devcmd service install".into()),
+        _ => (true, String::new()),
+    }
+}
+
+fn print_summary(rows: &[Row], latest: &str) {
+    println!("\x1b[1m{:<24} {:<10} {:<10} {:<9}\x1b[0m", "DEVICE", "BEFORE", "NOW", "SERVICE");
+    let mut problems = Vec::new();
+    for r in rows {
+        let (fine, what) = verdict(r, latest);
+        let service = match r.up {
+            Some(true) => "\x1b[32m● up\x1b[0m     ",
+            Some(false) => "\x1b[31m○ down\x1b[0m   ",
+            None => "–        ",
+        };
+        let now = r.now.clone().unwrap_or_else(|| "–".into());
+        let now = if fine { format!("\x1b[32m{now:<10}\x1b[0m") } else { format!("\x1b[33m{now:<10}\x1b[0m") };
+        println!("{:<24} {:<10} {now} {service}", r.device, r.before.as_deref().unwrap_or("–"));
+        if !fine {
+            problems.push(format!("{}: {what}", r.device));
+        }
+    }
+    if problems.is_empty() {
+        println!("\x1b[32m✓\x1b[0m All devices run devcmd {latest}.");
+    }
+    for p in problems {
+        println!("\x1b[33m!\x1b[0m {p}");
+    }
+}
+
+/// One line when paired devices run another devcmd than this one (`versions`:
+/// device name and version), with what to do; `None` when they all match.
+pub fn mismatch_note(versions: &[(String, String)]) -> Option<String> {
+    let other: Vec<&(String, String)> = versions.iter().filter(|(_, v)| !v.is_empty() && v != VERSION).collect();
+    if other.is_empty() {
+        return None;
+    }
+    let list = other.iter().map(|(n, v)| format!("{n} {v}")).collect::<Vec<_>>().join(", ");
+    let fix = if other.iter().any(|(_, v)| newer(v, VERSION)) { "devcmd update, then devcmd update --all" } else { "devcmd update --all" };
+    Some(format!("\x1b[33m!\x1b[0m devcmd versions differ: {VERSION} here, {list} – {fix}"))
 }
 
 #[cfg(test)]
@@ -350,5 +513,44 @@ mod tests {
         assert!(!newer("0.1.0", "0.1.0"));
         assert!(!newer("garbage", "0.1.0"));
         assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn waiting_for_restart() {
+        use std::cell::Cell;
+        // The old process answers first, then nothing (restarting), then the new one.
+        let seq = ["0.5.2", "", "", "0.5.3"];
+        let n = Cell::new(0);
+        let fetch = || {
+            let v = seq.get(n.get()).copied().unwrap_or("0.5.3");
+            n.set(n.get() + 1);
+            (!v.is_empty()).then(|| v.to_string())
+        };
+        assert_eq!(wait_version(fetch, "0.5.3", Duration::from_secs(5), Duration::ZERO).as_deref(), Some("0.5.3"));
+        assert_eq!(n.get(), 4);
+        // Never comes back / stays old: the last answer (or none) after the deadline.
+        assert_eq!(wait_version(|| None, "0.5.3", Duration::from_millis(5), Duration::from_millis(1)), None);
+        assert_eq!(wait_version(|| Some("0.5.2".into()), "0.5.3", Duration::from_millis(5), Duration::from_millis(1)).as_deref(), Some("0.5.2"));
+    }
+
+    #[test]
+    fn summary_verdicts() {
+        let row = |before: Option<&str>, now: Option<&str>, up: Option<bool>, note: &str| Row { device: "Mac Book".into(), slug: "mac-book".into(), before: before.map(Into::into), now: now.map(Into::into), up, note: note.into() };
+        assert!(verdict(&row(Some("0.5.2"), Some("0.5.3"), Some(true), ""), "0.5.3").0);
+        assert!(verdict(&row(Some("0.5.3"), Some("0.5.3"), None, ""), "0.5.3").0);
+        let (fine, what) = verdict(&row(Some("0.5.2"), None, Some(false), ""), "0.5.3");
+        assert!(!fine && what.contains("devcmd wake mac-book"), "{what}");
+        assert!(verdict(&row(Some("0.5.2"), Some("0.5.2"), Some(true), ""), "0.5.3").1.contains("service install"));
+        assert_eq!(verdict(&row(Some("0.5.2"), Some("0.5.2"), Some(true), "installed with Homebrew"), "0.5.3").1, "installed with Homebrew");
+        assert!(verdict(&row(Some("0.5.3"), Some("0.5.3"), Some(false), ""), "0.5.3").1.contains("service install"));
+        assert!(verdict(&row(None, None, None, "offline – update it later"), "0.5.3").1.starts_with("offline"));
+    }
+
+    #[test]
+    fn mismatches() {
+        assert_eq!(mismatch_note(&[("a".into(), VERSION.into()), ("b".into(), String::new())]), None);
+        let n = mismatch_note(&[("a".into(), "0.0.1".into())]).unwrap();
+        assert!(n.contains("a 0.0.1") && n.ends_with("devcmd update --all"), "{n}");
+        assert!(mismatch_note(&[("a".into(), "999.0.0".into())]).unwrap().contains("devcmd update, then"));
     }
 }
