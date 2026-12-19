@@ -45,7 +45,24 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "devcmd_t3_move",
         description: "Move a T3 Code thread (by default the one this agent runs in) to another device: thread, transcript, attachments and repository state. It appears in T3 Code there and continues with its context. Only when the user asks for it.",
-        params: &[DEVICE_REQ, ("thread", "string", "Thread id or part of its title (default: this thread)", false), ("env", "boolean", "Also send ignored .env files", false), ("full", "boolean", "Copy the thread 1:1 incl. tool calls instead of T3 Code's session import", false)],
+        params: &[
+            DEVICE_REQ,
+            ("thread", "string", "Thread id or part of its title (default: this thread)", false),
+            ("project", "string", "Move all threads of this T3 project (title or folder; \"\" = the thread's project)", false),
+            ("env", "boolean", "Also send ignored .env files", false),
+            ("full", "boolean", "Copy the thread 1:1 incl. tool calls instead of T3 Code's session import", false),
+        ],
+    },
+    Tool {
+        name: "devcmd_t3_pull",
+        description: "Fetch a T3 Code thread (or all threads of a project) from another device into T3 Code here, with transcript, attachments and repository state; it is archived there. Only when the user asks for it.",
+        params: &[
+            DEVICE_REQ,
+            ("thread", "string", "Thread id or part of its title on that device (devcmd t3 list --on <device>)", false),
+            ("project", "string", "Pull all threads of this T3 project there (title or folder)", false),
+            ("env", "boolean", "Also fetch ignored .env files", false),
+            ("full", "boolean", "Copy the thread 1:1 incl. tool calls instead of T3 Code's session import", false),
+        ],
     },
     Tool { name: "devcmd_pickup", description: "Take over a handoff from another device in the repository `dir` (or list waiting handoffs with list=true).", params: &[DIR, ("name", "string", "Repository or device, if several handoffs wait", false), ("list", "boolean", "Only list waiting handoffs", false)] },
     Tool { name: "devcmd_compose", description: "Run `docker compose` with the project in `dir` on a paired device (e.g. args [\"up\",\"-d\"] or [\"ps\"]).", params: &[DIR, DEVICE, ("args", "array", "Arguments for docker compose", true)] },
@@ -152,10 +169,14 @@ fn command_for(name: &str, a: &Value) -> Result<Invocation, String> {
                 args.push("--env".into());
             }
         }
-        "devcmd_t3_move" => {
-            args.extend(["t3".into(), "move".into()]);
+        "devcmd_t3_move" | "devcmd_t3_pull" => {
+            let pull = name == "devcmd_t3_pull";
+            args.extend(["t3".into(), if pull { "pull" } else { "move" }.into()]);
             args.extend(s("thread"));
-            args.extend(["--to".into(), need("device")?]);
+            args.extend([if pull { "--from" } else { "--to" }.into(), need("device")?]);
+            if let Some(p) = s("project") {
+                args.push(format!("--project={p}"));
+            }
             if b("env") {
                 args.push("--env".into());
             }

@@ -33,7 +33,8 @@ Other clients (Cursor, Claude Desktop, …) – in their MCP configuration:
 | `devcmd_send` | [Send files](files-clipboard.md) |
 | `devcmd_clipboard_get`, `devcmd_clipboard_set` | Clipboard of a device |
 | `devcmd_handoff`, `devcmd_pickup` | [Handoff](handoff.md) |
-| `devcmd_t3_move` | Move a T3 Code thread (default: the one the agent runs in) to another device, with its context and the repository state |
+| `devcmd_t3_move` | Move a T3 Code thread (default: the one the agent runs in) or a whole project to another device, with its context and the repository state |
+| `devcmd_t3_pull` | Fetch a T3 Code thread or project from another device into T3 Code here |
 | `devcmd_compose` | `docker compose` on a device |
 | `devcmd_wake` | [Wake-on-LAN](network.md#wake-on-lan) |
 | `devcmd_mirror_list` | [Mirrors](mirror.md) |

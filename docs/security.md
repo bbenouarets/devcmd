@@ -62,9 +62,11 @@ An active attacker gets at most 5 attempts per code (a 5 in 1,000,000 chance); t
 | `clipboard` | Read and set the clipboard, text and images ([`devcmd clip`](files-clipboard.md)) | `devcmd allow clipboard` |
 | `browse` | List and fetch files of the home directory – no hidden files, no keys or tokens, nothing outside home ([`devcmd ls` / `fetch`](files-clipboard.md#browsing-another-device)) | `devcmd allow browse` |
 | `env` | Read and write the `.env` files of projects here ([`devcmd env`](env-sync.md)) – they hold secrets | `devcmd allow env` |
-| `t3` | Move T3 Code threads here ([`devcmd t3`](t3.md)) | `devcmd allow t3` |
+| `t3` | Exchange T3 Code threads ([`devcmd t3`](t3.md)): move threads here, list the threads here and take them from here (`devcmd t3 pull` – transcripts, attachments and the repository state with uncommitted changes; the thread is archived here afterwards). `.env` files only come along with a pull if `env` is shared too | `devcmd allow t3` |
 
 `devcmd allow` without an argument shows what is shared; `devcmd deny <share>` takes it back.
+
+**T3 Code threads in both directions.** Both `devcmd t3 move` and `devcmd t3 pull` are checked on the device that does *not* run the command, against its `t3` share for the device that does: a move needs `devcmd allow t3` on the target, a pull on the device the thread is taken from. The pulling device asks for the thread, gets it as the answer and imports it itself – the user runs the command there, so it needs no share of its own, and the other device never connects to it. The giving device only archives a thread (and removes the repository snapshot it made for it) when the device it handed that thread to reports back. A pull with `--env` also needs `env` shared there, since the `.env` files hold secrets.
 
 ### Only for some devices
 
@@ -103,7 +105,7 @@ TIME              DEVICE           WHAT       DETAIL
 2026-12-18 10:02  laptop           ports      port 5432
 ```
 
-Every use of a share by a paired device is recorded: shell sessions (with the command, if any), Docker connections, builds, tests and remote commands, forwarded ports and port listings, logs, received files and clipboard reads and writes. The same use is recorded at most once a minute (a forwarded port opens many connections). The log is `audit.jsonl` in the data folder and keeps the newest 5000 entries once it grows past 2 MB.
+Every use of a share by a paired device is recorded: shell sessions (with the command, if any), Docker connections, builds, tests and remote commands, forwarded ports and port listings, logs, received files, clipboard reads and writes, and T3 Code threads moved here or pulled from here. The same use is recorded at most once a minute (a forwarded port opens many connections). The log is `audit.jsonl` in the data folder and keeps the newest 5000 entries once it grows past 2 MB.
 
 ### Only for some projects
 

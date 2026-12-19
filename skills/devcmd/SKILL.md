@@ -78,13 +78,15 @@ devcmd env sync on|off [--with <device>] | push --to <device> | pull --from <dev
 devcmd pickup [name] [--dir DIR] [--as BRANCH]   # inside the repo: restore; elsewhere: clone + restore
 devcmd t3 list [--on <device>]      # T3 Code threads
 devcmd t3 move [thread] --to <device> [--full]   # T3 Code thread (default: the one this agent runs in) + transcript + repo state; continues there
+devcmd t3 move --project [<project>] --to <device>   # all threads of a T3 project (default: this thread's); repo once, summary at the end
+devcmd t3 pull <thread> --from <device> [--project [<p>]] [--full] [--keep] [--env]   # the reverse: fetch a thread (or project) from there; archived there afterwards
 devcmd t3 proxy on                  # T3 Code here over HTTPS: https://0.0.0.0:13773 → http://127.0.0.1:3773
 devcmd t3 proxy trust <device>      # trust that device's proxy certificate here (keychain / NSS)
 devcmd allow shell                  # on the device to reach (opt-in)
 devcmd shell [--on <device>] [-- '<command>']
 ```
 - **Pickup needs a clean working tree** (tracked files) and stops if the local branch has commits the handoff lacks – then use `--as <new-branch>`.
-- **`t3 move`** only when the user asks to move the session; it needs `devcmd allow t3` on the target. By default T3 Code imports the agent's own session there (full context, history shown as text); `--full` copies the thread 1:1. The thread is archived here once moved (after the agent's current answer); `--keep` leaves it. After a move, tell the user to continue on the target and stop working here.
+- **`t3 move`** only when the user asks to move the session; it needs `devcmd allow t3` on the target. By default T3 Code imports the agent's own session there (full context, history shown as text); `--full` copies the thread 1:1. The thread is archived here once moved (after the agent's current answer); `--keep` leaves it. After a move, tell the user to continue on the target and stop working here. **`t3 pull`** needs `devcmd allow t3` on the device it fetches from (and `allow env` there for `--env`); nothing here. With `--project`, one failing thread doesn't stop the others; the exit code reports failures.
 - **Handoff does not carry** ignored files (unless `--env` / `--include <path>`), stashes or other branches. The sender's copy is deleted after the pickup.
 
 ### Files, clipboard, network
