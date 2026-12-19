@@ -46,6 +46,7 @@
 | `devcmd pickup [name] [--dir D] [--as B]` | Take over a handoff | [Handoff](handoff.md) |
 | `devcmd t3 move [thread] --to D [--full]` | Move a T3 Code thread with its context, repository and changes | [T3 Code](t3.md) |
 | `devcmd t3 proxy [on\|off]` · `t3 proxy trust D` · `t3 list [--on D]` | T3 Code over HTTPS on port 13773, trusted on your devices | [T3 Code](t3.md#t3-code-over-https) |
+| `devcmd t3 link D [--access A]` · `t3 restart [--when-idle]` | Link T3 Code with T3 Code on another device over the proxy; restart T3 Code for new certificates | [T3 Code](t3.md#linking-t3-code) |
 | `devcmd stash --to D [-m M] [--move] \| --from D` | Park uncommitted changes there as a git stash entry | [Handoff](handoff.md#stash-to-another-device) |
 | `devcmd env sync on\|off [--with D] \| push --to D \| pull --from D \| status` | `.env` files in sync with paired devices | [`.env` sync](env-sync.md) |
 | `devcmd shell [--on D] [-- command]` | Shell on another device | [Remote shell](shell.md) |

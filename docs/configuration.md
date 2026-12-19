@@ -86,6 +86,7 @@ devices = []       # peer ids; empty = all paired devices
 
 [t3]
 accept = true                         # devcmd allow t3: threads may be moved here
+auto_restart = false                  # devcmd t3 restart --auto on: the service restarts T3 Code for new certificates
 [t3.proxy]                            # devcmd t3 proxy on: T3 Code over HTTPS (absent: off)
 port = 13773                          # https://0.0.0.0:13773
 upstream = 3773                       # T3 Code on 127.0.0.1 (default: the running T3 Code's port, else 3773)

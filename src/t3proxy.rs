@@ -36,7 +36,7 @@ use rustls::sign::CertifiedKey;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use crate::config::{Config, T3Proxy};
+use crate::config::{Config, Peer, T3Proxy};
 use crate::peers;
 
 pub const DEFAULT_PORT: u16 = 13773;
@@ -594,17 +594,44 @@ fn listening(port: u16) -> bool {
     std::net::TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), Duration::from_millis(300)).is_ok()
 }
 
-fn print_urls(p: &T3Proxy) -> Result<()> {
+/// The addresses other devices reach the proxy at: its names, the LAN address
+/// and Tailscale's (the certificate has every address).
+pub fn urls(p: &T3Proxy) -> Result<Vec<String>> {
     let ca = ca()?;
     let n = names(p, &ca.meta);
-    // The names, the LAN address and Tailscale's (the certificate has every address).
     let primary = crate::util::primary_ip();
     let tailnet = (IpAddr::V4(Ipv4Addr::new(100, 64, 0, 0)), 10);
-    let host_urls = n.dns.iter().filter(|d| *d != "localhost").map(|d| d.to_string()).chain(n.ips.iter().filter(|ip| Some(**ip) == primary || in_range(ip, &tailnet)).map(|ip| ip.to_string()));
-    for h in host_urls {
-        println!("    https://{h}:{}", p.port);
+    let hosts = n.dns.iter().filter(|d| *d != "localhost").map(|d| d.to_string()).chain(n.ips.iter().filter(|ip| Some(**ip) == primary || in_range(ip, &tailnet)).map(|ip| match ip {
+        IpAddr::V6(v6) => format!("[{v6}]"),
+        v4 => v4.to_string(),
+    }));
+    Ok(hosts.map(|h| format!("https://{h}:{}", p.port)).collect())
+}
+
+fn print_urls(p: &T3Proxy) -> Result<()> {
+    for u in urls(p)? {
+        println!("    {u}");
     }
     Ok(())
+}
+
+/// Turns the proxy on with the default settings, unless it is on. `true`: turned on.
+pub fn enable() -> Result<bool> {
+    let mut cfg = Config::load_raw()?;
+    if cfg.t3.proxy.is_some() {
+        return Ok(false);
+    }
+    cfg.t3.proxy = Some(T3Proxy::default());
+    cfg.save()?;
+    Ok(true)
+}
+
+/// Waits up to `secs` for the proxy port to answer.
+pub fn wait_listening(port: u16, secs: u64) -> bool {
+    (0..secs * 4).any(|_| {
+        std::thread::sleep(Duration::from_millis(250));
+        listening(port)
+    })
 }
 
 pub fn status() -> Result<()> {
@@ -656,10 +683,7 @@ pub fn on(o: OnOpts) -> Result<()> {
         }
     }
     if crate::sync::service::running() {
-        if !(0..40).any(|_| {
-            std::thread::sleep(Duration::from_millis(250));
-            listening(p.port)
-        }) {
+        if !wait_listening(p.port, 10) {
             bail!("the background service did not open port {} – see its log (devcmd service status)", p.port);
         }
         println!("\x1b[32m✓\x1b[0m T3 Code over HTTPS: https://0.0.0.0:{} → http://127.0.0.1:{}", p.port, upstream(&p));
@@ -705,35 +729,76 @@ fn has(cmd: &str) -> bool {
     std::process::Command::new(cmd).arg("--help").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok()
 }
 
-/// Fetches `device`'s CA certificate over the paired connection and trusts it here.
-pub fn trust(device: &str, print_only: bool) -> Result<()> {
+/// A paired device, with its address looked up when none is known.
+pub(crate) fn paired(device: &str) -> Result<(Config, Peer)> {
     let mut cfg = Config::load()?;
     let peer = cfg.peer(device).cloned().ok_or_else(|| anyhow!("'{device}' is not paired – see `devcmd devices`"))?;
     if peer.addr.is_empty() {
         peers::refresh(&mut cfg);
     }
     let peer = cfg.peer(&peer.id).cloned().unwrap_or(peer);
-    let (status, body) = crate::server::http("GET", &peers::endpoint(&cfg, Some(&peer)), "/api/t3/ca", None, Duration::from_secs(30)).map_err(|e| e.context(format!("{} is not reachable", peer.name)))?;
+    Ok((cfg, peer))
+}
+
+/// `peer`'s CA certificate (PEM), over the paired connection – certificate-pinned,
+/// so it can't be swapped on the way.
+pub(crate) fn fetch_ca(cfg: &Config, peer: &Peer, timeout: Duration) -> Result<String> {
+    let (status, body) = crate::server::http("GET", &peers::endpoint(cfg, Some(peer)), "/api/t3/ca", None, timeout).map_err(|e| e.context(format!("{} is not reachable", peer.name)))?;
     match status {
-        200 if body.starts_with("-----BEGIN CERTIFICATE-----") => {}
+        200 if body.starts_with("-----BEGIN CERTIFICATE-----") && body.trim_end().ends_with("-----END CERTIFICATE-----") => Ok(body),
         404 => bail!("{} runs an older devcmd without the T3 proxy – update it (devcmd update --all)", peer.name),
         _ => bail!("{}: {}", peer.name, body.trim()),
     }
-    let file = Config::path().with_file_name(format!("t3-ca-{}.pem", peer.slug));
-    fs::write(&file, &body)?;
-    if print_only {
-        println!("{}", file.display());
-        return Ok(());
+}
+
+/// Where the CA of the device with `slug` is kept once trusted here.
+fn peer_pem(slug: &str) -> PathBuf {
+    Config::path().with_file_name(format!("t3-ca-{slug}.pem"))
+}
+
+/// The CA certificate of `peer` trusted here, if any.
+pub(crate) fn trusted_pem(peer: &Peer) -> Option<String> {
+    fs::read_to_string(peer_pem(&peer.slug)).ok()
+}
+
+/// One thing trusting did (or could not do).
+pub(crate) struct Note {
+    pub ok: bool,
+    pub text: String,
+}
+
+impl Note {
+    fn ok(text: String) -> Note {
+        Note { ok: true, text }
     }
+    fn warn(text: String) -> Note {
+        Note { ok: false, text }
+    }
+    pub fn line(&self) -> String {
+        format!("{} {}", if self.ok { "\x1b[32m✓\x1b[0m" } else { "\x1b[33m!\x1b[0m" }, self.text)
+    }
+}
+
+/// Trusts `pem`, the proxy CA of `peer`, for T3 Code here: its server (Node,
+/// `NODE_EXTRA_CA_CERTS`) and its window (Chromium: the login keychain on macOS
+/// – only with `keychain`, as macOS asks for the password –, NSS on Linux).
+pub(crate) fn install(peer: &Peer, pem: &str, keychain: bool) -> Result<Vec<Note>> {
+    let file = peer_pem(&peer.slug);
+    fs::write(&file, pem)?;
     let name = format!("devcmd T3 Code proxy – {}", peer.name);
     let path = file.to_string_lossy().to_string();
+    let mut notes = Vec::new();
     // T3 Code's server (Node) links machines and reads only NODE_EXTRA_CA_CERTS.
-    match node_trust() {
-        Ok(msg) => println!("\x1b[32m✓\x1b[0m {msg}"),
-        Err(e) => println!("\x1b[33m!\x1b[0m T3 Code's server: {e:#}"),
-    }
+    notes.push(match node_trust() {
+        Ok(msg) => Note::ok(msg),
+        Err(e) => Note::warn(format!("T3 Code's server: {e:#}")),
+    });
     // T3 Code's window (Chromium) reads the system's trust store.
     if cfg!(target_os = "macos") {
+        if !keychain {
+            notes.push(Note::warn(format!("T3 Code's window: run devcmd t3 proxy trust {} on this Mac (macOS asks for your password)", peer.slug)));
+            return Ok(notes);
+        }
         let keychain = dirs::home_dir().unwrap_or_default().join("Library/Keychains/login.keychain-db");
         println!("macOS asks for your password to trust the certificate …");
         // An older CA of that device (same name) goes first.
@@ -743,7 +808,7 @@ pub fn trust(device: &str, print_only: bool) -> Result<()> {
             }
         }
         run("security", &["add-trusted-cert", "-r", "trustRoot", "-p", "ssl", "-k", &keychain.to_string_lossy(), &path])?;
-        println!("\x1b[32m✓\x1b[0m T3 Code's window: trusted in your login keychain ({name})");
+        notes.push(Note::ok(format!("T3 Code's window: trusted in your login keychain ({name})")));
     } else if cfg!(target_os = "linux") {
         if has("certutil") {
             let db = dirs::home_dir().unwrap_or_default().join(".pki/nssdb");
@@ -754,20 +819,134 @@ pub fn trust(device: &str, print_only: bool) -> Result<()> {
             }
             let _ = run("certutil", &["-d", &db_arg, "-D", "-n", &name]);
             run("certutil", &["-d", &db_arg, "-A", "-t", "C,,", "-n", &name, "-i", &path])?;
-            println!("\x1b[32m✓\x1b[0m T3 Code's window: trusted in ~/.pki/nssdb ({name})");
+            notes.push(Note::ok(format!("T3 Code's window: trusted in ~/.pki/nssdb ({name})")));
         } else {
-            println!("\x1b[33m!\x1b[0m T3 Code's window: certutil is missing – install it (Debian/Ubuntu: sudo apt install libnss3-tools; Fedora: sudo dnf install nss-tools) and run this again.");
+            notes.push(Note::warn(
+                "T3 Code's window: certutil is missing – install it (Debian/Ubuntu: sudo apt install libnss3-tools; Fedora: sudo dnf install nss-tools) and run this again.".into(),
+            ));
         }
-        println!("  \x1b[2mFor curl and other tools as well: sudo cp {path} /usr/local/share/ca-certificates/devcmd-t3-{}.crt && sudo update-ca-certificates\x1b[0m", peer.slug);
     } else {
-        println!("Add {path} to the trusted root certificates of this system.");
+        notes.push(Note::warn(format!("Add {path} to the trusted root certificates of this system.")));
     }
-    println!("  Quit and reopen T3 Code. Then add {} with https://<its address>:13773 (there: devcmd t3 proxy) –", peer.name);
-    println!("  to link machines, use Link → another address with that https address; T3 Code itself only offers http://…:3773.");
+    Ok(notes)
+}
+
+/// Fetches `device`'s CA certificate over the paired connection and trusts it here.
+pub fn trust(device: &str, print_only: bool) -> Result<()> {
+    let (cfg, peer) = paired(device)?;
+    let pem = fetch_ca(&cfg, &peer, Duration::from_secs(30))?;
+    if print_only {
+        fs::write(peer_pem(&peer.slug), &pem)?;
+        println!("{}", peer_pem(&peer.slug).display());
+        return Ok(());
+    }
+    for n in install(&peer, &pem, true)? {
+        println!("{}", n.line());
+    }
+    if cfg!(target_os = "linux") {
+        println!("  \x1b[2mFor curl and other tools as well: sudo cp {} /usr/local/share/ca-certificates/devcmd-t3-{}.crt && sudo update-ca-certificates\x1b[0m", peer_pem(&peer.slug).display(), peer.slug);
+    }
+    crate::t3::offer_restart(false);
+    println!("  Link T3 Code here with {}: devcmd t3 link {} – or add it in T3 Code with https://<its address>:13773 (there: devcmd t3 proxy).", peer.name, peer.slug);
+    if cfg!(target_os = "macos") {
+        println!("  \x1b[2mT3 Code's window reads the keychain at start: quit and reopen it to connect to {}.\x1b[0m", peer.name);
+    }
     Ok(())
 }
 
-/// All trusted proxy CAs in one PEM file, for NODE_EXTRA_CA_CERTS.
+// ---------------------------------------------------------------- trust refresh
+
+/// How often the service checks the CAs of trusted devices.
+const TRUST_EVERY: Duration = Duration::from_secs(30 * 60);
+
+/// Re-trusts the CA of every device trusted here (`t3-ca-<slug>.pem`) that
+/// changed – e.g. a new CA after an update there. `true`: one changed.
+fn refresh_trust(log: fn(String)) -> bool {
+    let Ok(cfg) = Config::load() else { return false };
+    let mut changed = false;
+    for peer in &cfg.peers {
+        let Some(old) = trusted_pem(peer) else { continue };
+        // Not reachable now: next time.
+        let Ok(pem) = fetch_ca(&cfg, peer, Duration::from_secs(15)) else { continue };
+        if pem.trim() == old.trim() {
+            continue;
+        }
+        changed = true;
+        log(format!("t3 proxy: the certificate authority of {} changed – trusting the new one", peer.name));
+        match install(peer, &pem, false) {
+            Ok(notes) => {
+                for n in &notes {
+                    log(format!("t3 proxy: {}", n.text));
+                }
+                if cfg!(target_os = "macos") {
+                    crate::notify::send(
+                        &format!("T3 Code: new certificate from {}", peer.name),
+                        &format!("T3 Code's server trusts it. For its window, run: devcmd t3 proxy trust {} (macOS asks for your password)", peer.slug),
+                    );
+                }
+            }
+            Err(e) => log(format!("t3 proxy: trusting the new certificate of {}: {e:#}", peer.name)),
+        }
+    }
+    changed
+}
+
+/// After a trusted certificate changed: restarts T3 Code when allowed
+/// (`[t3] auto_restart`) and idle, else says it is needed. `true`: still to do.
+fn restart_for_trust(log: fn(String), first: bool) -> bool {
+    if crate::t3::restart_needed() != Some(true) {
+        return false;
+    }
+    let auto = Config::load().map(|c| c.t3.auto_restart).unwrap_or(false);
+    if !auto {
+        if first {
+            crate::notify::send("T3 Code needs a restart", "A trusted device's certificate changed – T3 Code reads it at start. Run: devcmd t3 restart --when-idle");
+        }
+        return false;
+    }
+    match crate::t3::restart_now(&|m| log(m)) {
+        crate::t3::Restarted::Yes => {
+            log("t3 proxy: T3 Code restarted for the new certificates".into());
+            false
+        }
+        crate::t3::Restarted::Busy => true,
+        crate::t3::Restarted::NotRunning => false,
+        crate::t3::Restarted::No(why) => {
+            log(format!("t3 proxy: T3 Code not restarted: {why}"));
+            crate::notify::send("T3 Code needs a restart", "A trusted device's certificate changed – T3 Code reads it at start.");
+            false
+        }
+    }
+}
+
+/// The service: keeps the trust in paired devices' proxies current.
+pub fn trust_loop(log: fn(String)) {
+    std::thread::spawn(move || {
+        let mut next = Instant::now() + Duration::from_secs(120);
+        let mut pending = false;
+        loop {
+            std::thread::sleep(Duration::from_secs(60));
+            if Instant::now() >= next {
+                next = Instant::now() + TRUST_EVERY;
+                if refresh_trust(log) {
+                    pending = restart_for_trust(log, true);
+                    continue;
+                }
+            }
+            if pending {
+                pending = restart_for_trust(log, false);
+            }
+        }
+    });
+}
+
+/// All trusted proxy CAs in one file, for NODE_EXTRA_CA_CERTS.
+pub fn bundle_path() -> PathBuf {
+    Config::path().with_file_name("t3-trusted.pem")
+}
+
+/// Writes [`bundle_path`] from the trusted CAs (only when it changes: its time
+/// tells whether T3 Code must restart).
 fn node_bundle() -> Result<PathBuf> {
     let dir = Config::path().parent().map(PathBuf::from).unwrap_or_default();
     let mut files: Vec<PathBuf> = fs::read_dir(&dir)?
@@ -780,8 +959,10 @@ fn node_bundle() -> Result<PathBuf> {
     for f in files {
         out.push_str(&fs::read_to_string(f)?);
     }
-    let bundle = dir.join("t3-trusted.pem");
-    fs::write(&bundle, out)?;
+    let bundle = bundle_path();
+    if fs::read_to_string(&bundle).ok().as_deref() != Some(out.as_str()) {
+        fs::write(&bundle, out)?;
+    }
     Ok(bundle)
 }
 
@@ -814,6 +995,25 @@ fn set_block(file: &std::path::Path, body: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// The user's shell: `$SHELL`, else the login shell of the account (the
+/// background service may run without `$SHELL`).
+fn login_shell() -> String {
+    if let Ok(s) = std::env::var("SHELL")
+        && !s.is_empty()
+    {
+        return s;
+    }
+    #[cfg(unix)]
+    // SAFETY: getpwuid returns a pointer into static storage or null; pw_shell is a C string.
+    unsafe {
+        let pw = libc::getpwuid(libc::getuid());
+        if !pw.is_null() && !(*pw).pw_shell.is_null() {
+            return std::ffi::CStr::from_ptr((*pw).pw_shell).to_string_lossy().into_owned();
+        }
+    }
+    String::new()
+}
+
 /// Makes T3 Code's server trust the proxies: T3 Code takes NODE_EXTRA_CA_CERTS
 /// from your login shell (`$SHELL -ilc`), so it goes into the shell's startup file.
 fn node_trust() -> Result<String> {
@@ -826,7 +1026,7 @@ fn node_trust() -> Result<String> {
         bail!("NODE_EXTRA_CA_CERTS is already set to {cur} – add the certificates from {b} to that file");
     }
     let home = dirs::home_dir().ok_or_else(|| anyhow!("no home folder"))?;
-    let shell = std::env::var("SHELL").unwrap_or_default();
+    let shell = login_shell();
     let shell = shell.rsplit('/').next().unwrap_or_default();
     let posix = format!("[ -z \"$NODE_EXTRA_CA_CERTS\" ] && export NODE_EXTRA_CA_CERTS=\"{b}\"");
     let files: Vec<(PathBuf, String)> = match shell {
