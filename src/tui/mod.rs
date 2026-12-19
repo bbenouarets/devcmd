@@ -552,6 +552,7 @@ mod flows {
             std::fs::write(base.join(f), f).unwrap();
         }
         let mut app = App::new(base.clone());
+        app.layout.sidebar = Some(crate::tui::layout::Sidebar::Hidden);
         let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
         let click = |app: &mut App, x: u16, y: u16| {
             app.on_mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: x, row: y, modifiers: KeyModifiers::NONE })
@@ -718,6 +719,7 @@ mod flows {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
         let (base, mut app) = tui_app("dockertool");
+        app.layout.sidebar = Some(crate::tui::layout::Sidebar::Hidden);
         let mut term = Terminal::new(TestBackend::new(160, 34)).unwrap();
         let draw = |term: &mut Terminal<TestBackend>, app: &mut App| {
             term.draw(|f| super::ui::draw(f, app)).unwrap();
@@ -1072,6 +1074,7 @@ mod flows {
         use ratatui::backend::TestBackend;
         use ratatui::style::Color;
         let (base, mut app) = tui_app("styles");
+        app.layout.sidebar = Some(crate::tui::layout::Sidebar::Hidden);
         let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
         let mut render = |app: &mut App, tui: crate::config::TuiConfig| {
             app.cfg.tui = tui;
@@ -1109,6 +1112,95 @@ mod flows {
 
     fn user(app: &mut App, code: KeyCode) {
         app.on_user_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    /// The sidebar: shapes by width, <C-b> / <C-w>b, the keyboard in the
+    /// tree, folding groups and Git panels, mouse.
+    #[test]
+    fn sidebar() {
+        use crate::tui::layout::Sidebar;
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        let (base, mut app) = tui_app("sidebar");
+        let draw = |app: &mut App, w: u16, h: u16| {
+            let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+            term.draw(|f| super::ui::draw(f, app)).unwrap();
+            rows(&term).join("\n")
+        };
+        let ctrl = |app: &mut App, c: char| app.on_user_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
+        let ctrl_w = |app: &mut App, c: char| {
+            app.on_user_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+            app.on_user_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        };
+        let has_hit = |app: &App, id: &str| app.hits.iter().any(|(_, h)| matches!(h, Hit::Tool(t) if *t == id));
+        app.run_action("tool.open:run");
+        // auto: the tree from 150 columns with a breadcrumb instead of the toolbar, icons from 100, nothing below.
+        let s = draw(&mut app, 200, 50);
+        assert!(s.contains("WORKSPACE") && s.contains("Workspace › ") && s.contains("« collapse") && !s.contains("/ more"), "{s}");
+        assert!(has_hit(&app, "monitor"));
+        let s = draw(&mut app, 120, 40);
+        assert!(!s.contains("WORKSPACE") && s.contains("/ more") && has_hit(&app, "monitor"), "{s}");
+        draw(&mut app, 80, 24);
+        assert!(!has_hit(&app, "monitor"));
+        // <C-b>: expanded ↔ icons; <C-w>b: … → hidden.
+        draw(&mut app, 120, 40);
+        ctrl(&mut app, 'b');
+        assert_eq!(app.layout.sidebar, Some(Sidebar::Expanded));
+        assert!(draw(&mut app, 120, 40).contains("WORKSPACE"));
+        ctrl(&mut app, 'b');
+        assert_eq!(app.layout.sidebar, Some(Sidebar::Rail));
+        ctrl_w(&mut app, 'b');
+        assert_eq!(app.layout.sidebar, Some(Sidebar::Hidden));
+        draw(&mut app, 120, 40);
+        assert!(!has_hit(&app, "monitor"));
+        // <C-w>e: the tree peeks open with the keyboard in it; j moves, ⏎ opens.
+        ctrl_w(&mut app, 'e');
+        assert!(app.sidebar.focused);
+        let s = draw(&mut app, 120, 40);
+        assert!(s.contains("WORKSPACE") && s.contains("TOOLS") && s.contains("fold group"), "{s}");
+        user(&mut app, KeyCode::Char('j'));
+        user(&mut app, KeyCode::Enter);
+        assert_eq!(app.tab, Tab::Ports);
+        assert!(!app.sidebar.focused);
+        // h goes to the group, space folds it (kept), esc leaves.
+        ctrl_w(&mut app, 'e');
+        user(&mut app, KeyCode::Char('h'));
+        user(&mut app, KeyCode::Char(' '));
+        assert_eq!(app.layout.groups, vec!["Workspace".to_string()]);
+        let s = draw(&mut app, 120, 40);
+        assert!(s.contains("▸ WORKSPACE") && !s.contains("Commands"), "{s}");
+        user(&mut app, KeyCode::Esc);
+        assert!(!app.sidebar.focused && app.tab == Tab::Ports);
+        // The mouse: a group row unfolds, a tool row opens the tool.
+        app.layout.sidebar = Some(Sidebar::Expanded);
+        draw(&mut app, 160, 40);
+        let click = |app: &mut App, r: ratatui::layout::Rect| app.on_mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: r.x + 1, row: r.y, modifiers: KeyModifiers::NONE });
+        let (g, _) = *app.hits.iter().find(|(_, h)| matches!(h, Hit::Group(0))).unwrap();
+        click(&mut app, g);
+        assert!(app.layout.groups.is_empty());
+        draw(&mut app, 160, 40);
+        let (m, _) = *app.hits.iter().rev().find(|(_, h)| matches!(h, Hit::Tool("monitor"))).unwrap();
+        click(&mut app, m);
+        assert_eq!(app.tab, Tab::Monitor);
+        // Git: the panels sit below Git in the tree; <C-w>c folds the focused panel and moves on.
+        app.run_action("tool.open:git");
+        let s = draw(&mut app, 160, 40);
+        assert!(s.contains("├ Files") && s.contains("└ Worktrees") && s.contains("Workspace › ") && s.contains("› Files"), "{s}");
+        ctrl_w(&mut app, 'c');
+        assert_eq!(app.layout.prefs("git").folded, vec!["status".to_string()]);
+        assert_eq!(app.tab, Tab::Branches);
+        let s = draw(&mut app, 160, 40);
+        assert!(s.contains("▸  1  Files") && s.contains("▾  2  Branches"), "{s}");
+        // Its chevron unfolds it again.
+        let (r, _) = *app.hits.iter().find(|(_, h)| matches!(h, Hit::Fold(Tab::Status))).unwrap();
+        click(&mut app, ratatui::layout::Rect { x: r.x.saturating_sub(1), ..r });
+        assert!(app.layout.prefs("git").folded.is_empty());
+        // Elsewhere <C-w>c only explains.
+        app.run_action("tool.open:run");
+        ctrl_w(&mut app, 'c');
+        assert!(app.layout.prefs("run").folded.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// The shared layout: breakpoints (side by side, tabs, keys column),

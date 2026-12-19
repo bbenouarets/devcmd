@@ -8,6 +8,9 @@
 //! - **breakpoints:** below `narrow` columns the panes stack; when they would
 //!   get too low the focused pane takes the body and a strip shows the other
 //!   (tabs); from `aside_min` columns an extra column lists the tool's keys;
+//! - **sidebar:** the tools as a tree, a rail of icons or nothing (sidebar.rs,
+//!   [`Sidebar`]); `auto` follows the width, `<C-b>` / `<C-w>b` change it;
+//! - **folds:** Git panels fold to their title (`<C-w>c`, [`folded`]);
 //! - **focus:** the focused pane grows by `focus_grow` percent points;
 //! - **window keys:** `<C-w><` / `<C-w>>` resize (kept per tool in the state
 //!   directory), `<C-w>=` resets, `<C-w>o` maximises the focused pane,
@@ -35,6 +38,29 @@ pub enum Stack {
     Tabs,
 }
 
+/// The sidebar with the tools (sidebar.rs): a tree, a column of icons
+/// (rail) or nothing; `auto` picks by the terminal width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sidebar {
+    Auto,
+    Expanded,
+    Rail,
+    Hidden,
+}
+
+impl Sidebar {
+    pub fn parse(s: &str) -> Option<Sidebar> {
+        Some(match s.trim() {
+            "auto" => Sidebar::Auto,
+            "expanded" | "open" | "tree" => Sidebar::Expanded,
+            "rail" | "icons" | "collapsed" => Sidebar::Rail,
+            "hidden" | "off" | "none" => Sidebar::Hidden,
+            _ => return None,
+        })
+    }
+}
+
 /// Options of one tool (`[tui.layout.tools.<id>]`, `devcmd.o.layout.tools.<id>`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ToolOpts {
@@ -57,12 +83,18 @@ pub struct Opts {
     /// The keys column from `aside_min` columns.
     pub aside: bool,
     pub aside_min: u16,
+    /// The sidebar: `auto` (expanded from `sidebar_min` columns, a rail from
+    /// `rail_min`), `expanded`, `rail` or `hidden`.
+    pub sidebar: Sidebar,
+    pub sidebar_width: u16,
+    pub sidebar_min: u16,
+    pub rail_min: u16,
     pub tools: BTreeMap<String, ToolOpts>,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { focus_grow: 10, narrow: 100, stack: Stack::Auto, tabs_below: 24, aside: true, aside_min: 190, tools: BTreeMap::new() }
+        Opts { focus_grow: 10, narrow: 100, stack: Stack::Auto, tabs_below: 24, aside: true, aside_min: 170, sidebar: Sidebar::Auto, sidebar_width: 26, sidebar_min: 150, rail_min: 100, tools: BTreeMap::new() }
     }
 }
 
@@ -98,6 +130,13 @@ impl Opts {
                 "tabs_below" => o.tabs_below = num(k, v, 0, 1000, &mut warnings).unwrap_or(o.tabs_below),
                 "aside" => o.aside = flag(k, v, &mut warnings).unwrap_or(o.aside),
                 "aside_min" => o.aside_min = num(k, v, 0, 2000, &mut warnings).unwrap_or(o.aside_min),
+                "sidebar" => match Sidebar::parse(v) {
+                    Some(m) => o.sidebar = m,
+                    None => warnings.push(format!("layout.sidebar = \"{v}\" (auto, expanded, rail, hidden)")),
+                },
+                "sidebar_width" => o.sidebar_width = num(k, v, 16, 60, &mut warnings).unwrap_or(o.sidebar_width),
+                "sidebar_min" => o.sidebar_min = num(k, v, 0, 2000, &mut warnings).unwrap_or(o.sidebar_min),
+                "rail_min" => o.rail_min = num(k, v, 0, 2000, &mut warnings).unwrap_or(o.rail_min),
                 "stack" => match v.trim() {
                     "auto" => o.stack = Stack::Auto,
                     "split" => o.stack = Stack::Split,
@@ -106,7 +145,7 @@ impl Opts {
                 },
                 _ => {
                     let Some((tool, opt)) = k.strip_prefix("tools.").and_then(|r| r.split_once('.')) else {
-                        warnings.push(format!("unknown layout option \"{k}\" (focus_grow, narrow, stack, tabs_below, aside, aside_min, tools.<id>.ratio, tools.<id>.aside)"));
+                        warnings.push(format!("unknown layout option \"{k}\" (focus_grow, narrow, stack, tabs_below, aside, aside_min, sidebar, sidebar_width, sidebar_min, rail_min, tools.<id>.ratio, tools.<id>.aside)"));
                         continue;
                     };
                     let t = o.tools.entry(tool.to_string()).or_default();
@@ -154,6 +193,9 @@ pub struct Prefs {
     pub ratio: Option<u16>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub maximized: bool,
+    /// Folded panels (Git: `stash`, `worktrees` …): only their title shows.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub folded: Vec<String>,
 }
 
 /// Window state of the TUI: options, per-tool preferences, zen.
@@ -163,6 +205,12 @@ pub struct State {
     pub tools: BTreeMap<String, Prefs>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub zen: bool,
+    /// The sidebar as the user set it (`<C-b>`, `<C-w>b`); None: the option.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sidebar: Option<Sidebar>,
+    /// Sidebar groups folded or unfolded against their default.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
     #[serde(skip)]
     pub opts: Opts,
     /// Where the preferences are kept (None: nowhere, tests).
@@ -183,7 +231,83 @@ impl State {
         let kept = State::load(file);
         self.tools = kept.tools;
         self.zen = kept.zen;
+        self.sidebar = kept.sidebar;
+        self.groups = kept.groups;
         self.file = kept.file;
+    }
+
+    /// The sidebar in a terminal `width` columns wide (never `Auto`);
+    /// `peek`: shown expanded for the keyboard focus.
+    pub fn sidebar_at(&self, width: u16, peek: bool) -> Sidebar {
+        if self.zen && !peek {
+            return Sidebar::Hidden;
+        }
+        let o = &self.opts;
+        let want = if peek { Sidebar::Expanded } else { self.sidebar.unwrap_or(o.sidebar) };
+        let m = match want {
+            Sidebar::Auto if width >= o.sidebar_min => Sidebar::Expanded,
+            Sidebar::Auto if width >= o.rail_min => Sidebar::Rail,
+            Sidebar::Auto => Sidebar::Hidden,
+            m => m,
+        };
+        // Leave the tool room: a rail below the tree's width plus 50 columns, nothing below 40.
+        match m {
+            Sidebar::Expanded if width < o.sidebar_width + 50 => if width >= 40 { Sidebar::Rail } else { Sidebar::Hidden },
+            Sidebar::Rail if width < 40 => Sidebar::Hidden,
+            m => m,
+        }
+    }
+
+    /// Width of the sidebar (with its border) in this mode.
+    pub fn sidebar_width(&self, m: Sidebar) -> u16 {
+        match m {
+            Sidebar::Expanded => self.opts.sidebar_width,
+            Sidebar::Rail => RAIL_W,
+            _ => 0,
+        }
+    }
+
+    /// Sets the sidebar and keeps it; returns a line for a notice.
+    pub fn set_sidebar(&mut self, m: Sidebar) -> String {
+        self.sidebar = Some(m);
+        if self.zen && m != Sidebar::Hidden {
+            self.zen = false;
+        }
+        self.save();
+        match m {
+            Sidebar::Expanded => "sidebar expanded – <C-b> collapses it".into(),
+            Sidebar::Rail => "sidebar collapsed to icons – <C-b> expands it".into(),
+            Sidebar::Hidden => "sidebar hidden – <C-b> shows it".into(),
+            Sidebar::Auto => "sidebar follows the terminal width".into(),
+        }
+    }
+
+    /// Whether a sidebar group is folded (`default`: folded unless toggled).
+    pub fn group_folded(&self, name: &str, default: bool) -> bool {
+        default != self.groups.iter().any(|g| g == name)
+    }
+
+    pub fn toggle_group(&mut self, name: &str) {
+        if let Some(i) = self.groups.iter().position(|g| g == name) {
+            self.groups.remove(i);
+        } else {
+            self.groups.push(name.to_string());
+        }
+        self.save();
+    }
+
+    /// Folds or unfolds a panel of `tool`; returns whether it is folded now.
+    pub fn toggle_fold(&mut self, tool: &str, panel: &str) -> bool {
+        let mut on = false;
+        self.update(tool, |p| {
+            if let Some(i) = p.folded.iter().position(|f| f == panel) {
+                p.folded.remove(i);
+            } else {
+                p.folded.push(panel.to_string());
+                on = true;
+            }
+        });
+        on
     }
 
     fn save(&self) {
@@ -365,6 +489,14 @@ pub fn columns(area: Rect, default_pct: u16) -> Option<(Rect, Rect)> {
     }
 }
 
+/// Width of the sidebar as a column of icons (with its border).
+pub const RAIL_W: u16 = 5;
+
+/// Whether a panel of the current tool is folded (Git: `stash` …).
+pub fn folded(panel: &str) -> bool {
+    CTX.with(|c| c.borrow().prefs.folded.iter().any(|f| f == panel))
+}
+
 /// Width of the keys column on very wide terminals.
 pub const ASIDE_W: u16 = 34;
 
@@ -397,6 +529,14 @@ pub enum Win {
     Equal,
     Only,
     Zen,
+    /// The sidebar: expanded ↔ icons (`<C-b>`).
+    Sidebar,
+    /// The sidebar: expanded → icons → hidden (`<C-w>b`).
+    SidebarCycle,
+    /// The keyboard into the sidebar (`<C-w>e`).
+    Explorer,
+    /// Fold / unfold the focused panel (`<C-w>c`).
+    Fold,
 }
 
 impl Win {
@@ -413,6 +553,10 @@ impl Win {
             "equal" => Win::Equal,
             "only" => Win::Only,
             "zen" => Win::Zen,
+            "sidebar" => Win::Sidebar,
+            "sidebar_cycle" => Win::SidebarCycle,
+            "explorer" => Win::Explorer,
+            "fold" => Win::Fold,
             _ => return None,
         })
     }
@@ -436,6 +580,8 @@ pub fn resize(state: &mut State, tool: &str, default: u16, detail_focused: bool,
         }
         Win::Equal => {
             state.update(tool, |p| *p = Prefs::default());
+            state.sidebar = None;
+            state.save();
             "layout reset".into()
         }
         Win::Only => {
@@ -504,10 +650,30 @@ mod tests {
         opts.tools.insert("t".into(), ToolOpts { ratio: Some(30), aside: None });
         ctx(false, Prefs::default(), opts.clone());
         assert_eq!(ratio(50), 30);
-        ctx(false, Prefs { ratio: Some(70), maximized: false }, opts);
+        ctx(false, Prefs { ratio: Some(70), ..Default::default() }, opts);
         assert_eq!(ratio(50), 70);
         ctx(false, Prefs::default(), Opts::default());
         assert_eq!(ratio(50), 50);
+    }
+
+    #[test]
+    fn sidebar_shapes() {
+        let mut st = State::default();
+        assert_eq!([200, 120, 80].map(|w| st.sidebar_at(w, false)), [Sidebar::Expanded, Sidebar::Rail, Sidebar::Hidden]);
+        // Peeking (keyboard in the tree) shows it expanded where it fits, icons otherwise.
+        assert_eq!(st.sidebar_at(80, true), Sidebar::Expanded);
+        assert_eq!(st.sidebar_at(60, true), Sidebar::Rail);
+        st.set_sidebar(Sidebar::Expanded);
+        assert_eq!(st.sidebar_at(100, false), Sidebar::Expanded);
+        st.zen = true;
+        assert_eq!(st.sidebar_at(200, false), Sidebar::Hidden);
+        assert_eq!(st.sidebar_width(Sidebar::Rail), RAIL_W);
+        // Groups toggle against their default; <C-w>= returns to auto.
+        assert!(st.group_folded("More", true) && !st.group_folded("System", false));
+        st.toggle_group("More");
+        assert!(!st.group_folded("More", true));
+        resize(&mut st, "git", 40, false, Win::Equal);
+        assert_eq!(st.sidebar, None);
     }
 
     #[test]
@@ -550,12 +716,13 @@ mod tests {
     #[test]
     fn options() {
         let mut m = BTreeMap::new();
-        for (k, v) in [("focus_grow", "0"), ("stack", "tabs"), ("aside", "false"), ("tools.git.ratio", "45"), ("tools.run.aside", "true"), ("narrow", "x"), ("bogus", "1"), ("tools.git.size", "1")] {
+        for (k, v) in [("focus_grow", "0"), ("stack", "tabs"), ("aside", "false"), ("tools.git.ratio", "45"), ("tools.run.aside", "true"), ("narrow", "x"), ("bogus", "1"), ("tools.git.size", "1"), ("sidebar", "rail"), ("sidebar_width", "30"), ("rail_min", "3")] {
             m.insert(k.to_string(), v.to_string());
         }
         let (o, w) = Opts::parse(&m);
         assert_eq!((o.focus_grow, o.stack, o.aside, o.narrow), (0, Stack::Tabs, false, 100));
         assert_eq!(o.tools["git"].ratio, Some(45));
+        assert_eq!((o.sidebar, o.sidebar_width, o.rail_min), (Sidebar::Rail, 30, 3));
         assert_eq!(o.tools["run"].aside, Some(true));
         assert_eq!(w.len(), 3, "{w:?}");
         let t: BTreeMap<String, toml::Value> = toml::from_str("ratio = 3\n[tools.git]\nratio = 40\naside = false\n").unwrap();

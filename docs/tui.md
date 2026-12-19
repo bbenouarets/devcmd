@@ -61,7 +61,9 @@ Open sync conflicts are shown in the top right of every tab (`▲ 2 sync conflic
 
 ## Screen and layout
 
-From top to bottom: the **tabline** (logo, pinned tools, the temporary slot, `/ more`), the tool, the **statusline** and the **key hints**.
+From top to bottom: the **tabline** (logo, pinned tools, the temporary slot, `/ more`), the **sidebar** at the left with the tool next to it, the **statusline** and the **key hints**.
+
+- **Sidebar** (like a file tree in Neovim): every tool by group – Workspace, Devices, T3 Code, System, Customize and More (pickers and tools of init.lua, folded) – with badges (changed files, running processes, sync conflicts) or the leader key, and Git's five panels below Git while it is open. Three shapes: **expanded** (the tree; the tabline then shows where you are, `Workspace › ± Git › Files`), **icons** (a narrow rail) and **hidden**. `auto` picks by width: the tree from 150 columns, icons from 100, nothing below. A click on a tool opens it, on a group folds it, `« collapse` at the bottom folds the tree to icons.
 
 - **Statusline** (like lualine, drawn in the `statusline` style): the mode (`NORMAL`, `INSERT`, `COMMAND`, `PENDING` …) and the tool with its panel (`GIT FILES`, `› DETAIL` when the right pane has the focus, `⤢` when it is maximised); then the repository and branch with ahead/behind or `✓`, the number of changed files and running jobs; on the right sync conflicts (click → Sync), the port while devcmd serves, unread notifications (click → `N`), the device name and the time.
 - **Key hints:** the tool's most important keys; `? help` and `^c quit` at the right.
@@ -76,7 +78,7 @@ Tools with a list and a detail (or Git's panel column and diff) share one layout
 | --- | --- |
 | from 100 columns | side by side; the focused pane grows a little (`focus_grow`) |
 | below 100 columns | stacked; when the panes would get lower than 24 rows, one pane at a time with a strip (`list` · `detail`) – `tab` switches |
-| from 190 columns | a **Keys** column at the right lists the tool's keys and the window keys |
+| from 170 columns of body | a **Keys** column at the right lists the tool's keys and the window keys |
 
 ### Window keys
 
@@ -87,9 +89,13 @@ Tools with a list and a detail (or Git's panel column and diff) share one layout
 | `<C-w>>` / `<C-w>+`, `<C-w><` / `<C-w>-` | the focused pane 5 % larger / smaller |
 | `<C-w>=` | the tool's default sizes |
 | `<C-w>o` | maximise the focused pane (again: back) |
-| `<C-w>z` | zen: hide tabline, statusline and hints (again: back) |
+| `<C-w>z` | zen: hide tabline, sidebar, statusline and hints (again: back) |
+| `<C-b>` | sidebar: tree ↔ icons |
+| `<C-w>b` | sidebar: tree → icons → hidden |
+| `<C-w>e` | the keyboard into the sidebar (shown as a tree while it has the focus; mode `TOOLS`): `j`/`k` move, `⏎`/`l` open, `space` folds a group, `h` goes to the group, `esc` back |
+| `<C-w>c` | Git: fold the focused panel to its title (focus moves to the next one; again on it: unfold); the `▾`/`▸` in a panel's title does the same |
 
-Sizes and maximised panes are kept per tool in `<state dir>/devcmd/layout.json` (`~/.local/state/devcmd/`). The actions are `win.left`, `win.right`, `win.up`, `win.down`, `win.next`, `win.grow`, `win.shrink`, `win.equal`, `win.only`, `win.zen` – map them like any other ([Keymaps](#keymaps)).
+Sizes, maximised panes, folded panels and groups and the sidebar shape are kept in `<state dir>/devcmd/layout.json` (`~/.local/state/devcmd/`); `<C-w>=` resets the tool and returns the sidebar to the option. The actions are `win.left`, `win.right`, `win.up`, `win.down`, `win.next`, `win.grow`, `win.shrink`, `win.equal`, `win.only`, `win.zen`, `win.sidebar`, `win.sidebar_cycle`, `win.explorer`, `win.fold` – map them like any other ([Keymaps](#keymaps)).
 
 ```toml
 [tui.layout]
@@ -98,7 +104,11 @@ narrow = 100         # below this many columns panes stack
 stack = "auto"       # auto · split (always stacked) · tabs (always one pane)
 tabs_below = 24      # auto: one pane at a time below this many rows
 aside = true         # the Keys column on very wide terminals
-aside_min = 190      # … from this many columns
+aside_min = 170      # … from this many columns of body
+sidebar = "auto"     # auto · expanded · rail (icons) · hidden
+sidebar_width = 26   # columns of the tree
+sidebar_min = 150    # auto: the tree from this many columns …
+rail_min = 100       # … icons from this many, nothing below
 
 [tui.layout.tools.git]
 ratio = 40           # share of the list / panel column in percent

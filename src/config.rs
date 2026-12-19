@@ -405,7 +405,8 @@ pub struct TuiConfig {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub t3_send: String,
     /// How tools share the body: `focus_grow`, `narrow`, `stack`, `tabs_below`,
-    /// `aside`, `aside_min` and `[tui.layout.tools.<id>]` with `ratio` and
+    /// `aside`, `aside_min`, the sidebar (`sidebar`, `sidebar_width`,
+    /// `sidebar_min`, `rail_min`) and `[tui.layout.tools.<id>]` with `ratio` and
     /// `aside` (docs/tui.md#layout).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub layout: BTreeMap<String, toml::Value>,

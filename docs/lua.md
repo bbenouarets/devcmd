@@ -110,7 +110,7 @@ Everything lives in the global `devcmd`.
 | Function | |
 | --- | --- |
 | `devcmd.g.mapleader` | leader key (vim notation, default `" "`) |
-| `devcmd.o.<option>` | `timeoutlen`, `whichkey_delay` (ms), `theme`, `border`, `statusline`, `icons`, `transparent`, `density`, `cursorline`, `toolbar` (list of tool ids), `startscreen` (boolean), `colors` (table like `[tui.colors]`), `layout` (table like [`[tui.layout]`](tui.md#window-keys): `focus_grow`, `narrow`, `stack`, `tabs_below`, `aside`, `aside_min`, `tools = { git = { ratio = 40 } }`), `plugins_autocheck` (look for plugin updates at startup); the `[tui]` value is the default, init.lua wins; unknown names are an error |
+| `devcmd.o.<option>` | `timeoutlen`, `whichkey_delay` (ms), `theme`, `border`, `statusline`, `icons`, `transparent`, `density`, `cursorline`, `toolbar` (list of tool ids), `startscreen` (boolean), `colors` (table like `[tui.colors]`), `layout` (table like [`[tui.layout]`](tui.md#window-keys): `focus_grow`, `narrow`, `stack`, `tabs_below`, `aside`, `aside_min`, `sidebar` (`auto`, `expanded`, `rail`, `hidden`), `sidebar_width`, `sidebar_min`, `rail_min`, `tools = { git = { ratio = 40 } }`), `plugins_autocheck` (look for plugin updates at startup); the `[tui]` value is the default, init.lua wins; unknown names are an error |
 | `devcmd.keymap.set(mode, lhs, rhs, opts)` | `mode`: a name (`"n"` = `"normal"`) or a list; `rhs`: an action / user command name or a function (gets the context table); `opts.desc` for help and which-key |
 | `devcmd.keymap.del(mode, lhs)` | removes a mapping (also a built-in one) |
 | `devcmd.keymap.group(mode, lhs, name)` | names a prefix in the which-key popup (`"+git"`) |

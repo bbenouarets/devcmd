@@ -143,6 +143,10 @@ pub static GLOBAL_DEFS: &[Def] = &[
     d("<C-w>=", "win.equal", "reset the layout of this tool", ""),
     d("<C-w>o", "win.only", "maximise / restore the focused pane", ""),
     d("<C-w>z", "win.zen", "zen: hide the bars", ""),
+    d("<C-b>", "win.sidebar", "sidebar: expanded / icons", ""),
+    d("<C-w>b", "win.sidebar_cycle", "sidebar: expanded → icons → hidden", ""),
+    d("<C-w>e", "win.explorer", "keyboard into the sidebar and back", ""),
+    d("<C-w>c", "win.fold", "fold / unfold the Git panel", ""),
     // Leader: tools and git.
     d("<leader><leader>", "launcher", "tool launcher", ""),
     d("<leader>n", "notifications", "notification center", ""),

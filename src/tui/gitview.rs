@@ -84,6 +84,23 @@ pub fn switch(app: &mut App, tab: Tab) {
     app.set_tab(tab);
 }
 
+/// Folds or unfolds a panel (`<C-w>c`, the chevron of its title): a folded
+/// panel shows only its title until it is focused. Folding the focused panel
+/// moves on to the next open one.
+pub fn fold(app: &mut App, tab: Tab) {
+    let Some((mode, title)) = panel(tab) else { return };
+    let on = app.layout.toggle_fold("git", mode);
+    if on && app.tab == tab {
+        let i = PANELS.iter().position(|p| p.2 == tab).unwrap_or(0);
+        let next = (1..PANELS.len()).map(|k| PANELS[(i + k) % PANELS.len()]).find(|p| !app.layout.prefs("git").folded.iter().any(|f| f == p.0));
+        if let Some(p) = next {
+            switch(app, p.2);
+        }
+    }
+    let key = app.action_keys("win.fold").unwrap_or_else(|| "<C-w>c".into());
+    app.toast(Level::Info, if on { format!("{title} folded – {key} on it unfolds") } else { format!("{title} unfolded") });
+}
+
 /// The next (`1`) or previous (`-1`) panel (`<C-w>j` / `<C-w>k`).
 pub fn cycle(app: &mut App, by: isize) {
     let n = PANELS.len() as isize;
@@ -495,11 +512,11 @@ fn list_id(tab: Tab) -> ListId {
 }
 
 /// Heights of the stacked panels in `h` rows: the focused one takes the rest.
-pub fn heights(h: u16, chrome: u16, lens: &[usize; 5], focused: usize) -> [u16; 5] {
+pub fn heights(h: u16, chrome: u16, lens: &[usize; 5], focused: usize, folded: &[bool; 5]) -> [u16; 5] {
     const CAP: [u16; 5] = [8, 6, 8, 4, 4];
     let mut out = [0u16; 5];
     for (i, len) in lens.iter().enumerate() {
-        out[i] = (*len as u16 + chrome).clamp(chrome + 1, CAP[i] + chrome);
+        out[i] = if folded[i] && i != focused { 1 } else { (*len as u16 + chrome).clamp(chrome + 1, CAP[i] + chrome) };
     }
     let want_focus = chrome + 4;
     let others = |o: &[u16; 5]| o.iter().enumerate().filter(|(i, _)| *i != focused).map(|(_, v)| *v).sum::<u16>();
@@ -509,7 +526,7 @@ pub fn heights(h: u16, chrome: u16, lens: &[usize; 5], focused: usize) -> [u16; 
             break;
         }
         for (i, v) in out.iter_mut().enumerate() {
-            if i != focused {
+            if i != focused && !folded[i] {
                 *v = (*v).min(floor);
             }
         }
@@ -531,28 +548,35 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
     let probe = ui::pane_block("", false).inner(Rect::new(0, 0, 20, 20));
     let chrome = 20 - probe.height;
     let lens: [usize; 5] = std::array::from_fn(|i| list_len(app, PANELS[i].2));
-    let hs = heights(left.height, chrome, &lens, focus);
+    let folded: [bool; 5] = std::array::from_fn(|i| crate::tui::layout::folded(PANELS[i].0));
+    let hs = heights(left.height, chrome, &lens, focus, &folded);
     let areas = Layout::vertical(hs.map(Constraint::Length)).split(left);
     for (i, (_, title, tab)) in PANELS.iter().enumerate() {
-        draw_panel(f, app, areas[i], i, title, *tab);
+        draw_panel(f, app, areas[i], i, title, *tab, folded[i]);
     }
     if !right.is_empty() {
         ui::draw_detail(f, app, right);
     }
 }
 
-fn draw_panel(f: &mut Frame, app: &mut App, area: Rect, i: usize, title: &str, tab: Tab) {
+fn draw_panel(f: &mut Frame, app: &mut App, area: Rect, i: usize, title: &str, tab: Tab, folded: bool) {
     if area.height == 0 {
         return;
     }
     let active = app.tab == tab;
     let focused = active && app.focus == Focus::List;
     let (items, extra, empty) = items(app, tab);
-    let line = Line::from(vec![Span::styled(format!(" {} ", i + 1), if active { th::pill(ACCENT) } else { Style::new().fg(OVERLAY) }), Span::styled(format!(" {title} "), th::title(active))]);
+    let chevron = if folded { th::icon("\u{f105}", "▸", "+") } else { th::icon("\u{f107}", "▾", "-") };
+    let line = Line::from(vec![
+        Span::styled(format!("{chevron} "), Style::new().fg(if folded { th::SUBTLE } else { OVERLAY })),
+        Span::styled(format!(" {} ", i + 1), if active { th::pill(ACCENT) } else { Style::new().fg(OVERLAY) }),
+        Span::styled(format!(" {title} "), if folded && !active { Style::new().fg(th::SUBTLE).add_modifier(Modifier::ITALIC) } else { th::title(active) }),
+    ]);
     let right = Line::from(Span::styled(format!(" {extra} "), Style::new().fg(if active { th::SUBTLE } else { OVERLAY })));
     let block = ui::pane_block(ui::Title { left: line, right: Some(right) }.fit(area.width), focused || active);
-    // The title switches to the panel (also when the list is empty).
+    // The title switches to the panel (also when the list is empty), its chevron folds it.
     app.hits.push((Rect::new(area.x, area.y, area.width, 1), Hit::Key(KeyCode::Char((b'1' + i as u8) as char), KeyModifiers::NONE)));
+    app.hits.push((Rect::new(area.x + 1, area.y, 2, 1).intersection(area), Hit::Fold(tab)));
     if area.height <= 2 && block.inner(area).height == 0 {
         f.render_widget(block, area);
         return;
@@ -637,13 +661,17 @@ mod tests {
     #[test]
     fn panel_heights() {
         // Plenty of room: the others get their content (capped), the focused panel the rest.
-        let h = heights(40, 2, &[3, 2, 100, 0, 1], 2);
+        let open = [false; 5];
+        let h = heights(40, 2, &[3, 2, 100, 0, 1], 2, &open);
         assert_eq!(h, [5, 4, 40 - 5 - 4 - 3 - 3, 3, 3]);
         // Little room: the others shrink to one row, then to their frame.
-        let h = heights(20, 2, &[10, 10, 10, 10, 10], 0);
+        let h = heights(20, 2, &[10, 10, 10, 10, 10], 0, &open);
         assert_eq!(h, [8, 3, 3, 3, 3]);
-        let h = heights(12, 2, &[10, 10, 10, 10, 10], 4);
+        let h = heights(12, 2, &[10, 10, 10, 10, 10], 4, &open);
         assert_eq!(h, [2, 2, 2, 2, 4]);
         assert_eq!(h.iter().sum::<u16>(), 12);
+        // Folded panels keep their title row; the focused one shows even when folded.
+        let h = heights(40, 2, &[3, 2, 100, 5, 1], 2, &[false, false, true, true, true]);
+        assert_eq!(h, [5, 4, 40 - 5 - 4 - 1 - 1, 1, 1]);
     }
 }

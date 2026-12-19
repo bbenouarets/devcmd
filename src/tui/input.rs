@@ -81,6 +81,10 @@ impl App {
             return;
         }
         let key = Key::of(ev);
+        // The sidebar tree has the keyboard (<C-w>e): its keys first.
+        if self.seq.is_empty() && self.sidebar.focused && !self.key_chain().1 && sidebar::key(self, ev) {
+            return;
+        }
         // Start screen: its buttons win over other mappings.
         if self.seq.is_empty() && self.tab == Tab::Start && !self.key_chain().1 && start::capture(self, ev) {
             return;
@@ -267,6 +271,9 @@ impl App {
     /// A clicked hint: runs the tool action behind its key (also keys the
     /// global ones would catch, like `j`), else the key as the handlers know it.
     pub fn press_hint(&mut self, code: KeyCode, mods: KeyModifiers) {
+        if self.sidebar.focused && sidebar::key(self, crate::tui::keys::event(code, mods)) {
+            return;
+        }
         let (chain, _) = self.key_chain();
         let tool_action = chain.iter().find_map(|m| TOOL_DEFS.iter().filter(|d| d.mode == m).find(|d| keymap::parse_seq(d.key, &[]).is_ok_and(|s| s == [Key::new(code, mods)])));
         match tool_action {

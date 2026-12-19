@@ -20,17 +20,30 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     app.list_areas.clear();
     super::layout::begin(app.tab.tool().id, app.focus == Focus::Detail, &app.layout);
     let screen = f.area();
-    let body = if app.layout.zen {
+    app.sidebar.width = screen.width;
+    // The sidebar (sidebar.rs): expanded while the keyboard is in it.
+    let shape = app.layout.sidebar_at(screen.width, app.sidebar.focused);
+    let sw = app.layout.sidebar_width(shape).min(screen.width);
+    let body = if app.layout.zen && !app.sidebar.focused {
         // Zen: the tool alone, no bars.
         screen
+    } else if app.layout.zen {
+        let side = Rect { width: sw, ..screen };
+        super::app::sidebar::draw(f, app, side, shape);
+        Rect { x: screen.x + sw, width: screen.width - sw, ..screen }
     } else {
         // Comfortable: blank rows around the body.
         let gap = if theme::look().compact() { 0 } else { 1 };
         let [tabline, _rule, _gap, body, _gap2, status, hints] =
             Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Length(gap), Constraint::Min(3), Constraint::Length(gap), Constraint::Length(1), Constraint::Length(1)]).areas(screen);
-        draw_tabline(f, app, tabline);
+        draw_tabline(f, app, tabline, shape == super::layout::Sidebar::Expanded);
         draw_statusline(f, app, status);
         draw_hints(f, app, hints);
+        let middle = Rect { y: _rule.y + 1, height: status.y.saturating_sub(_rule.y + 1), ..screen };
+        if sw > 0 {
+            super::app::sidebar::draw(f, app, Rect { width: sw, ..middle }, shape);
+        }
+        let body = Rect { x: body.x + sw, width: body.width.saturating_sub(sw), ..body };
         body.inner(ratatui::layout::Margin { horizontal: gap, vertical: 0 })
     };
     let (body, aside) = super::layout::aside(body);
@@ -121,7 +134,7 @@ fn draw_aside(f: &mut Frame, app: &mut App, area: Rect) {
         y += 1;
     }
     // The window keys, always.
-    let win = [("^w < >", "pane size"), ("^w =", "reset layout"), ("^w o", "maximise pane"), ("^w z", "zen"), ("^w hjkl", "move focus")];
+    let win = [("^w < >", "pane size"), ("^w =", "reset layout"), ("^w o", "maximise pane"), ("^w z", "zen"), ("^w hjkl", "move focus"), ("^b", "sidebar"), ("^w e", "into the sidebar"), ("^w c", "fold panel")];
     if y + 2 + win.len() as u16 <= inner.bottom() {
         y += 1;
         f.render_widget(Paragraph::new(theme::section("window", None, MAUVE)), Rect::new(inner.x, y, inner.width, 1));
@@ -188,13 +201,25 @@ pub(super) fn draw_builtin(f: &mut Frame, app: &mut App, body: Rect) {
 // ---------------------------------------------------------------- chrome
 
 /// The top bar: the devcmd segment, then the toolbar (like a tabline).
-fn draw_tabline(f: &mut Frame, app: &mut App, area: Rect) {
+fn draw_tabline(f: &mut Frame, app: &mut App, area: Rect, breadcrumb: bool) {
     f.buffer_mut().set_style(area, Style::new().bg(MANTLE));
     let logo = theme::bar_segments(&[(format!("{}devcmd", icon("\u{f489} ", "◆ ", "")), ACCENT)], false);
     let w: u16 = logo.iter().map(|s| s.width() as u16).sum();
     f.render_widget(Paragraph::new(Line::from(logo)), area);
     let rest = Rect { x: area.x + w, width: area.width.saturating_sub(w), ..area };
-    draw_toolbar(f, app, rest);
+    if !breadcrumb {
+        return draw_toolbar(f, app, rest);
+    }
+    // Next to the expanded sidebar: where you are, and the launcher.
+    let line = super::app::sidebar::breadcrumb(app, rest);
+    f.render_widget(Paragraph::new(line), rest);
+    let more = format!(" / {} ", icon("\u{f002} tools", "tools", "tools"));
+    let mw = more.chars().count() as u16;
+    let mr = Rect::new(area.right().saturating_sub(mw + 1), area.y, mw, 1);
+    f.render_widget(Paragraph::new(Line::from(Span::styled(more, Style::new().fg(SUBTLE)))), mr);
+    app.hits.push((mr, Hit::Key(KeyCode::Char('/'), KeyModifiers::NONE)));
+    let rule = Rect::new(f.area().x, area.y + 1, f.area().width, 1).intersection(f.area());
+    f.render_widget(Paragraph::new(Line::styled("─".repeat(rule.width as usize), Style::new().fg(BORDER))), rule);
 }
 
 /// The mode word of the statusline (like Neovim's NORMAL / INSERT) and its colour.
@@ -202,6 +227,7 @@ fn mode_word(app: &App) -> (&'static str, ratatui::style::Color) {
     let (chain, overlay) = app.key_chain();
     match chain.first().map(String::as_str) {
         _ if !app.seq.is_empty() => ("PENDING", YELLOW),
+        _ if app.sidebar.focused && !overlay => ("TOOLS", MAUVE),
         Some("palette" | "launcher") if overlay => ("COMMAND", PEACH),
         Some("help") if overlay => ("HELP", MAUVE),
         Some("picker") if overlay => ("THEMES", MAUVE),
@@ -356,12 +382,7 @@ fn draw_toolbar(f: &mut Frame, app: &mut App, area: Rect) {
             x += 1;
         }
         let tab = tool.tab();
-        let badge = match tab {
-            Some(Tab::Status) if !app.status.files.is_empty() => format!(" {}", app.status.files.len()),
-            Some(Tab::Sync) if !app.conflicts.is_empty() => format!(" {}", app.conflicts.len()),
-            Some(Tab::Run) if app.procs.iter().any(|p| p.running()) => format!(" {}", app.procs.iter().filter(|p| p.running()).count()),
-            _ => String::new(),
-        };
+        let badge = super::app::sidebar::badge(app, tool).map(|(n, _)| format!(" {n}")).unwrap_or_default();
         let active = tool.id == app.tab.tool().id;
         let temporary = i >= pinned;
         let title = if keys_only && !active { tool.glyph().to_string() } else { label(tool) };

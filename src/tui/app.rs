@@ -57,6 +57,8 @@ pub(super) mod start;
 pub(super) mod plugins;
 #[path = "t3chat.rs"]
 pub(super) mod t3chat;
+#[path = "sidebar.rs"]
+pub(super) mod sidebar;
 // Keymap engine glue and init.lua.
 #[path = "input.rs"]
 mod input;
@@ -162,6 +164,12 @@ pub enum Hit {
     Start(usize),
     /// The list (false) or detail (true) in the pane strip of narrow terminals.
     Pane(bool),
+    /// A group of the sidebar (folds it).
+    Group(usize),
+    /// Runs an action (`win.sidebar` …).
+    Action(&'static str),
+    /// Folds or unfolds a Git panel.
+    Fold(Tab),
 }
 
 #[derive(Debug, Default)]
@@ -631,6 +639,7 @@ pub struct App {
     git_running: usize,
     /// Window layout: options, per-tool sizes, zen (layout.rs).
     pub layout: super::layout::State,
+    pub sidebar: sidebar::Nav,
 }
 
 impl App {
@@ -770,6 +779,7 @@ impl App {
             git_applied: [0; 5],
             git_running: 0,
             layout: Default::default(),
+            sidebar: Default::default(),
         };
         app.apply_tui_config();
         app.refresh_all();
@@ -1767,6 +1777,23 @@ impl App {
             Win::Down if stacked => self.focus = Focus::Detail,
             Win::Up if stacked => self.focus = Focus::List,
             Win::Down | Win::Up => {}
+            Win::Sidebar | Win::SidebarCycle => {
+                use super::layout::Sidebar;
+                let cur = self.layout.sidebar_at(self.sidebar.width, false);
+                let next = match (w, cur) {
+                    (Win::Sidebar, Sidebar::Expanded) => Sidebar::Rail,
+                    (Win::Sidebar, _) => Sidebar::Expanded,
+                    (_, Sidebar::Expanded) => Sidebar::Rail,
+                    (_, Sidebar::Rail) => Sidebar::Hidden,
+                    _ => Sidebar::Expanded,
+                };
+                self.sidebar.focused = false;
+                let msg = self.layout.set_sidebar(next);
+                self.toast(Level::Info, msg);
+            }
+            Win::Explorer => sidebar::focus(self, !self.sidebar.focused),
+            Win::Fold if git => gitview::fold(self, self.tab),
+            Win::Fold => self.toast(Level::Info, "Only the Git panels fold – <C-w>o maximises a pane"),
             _ => {
                 let tool = self.tab.tool().id;
                 let Some(default) = super::layout::last_split().or((w == Win::Zen).then_some(50)) else {
@@ -3279,10 +3306,14 @@ impl App {
                     _ if self.modal.is_some() => {}
                     Hit::Tab(t) => self.set_tab(t),
                     Hit::Tool(id) => {
+                        self.sidebar.focused = false;
                         if let Some(t) = super::tools::find(id) {
                             self.open_tool(t)
                         }
                     }
+                    Hit::Group(i) => sidebar::toggle_group(self, i),
+                    Hit::Action(a) => self.run_action(a),
+                    Hit::Fold(tab) => gitview::fold(self, tab),
                     Hit::Detail => self.focus = Focus::Detail,
                     Hit::Pane(detail) => self.focus = if detail { Focus::Detail } else { Focus::List },
                     Hit::Start(i) => start::click(self, i, double),
@@ -3341,6 +3372,9 @@ impl App {
     // ------------------------------------------------------------ hints
 
     pub fn hints(&self) -> Vec<Hint> {
+        if self.sidebar.focused && !self.key_chain().1 {
+            return sidebar::hints();
+        }
         if let Some(h) = super::gitx::hints(self) {
             return h;
         }
