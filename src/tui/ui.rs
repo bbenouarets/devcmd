@@ -103,11 +103,13 @@ fn draw_aside(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(block, area);
     let mut y = inner.y;
     let key_w = 9usize;
-    for h in app.hints() {
+    let hints = app.hints();
+    let keys = app.hint_keys(&hints);
+    for (h, key) in hints.into_iter().zip(keys) {
         if y >= inner.bottom() {
             break;
         }
-        let Some(key) = app.hint_key(&h) else { continue };
+        let Some(key) = key else { continue };
         let line = Line::from(vec![
             Span::styled(theme::fit_right(&key, key_w), bold(ACCENT)),
             Span::raw("  "),
@@ -408,9 +410,11 @@ fn draw_hints(f: &mut Frame, app: &mut App, area: Rect) {
     let help_w = help_k.as_ref().map_or(0, |k| k.chars().count() as u16 + 8);
     let quit_w = quit_k.as_ref().map_or(0, |k| k.chars().count() as u16 + 8);
     let right_w = help_w + quit_w;
-    for h in app.hints() {
+    let hints = app.hints();
+    let keys = app.hint_keys(&hints);
+    for (h, key) in hints.into_iter().zip(keys) {
         // The key the hint's action is mapped to now; unmapped actions are left out.
-        let Some(key) = app.hint_key(&h) else { continue };
+        let Some(key) = key else { continue };
         let w = (key.chars().count() + h.label.chars().count() + 3) as u16;
         if x + w > area.right().saturating_sub(right_w) {
             break;

@@ -260,9 +260,8 @@ impl App {
 
     /// The action behind a built-in key in the active modes (first mode first).
     fn action_for_key(&self, chain: &[String], code: KeyCode, mods: KeyModifiers) -> Option<&'static str> {
-        let k = Key::new(code, mods);
-        let is = |d: &&keymap::Def| keymap::parse_seq(d.key, &[]).is_ok_and(|s| s == [k]);
-        chain.iter().find_map(|m| TOOL_DEFS.iter().filter(|d| d.mode == m).find(is)).or_else(|| keymap::GLOBAL_DEFS.iter().find(is)).map(|d| d.action)
+        let (k, defs) = (Key::new(code, mods), key_defs());
+        chain.iter().find_map(|m| defs.get(&(Some(m.as_str()), k))).or_else(|| defs.get(&(None, k))).copied()
     }
 
     /// A clicked hint: runs the tool action behind its key (also keys the
@@ -284,6 +283,21 @@ impl App {
             Some(a) => self.keys.lhs_of(a, &refs).map(|s| self.keys.pretty(&s)),
             None => Some(h.key.to_string()),
         }
+    }
+
+    /// [`hint_key`](Self::hint_key) for many hints: the mode chain and its
+    /// mappings are looked up once (key hints, the keys column).
+    pub fn hint_keys(&self, hints: &[Hint]) -> Vec<Option<String>> {
+        let (chain, _) = self.key_chain();
+        let refs: Vec<&str> = chain.iter().map(String::as_str).collect();
+        let eff = self.keys.effective(&refs);
+        hints
+            .iter()
+            .map(|h| match self.action_for_key(&chain, h.code, h.mods) {
+                Some(a) => keymap::lhs_in(&eff, a).map(|s| self.keys.pretty(&s)),
+                None => Some(h.key.to_string()),
+            })
+            .collect()
     }
 
     /// The keys running `action` in its mode (or `normal`), for messages.
@@ -374,5 +388,52 @@ impl App {
             }
         }
         crate::tui::gitx::open_text(self, "Keymaps".into(), lines);
+    }
+}
+
+/// The built-in single-key defaults by mode (`None`: global) and internal
+/// key, the first definition winning – parsed once instead of per lookup.
+fn key_defs() -> &'static std::collections::HashMap<(Option<&'static str>, Key), &'static str> {
+    static DEFS: std::sync::OnceLock<std::collections::HashMap<(Option<&'static str>, Key), &'static str>> = std::sync::OnceLock::new();
+    DEFS.get_or_init(|| {
+        let mut m = std::collections::HashMap::new();
+        let defs = TOOL_DEFS.iter().map(|d| (Some(d.mode), d)).chain(keymap::GLOBAL_DEFS.iter().map(|d| (None, d)));
+        for (mode, d) in defs {
+            if let Ok(seq) = keymap::parse_seq(d.key, &[])
+                && let [k] = seq[..]
+            {
+                m.entry((mode, k)).or_insert(d.action);
+            }
+        }
+        m
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_defs_match_the_definitions() {
+        let first = |mode: Option<&str>, k: Key| {
+            let is = |d: &&keymap::Def| keymap::parse_seq(d.key, &[]).is_ok_and(|s| s == [k]);
+            match mode {
+                Some(m) => TOOL_DEFS.iter().filter(|d| d.mode == m).find(is),
+                None => keymap::GLOBAL_DEFS.iter().find(is),
+            }
+            .map(|d| d.action)
+        };
+        let defs = key_defs();
+        assert!(defs.len() > 100);
+        for (&(mode, k), &action) in defs {
+            assert_eq!(first(mode, k), Some(action), "{mode:?} {k:?}");
+        }
+        for d in TOOL_DEFS {
+            if let Ok(s) = keymap::parse_seq(d.key, &[])
+                && s.len() == 1
+            {
+                assert!(defs.contains_key(&(Some(d.mode), s[0])));
+            }
+        }
     }
 }

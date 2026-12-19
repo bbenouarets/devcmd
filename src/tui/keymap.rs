@@ -427,10 +427,7 @@ impl Keymaps {
 
     /// The first key sequence running `action` in the chain (shortest first).
     pub fn lhs_of(&self, action: &str, chain: &[&str]) -> Option<Vec<Key>> {
-        let eff = self.effective(chain);
-        let mut found: Vec<&Vec<Key>> = eff.iter().filter(|(_, (m, _))| matches!(&m.rhs, Rhs::Action(a) if a == action)).map(|(k, _)| k).collect();
-        found.sort_by_key(|k| (k.len(), k.iter().map(|k| sort_key(*k)).collect::<Vec<_>>()));
-        found.first().map(|k| (*k).clone())
+        lhs_in(&self.effective(chain), action)
     }
 
     /// Every mapping: (mode, lhs in notation, mapping), sorted by mode and lhs.
@@ -660,6 +657,14 @@ pub fn pretty(k: Key) -> String {
         _ => return fmt_key(k),
     };
     format!("{}{}{base}", if ctrl { "^" } else { "" }, if alt { "M-" } else { "" })
+}
+
+/// The shortest sequence running `action` among mappings from [`Keymaps::effective`]
+/// (compute those once when asking for many actions).
+pub fn lhs_in(eff: &HashMap<Vec<Key>, (Mapping, String)>, action: &str) -> Option<Vec<Key>> {
+    let mut found: Vec<&Vec<Key>> = eff.iter().filter(|(_, (m, _))| matches!(&m.rhs, Rhs::Action(a) if a == action)).map(|(k, _)| k).collect();
+    found.sort_by_key(|k| (k.len(), k.iter().map(|k| sort_key(*k)).collect::<Vec<_>>()));
+    found.first().map(|k| (*k).clone())
 }
 
 #[cfg(test)]
