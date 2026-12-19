@@ -1,5 +1,10 @@
 //! `devcmd mirror`: keep backup copies of a paired device's repositories here
 //! (bare mirrors below `<repos>/mirrors/<device>/`, refreshed by the service).
+//!
+//! Before each refresh the device is asked to copy the local branches, tags,
+//! stashes and uncommitted changes of its working copy into the repository it
+//! serves (see [`crate::backup`]); the mirror fetches them with the rest.
+//! `devcmd mirror restore` turns a mirror back into a working repository.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -11,7 +16,7 @@ use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, MirrorConfig, Peer};
-use crate::{peers, server, util};
+use crate::{backup, peers, server, util};
 
 /// How often the service refreshes the mirrors.
 pub const INTERVAL: Duration = Duration::from_secs(15 * 60);
@@ -24,6 +29,9 @@ struct State {
     /// Last error, if the last attempt failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    /// What the device reported about its working copy at the last update.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<backup::Report>,
 }
 
 fn state_path() -> PathBuf {
@@ -59,8 +67,19 @@ fn repo_name(r: &str) -> String {
     if r.ends_with(".git") { r.to_string() } else { format!("{r}.git") }
 }
 
-/// Fetches one repository of `p` into its mirror.
-fn update_one(cfg: &Config, p: &Peer, repo: &str, head: Option<&str>) -> Result<()> {
+/// Asks `p` to back up its working copy of `repo` into the repository it
+/// serves. None: it runs an older devcmd or does not answer.
+fn request_backup(cfg: &Config, p: &Peer, repo: &str) -> Option<backup::Report> {
+    let body = serde_json::json!({ "repo": repo }).to_string();
+    match server::http("POST", &peers::endpoint(cfg, Some(p)), "/api/mirror/snapshot", Some(&body), Duration::from_secs(120)) {
+        Ok((200, text)) => serde_json::from_str(&text).ok(),
+        _ => None,
+    }
+}
+
+/// Fetches one repository of `p` into its mirror: branches, tags and the
+/// backups below `refs/devcmd/`.
+fn update_one(cfg: &Config, p: &Peer, repo: &str, head: Option<&str>) -> Result<Option<backup::Report>> {
     if !valid_repo(repo) {
         bail!("invalid repository name {repo:?}");
     }
@@ -69,14 +88,15 @@ fn update_one(cfg: &Config, p: &Peer, repo: &str, head: Option<&str>) -> Result<
         fs::create_dir_all(&bare)?;
         git(&bare, &["init", "--bare", "--quiet"])?;
     }
+    let report = request_backup(cfg, p, repo);
     let url = peers::http_url(cfg, &format!("{}{}/{}", peers::SCHEME, p.slug, repo))?;
     let exe = std::env::current_exe()?.to_string_lossy().replace('\'', "'\\''");
     let helper = format!("credential.helper=!'{exe}' credential");
-    git(&bare, &["-c", "credential.helper=", "-c", &helper, "fetch", "--quiet", "--prune", "--no-write-fetch-head", &url, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"])?;
+    git(&bare, &["-c", "credential.helper=", "-c", &helper, "fetch", "--quiet", "--prune", "--no-write-fetch-head", &url, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*", "+refs/devcmd/*:refs/devcmd/*"])?;
     if let Some(h) = head {
         let _ = git(&bare, &["symbolic-ref", "HEAD", &format!("refs/heads/{h}")]);
     }
-    Ok(())
+    Ok(report)
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
@@ -110,9 +130,10 @@ pub fn update_all(cfg: &Config, log: &dyn Fn(String)) -> (usize, usize, usize) {
             let key = format!("{}/{repo}", p.slug);
             let st = state.entry(key.clone()).or_default();
             match update_one(cfg, p, &repo, head.as_deref()) {
-                Ok(()) => {
+                Ok(report) => {
                     st.ok = now();
                     st.error = None;
+                    st.source = report;
                     ok += 1;
                 }
                 Err(e) => {
@@ -265,11 +286,13 @@ pub enum Action {
     Remove { device: String, repo: Option<String>, delete: bool },
     List,
     Update,
+    Restore { device: String, repo: String, dir: Option<PathBuf>, wip: bool },
 }
 
 pub fn run(a: Action) -> Result<()> {
     let mut cfg = Config::load()?;
     match a {
+        Action::Restore { device, repo, dir, wip } => restore(&cfg, &device, &repo, dir, wip)?,
         Action::Add { device, repo } => {
             let p = cfg.peer(&device).cloned().ok_or_else(|| anyhow!("'{device}' is not paired – see `devcmd devices`"))?;
             let repo = repo.map(|r| repo_name(&r));
@@ -348,14 +371,171 @@ pub fn run(a: Action) -> Result<()> {
                         continue;
                     }
                     let when = if st.ok == 0 { "never".to_string() } else { ago(now().saturating_sub(st.ok)) };
+                    let wip = wip_note(&mirror_dir(&cfg, &p.slug).join(repo), st.source.as_ref());
                     match &st.error {
                         Some(e) => println!("  \x1b[31m✗\x1b[0m {repo:<32} {e}"),
-                        None => println!("  \x1b[32m✓\x1b[0m {repo:<32} \x1b[2mupdated {when}\x1b[0m"),
+                        None => println!("  \x1b[32m✓\x1b[0m {repo:<32} \x1b[2mupdated {when}{wip}\x1b[0m"),
                     }
                 }
             }
-            println!("\n\x1b[2mRestore: git clone <path above>/<repo>\x1b[0m");
+            println!("\n\x1b[2mRestore: devcmd mirror restore <device> <repo> [dir] [--wip]\x1b[0m");
         }
+    }
+    Ok(())
+}
+
+/// ", WIP 5 min ago" – the newest snapshot of uncommitted changes in a mirror,
+/// and what the device said about its working copy at the last update.
+fn wip_note(bare: &Path, source: Option<&backup::Report>) -> String {
+    let mut s = match backup::newest_wip(bare) {
+        Some((_, t)) => format!(", WIP {}", ago(now().saturating_sub(t))),
+        None => String::new(),
+    };
+    match source {
+        Some(r) if !r.found && r.error.is_none() => s.push_str(", no working copy there (published branches only)"),
+        Some(r) if !r.dirty && r.skipped.is_empty() && !s.is_empty() => s.push_str(" (clean since)"),
+        _ => {}
+    }
+    if let Some(r) = source.filter(|r| !r.skipped.is_empty()) {
+        s.push_str(&format!(", {} large file(s) left out", r.skipped.len()));
+    }
+    if let Some(e) = source.and_then(|r| r.error.as_deref()) {
+        s.push_str(&format!(", {e}"));
+    }
+    s
+}
+
+/// `devcmd mirror restore <device> <repo> [dir] [--wip]`: a working repository
+/// from a mirror – the device's local branches (else the published ones) as
+/// local branches, tags, its remotes, its stash entries and optionally the
+/// newest snapshot of its uncommitted changes.
+fn restore(cfg: &Config, device: &str, repo: &str, dir: Option<PathBuf>, wip: bool) -> Result<()> {
+    // The device may be unpaired by now (lost): its mirror folder still counts.
+    let peer = cfg.peer(device).cloned();
+    let slug = peer.as_ref().map(|p| p.slug.clone()).unwrap_or_else(|| util::slug(device));
+    let repo = repo_name(repo);
+    if !valid_repo(&repo) {
+        bail!("invalid repository name {repo:?}");
+    }
+    let bare = mirror_dir(cfg, &slug).join(&repo);
+    if !bare.join("HEAD").exists() {
+        bail!("no mirror of {repo} from '{device}' here – see devcmd mirror list");
+    }
+    let dir = match dir {
+        Some(d) => d,
+        None => std::env::current_dir()?.join(repo.rsplit('/').next().unwrap_or(&repo).trim_end_matches(".git")),
+    };
+    if dir.exists() && fs::read_dir(&dir)?.next().is_some() {
+        bail!("{} exists and is not empty", dir.display());
+    }
+    restore_into(cfg, &bare, &dir, peer.as_ref().map(|p| format!("{}{}/{repo}", peers::SCHEME, p.slug)), wip)
+}
+
+fn restore_into(cfg: &Config, bare: &Path, dir: &Path, fallback_origin: Option<String>, wip: bool) -> Result<()> {
+    let run = |args: &[&str]| crate::git::run(dir, args);
+    fs::create_dir_all(dir)?;
+    run(&["init", "--quiet"])?;
+    let src = bare.to_string_lossy().to_string();
+    // Published branches first, then the device's local ones on top.
+    run(&["fetch", "--quiet", "--no-tags", "--update-head-ok", &src, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"])?;
+    let _ = run(&["fetch", "--quiet", "--no-tags", "--update-head-ok", &src, "+refs/devcmd/backup/heads/*:refs/heads/*", "+refs/devcmd/backup/tags/*:refs/tags/*", "+refs/devcmd/backup/stash/*:refs/devcmd/restore/stash/*", "+refs/devcmd/wip/*:refs/devcmd/restore/wip/*"]);
+
+    // Remotes and upstreams as the device had them.
+    let backup::Meta { config, head } = backup::read_meta(bare).unwrap_or_default();
+    let mut lost = Vec::new();
+    for (k, v) in &config {
+        let v = if k.ends_with(".url") || k.ends_with(".pushurl") {
+            match backup::local_url(cfg, v) {
+                Some(u) => u,
+                None => {
+                    lost.push(v.clone());
+                    continue;
+                }
+            }
+        } else {
+            v.clone()
+        };
+        run(&["config", "--add", k, &v])?;
+    }
+    let remotes: Vec<String> = run(&["remote"]).unwrap_or_default().lines().map(str::to_string).collect();
+    for name in &remotes {
+        match run(&["config", "--get", &format!("remote.{name}.url")]) {
+            Ok(url) => {
+                let _ = peers::link_repo(dir, url.trim());
+            }
+            // Its URL pointed to a device unknown here.
+            Err(_) => {
+                let _ = run(&["config", "--remove-section", &format!("remote.{name}")]);
+            }
+        }
+    }
+    // Without remotes from the device: its repository there.
+    let has_remote = run(&["config", "--get-regexp", r"^remote\..*\.url$"]).is_ok();
+    if !has_remote && let Some(url) = &fallback_origin {
+        run(&["remote", "add", "origin", url])?;
+        peers::link_repo(dir, url)?;
+    }
+
+    // Check out the branch the device was on (else the mirror's HEAD).
+    let bare_head = crate::git::run(bare, &["symbolic-ref", "--short", "-q", "HEAD"]).ok().map(|s| s.trim().to_string());
+    let branches: Vec<String> = run(&["for-each-ref", "--format=%(refname:short)", "refs/heads/"]).unwrap_or_default().lines().map(str::to_string).collect();
+    let pick = [head, bare_head].into_iter().flatten().find(|b| branches.contains(b)).or_else(|| branches.first().cloned());
+    if let Some(b) = &pick {
+        run(&["symbolic-ref", "HEAD", &format!("refs/heads/{b}")])?;
+        run(&["reset", "--hard", "--quiet"])?;
+    }
+
+    // Stash entries, oldest first so the newest ends up as stash@{0}.
+    let mut stashes: Vec<(usize, String)> = run(&["for-each-ref", "--format=%(refname) %(objectname)", "refs/devcmd/restore/stash/"])
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let (n, sha) = l.split_once(' ')?;
+            Some((n.rsplit('/').next()?.parse().ok()?, sha.to_string()))
+        })
+        .collect();
+    stashes.sort_by_key(|s| std::cmp::Reverse(s.0));
+    for (_, sha) in &stashes {
+        let msg = run(&["log", "-1", "--format=%s", sha]).unwrap_or_default();
+        run(&["stash", "store", "-m", msg.trim(), sha])?;
+    }
+
+    let newest = backup::newest(dir, "refs/devcmd/restore/wip/").and_then(|(r, t)| run(&["rev-parse", &r]).ok().map(|sha| (sha.trim().to_string(), t)));
+    let mut wip_msg = None;
+    if wip {
+        match &newest {
+            None => wip_msg = Some("no snapshot of uncommitted changes in the mirror".to_string()),
+            Some((sha, t)) => {
+                let base = run(&["rev-parse", &format!("{sha}^1")]).unwrap_or_default();
+                let at = run(&["rev-parse", "HEAD"]).unwrap_or_default();
+                if base.trim() == at.trim() && run(&["stash", "apply", "--index", "--quiet", sha]).is_ok() {
+                    wip_msg = Some(format!("applied the uncommitted changes from {}", ago(now().saturating_sub(*t))));
+                } else {
+                    run(&["stash", "store", "-m", &format!("devcmd: uncommitted changes from {}", ago(now().saturating_sub(*t))), sha])?;
+                    wip_msg = Some("the uncommitted changes were made on another commit – kept as stash@{0}: git stash branch <new-branch>".to_string());
+                }
+            }
+        }
+    }
+    // The temporary refs (stash entries and snapshots stay reachable via the stash).
+    for l in run(&["for-each-ref", "--format=%(refname)", "refs/devcmd/restore/"]).unwrap_or_default().lines() {
+        let _ = run(&["update-ref", "-d", l]);
+    }
+
+    println!("\x1b[32m✓\x1b[0m Restored into {}", dir.display());
+    println!("  {} branch(es){}, {} stash entr{}", branches.len(), pick.map(|b| format!(" (on {b})")).unwrap_or_default(), stashes.len(), if stashes.len() == 1 { "y" } else { "ies" });
+    for l in run(&["config", "--get-regexp", r"^remote\..*\.url$"]).unwrap_or_default().lines() {
+        if let Some((k, url)) = l.split_once(' ') {
+            println!("  remote {} → {url}", k.trim_start_matches("remote.").trim_end_matches(".url"));
+        }
+    }
+    for u in lost {
+        println!("  \x1b[33m!\x1b[0m left out remote {u} (a device not paired here)");
+    }
+    match (wip_msg, &newest) {
+        (Some(m), _) => println!("  {m}"),
+        (None, Some((_, t))) => println!("  \x1b[2mUncommitted changes from {} are in the mirror: add --wip to apply them\x1b[0m", ago(now().saturating_sub(*t))),
+        _ => {}
     }
     Ok(())
 }
@@ -380,5 +560,52 @@ mod tests {
         assert!(valid_repo("work/app.git"));
         assert!(!valid_repo("../app.git"));
         assert!(!valid_repo("a/b/c.git"));
+    }
+
+    #[test]
+    fn restore_brings_back_branches_stashes_and_wip() {
+        use crate::git::run;
+        let base = std::env::temp_dir().join(format!("devcmd-restore-test-{}", std::process::id()));
+        let (w, b, r) = (base.join("w"), base.join("b.git"), base.join("r"));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&w).unwrap();
+        run(&w, &["init", "-q", "-b", "main"]).unwrap();
+        for (k, v) in [("user.name", "t"), ("user.email", "t@t"), ("commit.gpgsign", "false")] {
+            run(&w, &["config", k, v]).unwrap();
+        }
+        run(&base, &["init", "-q", "--bare", b.to_str().unwrap()]).unwrap();
+        fs::write(w.join("f.txt"), "one\n").unwrap();
+        run(&w, &["add", "."]).unwrap();
+        run(&w, &["commit", "-qm", "init"]).unwrap();
+        // Published: main and a branch only the server has.
+        run(&w, &["push", "-q", b.to_str().unwrap(), "main", "main:published"]).unwrap();
+        // Local only: a commit on main, a branch, a stash, uncommitted work.
+        fs::write(w.join("f.txt"), "two\n").unwrap();
+        run(&w, &["commit", "-qam", "local"]).unwrap();
+        run(&w, &["branch", "feature"]).unwrap();
+        run(&w, &["remote", "add", "origin", "https://example.com/app.git"]).unwrap();
+        run(&w, &["config", "branch.main.remote", "origin"]).unwrap();
+        run(&w, &["config", "branch.main.merge", "refs/heads/main"]).unwrap();
+        fs::write(w.join("f.txt"), "stashed\n").unwrap();
+        run(&w, &["stash", "-q"]).unwrap();
+        fs::write(w.join("f.txt"), "three\n").unwrap();
+        fs::write(w.join("new.txt"), "new\n").unwrap();
+        let rep = backup::backup(&Config::default(), &w, &b);
+        assert!(rep.dirty && rep.error.is_none(), "{rep:?}");
+
+        restore_into(&Config::default(), &b, &r, Some("devcmd://dev/app.git".into()), true).unwrap();
+        let branches = run(&r, &["for-each-ref", "--format=%(refname:short)", "refs/heads/"]).unwrap();
+        for want in ["main", "feature", "published"] {
+            assert!(branches.lines().any(|l| l == want), "{want} missing: {branches}");
+        }
+        assert_eq!(run(&r, &["log", "-1", "--format=%s", "main"]).unwrap().trim(), "local", "local branch wins");
+        assert_eq!(run(&r, &["symbolic-ref", "--short", "HEAD"]).unwrap().trim(), "main");
+        assert_eq!(run(&r, &["config", "remote.origin.url"]).unwrap().trim(), "https://example.com/app.git");
+        assert_eq!(run(&r, &["config", "branch.main.merge"]).unwrap().trim(), "refs/heads/main");
+        assert_eq!(run(&r, &["stash", "list"]).unwrap().lines().count(), 1);
+        assert_eq!(fs::read_to_string(r.join("f.txt")).unwrap(), "three\n");
+        assert_eq!(fs::read_to_string(r.join("new.txt")).unwrap(), "new\n");
+        assert!(run(&r, &["for-each-ref", "refs/devcmd/"]).unwrap().trim().is_empty(), "no temporary refs left");
+        fs::remove_dir_all(&base).unwrap();
     }
 }

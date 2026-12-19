@@ -37,7 +37,7 @@ devcmd connects your machines – say a MacBook and a Linux workstation – dire
 | 🔌 **Port forwarding** | Reach services of another device as `localhost` – `--auto` follows its dev servers. [More](docs/remote-docker.md#port-forwarding) |
 | 📤 **Files & clipboard** | `devcmd send` like AirDrop between macOS and Linux, browse and fetch another device's files (`devcmd ls`/`fetch`, TUI), `devcmd clip` with text and images and an optional shared clipboard. [More](docs/files-clipboard.md) |
 | 🌍 **Beyond the LAN** | Reach devices over Tailscale or a VPN, wake them with Wake-on-LAN, see CPU/RAM/disk with `devcmd status`. [More](docs/network.md) |
-| 🗄️ **Mirrors** | Backup copies of another device's repositories, kept up to date in the background – `mirror push` puts one on every device. [More](docs/mirror.md) |
+| 🗄️ **Mirrors** | Backup copies of another device's repositories – with unpushed branches, stashes and uncommitted changes – kept up to date in the background; `mirror restore` brings them back. `mirror push` puts one on every device. [More](docs/mirror.md) |
 | ⚡ **Remote dev servers** | `devcmd dev --on workstation` runs `next dev`, Vite & co. there with hot reload – changes are mirrored at once, the ports appear on `localhost`. [More](docs/remote-builds.md#dev-servers-with-hot-reload-devcmd-dev) |
 | 🧹 **Cleaning up** | `devcmd space` shows what fills the disk – caches, simulators, Xcode archives, Docker, AI models, VMs – and deletes what is safe; `devcmd clean` frees `target/`, `node_modules`, venvs and tool caches, also automatically. [More](docs/clean.md) |
 | 📡 **Dev servers** | `devcmd ports` shows which dev servers run where – Vite, Django, Docker … – and how to reach them. [More](docs/ports.md) |

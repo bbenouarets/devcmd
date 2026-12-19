@@ -117,6 +117,10 @@ The name is the folder name of the repository on the device that sends the build
 
 Docker and local services are **not** opened to the network: Docker keeps listening on its Unix socket only, services can stay on `127.0.0.1`. Access goes exclusively through devcmd.
 
+## Repositories and mirrors
+
+Every paired device can fetch from and push to the repositories this device's server publishes (`devcmd share`). When a paired device mirrors this one ([`devcmd mirror`](mirror.md)), this device also copies its working copies' local branches, stash entries and **uncommitted changes** (untracked files that are not ignored included, up to 5 MB each) into those repositories below `refs/devcmd/` – so every paired device can read them, like the published branches. Ignored files such as `.env` are never included. Turn it off with `mirror_wip = false` in `[server]`.
+
 ## Tokens and files
 
 - Tokens are stored only in `config.toml` (mode `0600`), never in `.git/config`. git gets them through devcmd as a credential helper.

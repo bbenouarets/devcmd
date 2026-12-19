@@ -218,6 +218,14 @@ pub struct ServerConfig {
     /// The background service runs this server (default). Every installation
     /// is server and client at the same time.
     pub serve: bool,
+    /// Devices mirroring this one also get the local branches, stashes and
+    /// uncommitted changes of the working copies (`devcmd mirror`). Default on.
+    #[serde(skip_serializing_if = "is_true")]
+    pub mirror_wip: bool,
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -548,7 +556,7 @@ pub struct Peer {
 
 impl Default for ServerConfig {
     fn default() -> Self {
-        Self { root: None, port: DEFAULT_PORT, token: None, name: None, serve: true }
+        Self { root: None, port: DEFAULT_PORT, token: None, name: None, serve: true, mirror_wip: true }
     }
 }
 

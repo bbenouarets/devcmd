@@ -53,6 +53,14 @@ fn tmp_path(tag: &str) -> PathBuf {
 /// A stash commit of the uncommitted changes in `dir` (like `git stash -u`),
 /// without touching the working tree or the index. None: nothing to stash.
 pub fn create(dir: &Path, message: &str) -> Result<Option<String>> {
+    Ok(create_limited(dir, message, u64::MAX, u64::MAX)?.0)
+}
+
+/// Like [`create`], but untracked files larger than `max_file` bytes, or
+/// beyond `max_total` bytes of untracked files altogether, are left out.
+/// Returns the stash commit (None: nothing else to stash) and the untracked
+/// files left out.
+pub fn create_limited(dir: &Path, message: &str, max_file: u64, max_total: u64) -> Result<(Option<String>, Vec<String>)> {
     if !git::has_head(dir) {
         bail!("the repository has no commits yet – commit once first");
     }
@@ -60,23 +68,44 @@ pub fn create(dir: &Path, message: &str) -> Result<Option<String>> {
     let branch = git::run(dir, &["symbolic-ref", "--short", "-q", "HEAD"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "(no branch)".into());
     let subject = git::run(dir, &["log", "-1", "--format=%h %s", "HEAD"])?.trim().to_string();
     let head_tree = git::run(dir, &["rev-parse", "HEAD^{tree}"])?.trim().to_string();
-    let index_tree = git::run(dir, &["write-tree"]).map_err(|_| anyhow!("resolve the merge conflicts first"))?.trim().to_string();
 
-    // Tracked files as they are in the working tree: a copy of the index plus `add -u`.
+    // Index and tracked files as they are in the working tree, from a copy of
+    // the index (even `write-tree` would write its cache into the real one).
     let real_index = PathBuf::from(git::run(dir, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?.trim());
     let work_index = tmp_path("work");
     if real_index.exists() {
         fs::copy(&real_index, &work_index)?;
+        // Same modification time: git re-checks files changed in the same
+        // instant as the index ("racily clean") only when the index is not newer.
+        if let Ok(t) = fs::metadata(&real_index).and_then(|m| m.modified()) {
+            let _ = fs::File::options().write(true).open(&work_index).and_then(|f| f.set_modified(t));
+        }
     }
     let wi = work_index.to_string_lossy().to_string();
-    let work_tree = git_env(dir, &["add", "-u"], &[("GIT_INDEX_FILE", &wi)]).and_then(|_| git_env(dir, &["write-tree"], &[("GIT_INDEX_FILE", &wi)]));
+    let trees = git_env(dir, &["write-tree"], &[("GIT_INDEX_FILE", &wi)])
+        .map_err(|_| anyhow!("resolve the merge conflicts first"))
+        .and_then(|index_tree| Ok((index_tree, git_env(dir, &["add", "-u"], &[("GIT_INDEX_FILE", &wi)]).and_then(|_| git_env(dir, &["write-tree"], &[("GIT_INDEX_FILE", &wi)]))?)));
     let _ = fs::remove_file(&work_index);
-    let work_tree = work_tree?;
+    let (index_tree, work_tree) = trees?;
 
     // Untracked files (not ignored ones) in a commit of their own.
-    let untracked: Vec<String> = git::run(dir, &["ls-files", "-z", "--others", "--exclude-standard"])?.split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect();
+    let mut untracked: Vec<String> = git::run(dir, &["ls-files", "-z", "--others", "--exclude-standard"])?.split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect();
+    let mut skipped = Vec::new();
+    if max_file != u64::MAX || max_total != u64::MAX {
+        let mut total = 0u64;
+        untracked.retain(|f| {
+            let len = fs::symlink_metadata(dir.join(f)).map(|m| if m.is_dir() { 0 } else { m.len() }).unwrap_or(0);
+            let keep = len <= max_file && total + len <= max_total;
+            if keep {
+                total += len;
+            } else {
+                skipped.push(f.clone());
+            }
+            keep
+        });
+    }
     if work_tree == head_tree && index_tree == head_tree && untracked.is_empty() {
-        return Ok(None);
+        return Ok((None, skipped));
     }
     let index = git_env(dir, &["commit-tree", &index_tree, "-p", &head, "-m", &format!("index on {branch}: {subject}")], &IDENT)?;
     let mut parents = vec!["-p".to_string(), head.clone(), "-p".to_string(), index];
@@ -94,7 +123,7 @@ pub fn create(dir: &Path, message: &str) -> Result<Option<String>> {
     args.extend(parents);
     args.extend(["-m".to_string(), format!("On {branch}: {message}")]);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    Ok(Some(git_env(dir, &args, &IDENT)?))
+    Ok((Some(git_env(dir, &args, &IDENT)?), skipped))
 }
 
 /// Commits the other side probably has: HEAD and its recent history, and the

@@ -344,7 +344,7 @@ fn handle(ctx: &Ctx, mut req: Request) {
                 }
             }
         }
-        (Method::Post, p) if ctx.opts.peers && (p.starts_with("/api/env/") || p.starts_with("/api/stash/") || p == "/api/mirror/request") => {
+        (Method::Post, p) if ctx.opts.peers && (p.starts_with("/api/env/") || p.starts_with("/api/stash/") || p == "/api/mirror/request" || p == "/api/mirror/snapshot") => {
             let password = basic_password(&req);
             match crate::build::requester(ctx.opts.token.as_deref(), password.as_deref()).filter(|c| c != "local") {
                 None => req.respond(Response::from_string("only for paired devices\n").with_status_code(403)).map_err(Into::into),
@@ -358,6 +358,8 @@ fn handle(ctx: &Ctx, mut req: Request) {
                         crate::envsync::handle(p, &body, &peer, &log)
                     } else if p.starts_with("/api/stash/") {
                         crate::stash::handle(p, &body, &peer, &log)
+                    } else if p == "/api/mirror/snapshot" {
+                        crate::backup::handle(&body, &peer, &log)
                     } else {
                         crate::mirror::handle_request(&body, &peer, &log)
                     };
@@ -641,7 +643,8 @@ fn repo_info(dir: &Path, name: String) -> RepoInfo {
         let out = Command::new("git").arg("--git-dir").arg(dir).args(args).stderr(Stdio::null()).output().ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|s| !s.is_empty())
     };
-    let last = git(&["log", "-1", "--all", "--format=%ct\x1f%an: %s"]);
+    // Branches and tags only: not the backups below refs/devcmd/.
+    let last = git(&["log", "-1", "--branches", "--tags", "--format=%ct\x1f%an: %s"]);
     let (last_activity, last_commit) = match last.as_deref().and_then(|l| l.split_once('\x1f')) {
         Some((ts, msg)) => (ts.parse().ok(), Some(msg.to_string())),
         None => (None, None),
