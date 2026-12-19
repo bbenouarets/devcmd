@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 use tiny_http::{Request, Response};
 
 use crate::build::{self, Http};
-use crate::config::{Config, ShareKind};
+use crate::config::{Config, Peer, ShareKind};
 use crate::handoff::{self, Handoff};
 use crate::{git, peers};
 
@@ -190,6 +190,10 @@ pub struct ThreadInfo {
     pub updated: String,
     pub running: bool,
     pub cwd: String,
+    #[serde(default)]
+    pub project_id: String,
+    #[serde(default)]
+    pub project_root: String,
 }
 
 /// Top-level threads (not subagents), newest first.
@@ -198,13 +202,14 @@ pub fn threads() -> Result<Vec<ThreadInfo>> {
     let mut st = c.prepare(
         "SELECT t.thread_id, t.title, coalesce(p.title, ''), coalesce(t.default_provider, ''), t.updated_at,
                 EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id = t.thread_id AND r.status = 'running'),
-                coalesce(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root, '')
+                coalesce(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root, ''),
+                t.project_id, coalesce(p.workspace_root, '')
          FROM orchestration_v2_projection_threads t LEFT JOIN projection_projects p ON p.project_id = t.project_id
          WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND json_extract(t.payload_json, '$.lineage.parentThreadId') IS NULL
          ORDER BY t.updated_at DESC",
     )?;
     let list = st
-        .query_map([], |r| Ok(ThreadInfo { id: r.get(0)?, title: r.get(1)?, project: r.get(2)?, provider: r.get(3)?, updated: r.get(4)?, running: r.get(5)?, cwd: r.get(6)? }))?
+        .query_map([], |r| Ok(ThreadInfo { id: r.get(0)?, title: r.get(1)?, project: r.get(2)?, provider: r.get(3)?, updated: r.get(4)?, running: r.get(5)?, cwd: r.get(6)?, project_id: r.get(7)?, project_root: r.get(8)? }))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(list)
 }
@@ -361,6 +366,8 @@ fn find_codex_rollout(id: &str) -> Option<(String, PathBuf)> {
 pub struct MoveOpts {
     pub thread: Option<String>,
     pub to: String,
+    /// Move all threads of a project (`Some("")`: the project of `thread`).
+    pub project: Option<String>,
     pub env: bool,
     pub no_restart: bool,
     pub full: bool,
@@ -368,9 +375,21 @@ pub struct MoveOpts {
     pub dry_run: bool,
 }
 
-pub fn move_thread(o: MoveOpts) -> Result<()> {
-    let list = threads()?;
-    let t = resolve(&list, o.thread.as_deref())?;
+/// A thread ready to go: its bundle and files. The repository state comes
+/// with `attach_repo`, once per working directory.
+struct Prepared {
+    bundle: Bundle,
+    files: Vec<(String, PathBuf)>,
+    workdir: PathBuf,
+    repo: Option<PathBuf>,
+    /// T3's checkpoint refs of the thread.
+    refs: Vec<String>,
+    rows: usize,
+    size: u64,
+}
+
+/// Collects thread `t` with its subagent threads, rows, transcripts and attachments.
+fn prepare(t: &ThreadInfo, full: bool, restart: bool) -> Result<Prepared> {
     let c = open_ro()?;
     let ids = family(&c, &t.id)?;
 
@@ -398,7 +417,7 @@ pub fn move_thread(o: MoveOpts) -> Result<()> {
     let col = |t: &Table, name: &str| t.columns.iter().position(|c| c == name);
     let mut claude_sessions = Vec::new();
     let mut codex_ids = Vec::new();
-    let mut checkpoint_refs = Vec::new();
+    let mut refs = Vec::new();
     for tb in &tables {
         let Some(pc) = col(tb, "payload_json") else { continue };
         for row in &tb.rows {
@@ -415,9 +434,10 @@ pub fn move_thread(o: MoveOpts) -> Result<()> {
                     codex_ids.push(native);
                 }
             } else if tb.name.ends_with("projection_checkpoints")
-                && let Some(r) = p["ref"].as_str() {
-                    checkpoint_refs.push(r.to_string());
-                }
+                && let Some(r) = p["ref"].as_str()
+            {
+                refs.push(r.to_string());
+            }
         }
     }
     claude_sessions.sort();
@@ -455,129 +475,489 @@ pub fn move_thread(o: MoveOpts) -> Result<()> {
         }
     }
     let size: u64 = files.iter().filter_map(|(_, p)| fs::metadata(p).ok()).map(|m| m.len()).sum();
-
-    let mut cfg = Config::load()?;
-    cfg.ensure_device_id()?;
-    let peer = cfg.peer(&o.to).cloned().ok_or_else(|| anyhow!("'{}' is not paired – see `devcmd devices`", o.to))?;
-    if peer.addr.is_empty() {
-        peers::refresh(&mut cfg);
-    }
-    let peer = cfg.peer(&peer.id).cloned().unwrap_or(peer);
-
     let repo = git::repo_root(&workdir).ok();
-    println!(
-        "Moving \x1b[1m{}\x1b[0m to {}: {} thread(s), {rows} rows, {} file(s) ({}){}",
-        t.title,
-        peer.name,
-        ids.len(),
-        files.len(),
-        crate::sysinfo::human_bytes(size),
-        if repo.is_some() { ", repository state" } else { "" }
-    );
-    if t.running {
-        println!("  \x1b[33m!\x1b[0m The thread is busy here – it moves as it is now; what the agent does from now on stays here.");
-    }
-    if o.dry_run {
-        for (name, p) in &files {
-            println!("  {name}  \x1b[2m{}\x1b[0m", p.display());
-        }
-        return Ok(());
-    }
-
-    // The repository state, fetched by the other device from this one.
-    let checkpoint_refs: Vec<String> = match &repo {
-        Some(r) => checkpoint_refs.into_iter().filter(|x| git::run(r, &["rev-parse", "--verify", "--quiet", x]).is_ok()).collect(),
-        None => Vec::new(),
-    };
-    let handoff = match &repo {
-        Some(dir) => {
-            if !crate::sync::service::running() {
-                bail!("devcmd is not running here – {} fetches the repository from this device (devcmd service install)", peer.name);
-            }
-            let name = Path::new(&project_root).file_name().map(|n| n.to_string_lossy().to_string());
-            Some(handoff::snapshot(&cfg, dir, name.as_deref(), o.env, &[], &checkpoint_refs)?)
-        }
-        None => None,
-    };
 
     let bundle = Bundle {
         format: FORMAT,
         thread_id: t.id.clone(),
         title: t.title.clone(),
-        threads: ids.clone(),
+        threads: ids,
         home: path_str(&home()),
-        project_root: project_root.clone(),
+        project_root,
         worktree,
         origin: repo.as_deref().and_then(origin_url),
         project,
         tables,
         migration: max_migration(&c),
         server_version: server_version(),
-        handoff: handoff.clone(),
-        checkpoint_refs,
+        handoff: None,
+        checkpoint_refs: Vec::new(),
         claude_sessions,
-        restart: !o.no_restart,
-        full: o.full,
+        restart,
+        full,
     };
-    drop(c);
+    Ok(Prepared { bundle, files, workdir, repo, refs, rows, size })
+}
 
-    let mut head = serde_json::to_vec(&bundle)?;
-    head.push(b'\n');
-    let mut open = Vec::new();
-    for (name, p) in &files {
-        if let (Ok(m), Ok(f)) = (fs::metadata(p), File::open(p)) {
-            open.push((name.clone(), m.len(), f));
+/// Checkpoint refs of thread `root` and its subagent threads.
+fn thread_refs(root: &str) -> Vec<String> {
+    let Ok(c) = open_ro() else { return Vec::new() };
+    let Ok(ids) = family(&c, root) else { return Vec::new() };
+    let Ok(t) = select(&c, "orchestration_v2_projection_checkpoints", "thread_id IN {ids}", &ids) else { return Vec::new() };
+    let Some(pc) = t.columns.iter().position(|c| c == "payload_json") else { return Vec::new() };
+    t.rows.iter().filter_map(|r| r[pc].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok())).filter_map(|p| p["ref"].as_str().map(str::to_string)).collect()
+}
+
+impl Prepared {
+    /// Snapshots the repository state of the working directory (with the
+    /// checkpoint refs `refs`) into this device's server, where the receiver
+    /// fetches it. Nothing without a repository.
+    fn attach_repo(&mut self, cfg: &Config, env: bool, refs: &[String]) -> Result<()> {
+        let Some(repo) = &self.repo else { return Ok(()) };
+        let mut refs: Vec<String> = refs.iter().filter(|x| git::run(repo, &["rev-parse", "--verify", "--quiet", x]).is_ok()).cloned().collect();
+        refs.sort();
+        refs.dedup();
+        let name = Path::new(&self.bundle.project_root).file_name().map(|n| n.to_string_lossy().to_string());
+        self.bundle.handoff = Some(handoff::snapshot(cfg, repo, name.as_deref(), env, &[], &refs)?);
+        self.bundle.checkpoint_refs = refs;
+        Ok(())
+    }
+
+    /// Removes the snapshot: fetched by now, or the move failed.
+    fn drop_snapshot(&self, cfg: &Config) {
+        if let Some(h) = &self.bundle.handoff {
+            let _ = fs::remove_dir_all(cfg.repo_root().join(&h.repo));
         }
     }
-    let len = head.len() as u64 + open.iter().map(|(n, size, _)| build::entry_len(n, *size)).sum::<u64>();
-    let http = Http { ep: peers::endpoint(&cfg, Some(&peer)) };
-    let mut s = http.send("POST", "/api/t3/import", "application/octet-stream", len).map_err(|e| e.context(format!("{} is not reachable", peer.name)))?;
-    {
-        let mut w = BufWriter::with_capacity(256 * 1024, &mut s);
-        w.write_all(&head)?;
-        for (name, size, f) in open {
-            build::write_entry(&mut w, &name, false, size, f)?;
+
+    /// What is sent: its length, and a writer for it (a JSON line, then the files).
+    fn encode(&self) -> Result<(u64, impl FnOnce(&mut dyn Write) -> Result<()> + Send + 'static)> {
+        let mut head = serde_json::to_vec(&self.bundle)?;
+        head.push(b'\n');
+        let mut open = Vec::new();
+        for (name, p) in &self.files {
+            if let (Ok(m), Ok(f)) = (fs::metadata(p), File::open(p)) {
+                open.push((name.clone(), m.len(), f));
+            }
         }
-        w.flush()?;
+        let len = head.len() as u64 + open.iter().map(|(n, size, _)| build::entry_len(n, *size)).sum::<u64>();
+        Ok((len, move |w: &mut dyn Write| -> Result<()> {
+            let mut w = BufWriter::with_capacity(256 * 1024, w);
+            w.write_all(&head)?;
+            for (name, size, f) in open {
+                build::write_entry(&mut w, &name, false, size, f)?;
+            }
+            w.flush()?;
+            Ok(())
+        }))
     }
-    let (status, mut body) = Http::receive(s, Duration::from_secs(900))?;
-    let mut text = Vec::new();
-    body.read_to_end(&mut text)?;
-    // The snapshot was fetched (or the move failed): either way it is not needed any more.
-    if let Some(h) = &handoff {
-        let _ = fs::remove_dir_all(cfg.repo_root().join(&h.repo));
+
+    /// Sends the thread to `peer`, which imports it.
+    fn send(&self, cfg: &Config, peer: &Peer) -> Result<Imported> {
+        let (len, write) = self.encode()?;
+        let http = Http { ep: peers::endpoint(cfg, Some(peer)) };
+        let mut s = http.send("POST", "/api/t3/import", "application/octet-stream", len).map_err(|e| e.context(format!("{} is not reachable", peer.name)))?;
+        write(&mut s)?;
+        let (status, mut body) = Http::receive(s, Duration::from_secs(900))?;
+        let mut text = Vec::new();
+        body.read_to_end(&mut text)?;
+        match status {
+            200 => Ok(serde_json::from_slice(&text)?),
+            404 => bail!("{} runs an older devcmd without `t3` – update it (devcmd update --all)", peer.name),
+            403 => bail!("{} does not accept T3 threads from this device – there: devcmd allow t3", peer.name),
+            _ => bail!("{}: {}", peer.name, String::from_utf8_lossy(&text).trim()),
+        }
     }
-    match status {
-        200 => {}
-        404 => bail!("{} runs an older devcmd without `t3` – update it (devcmd update --all)", peer.name),
-        403 => bail!("{} does not accept T3 threads from this device – there: devcmd allow t3", peer.name),
-        _ => bail!("{}: {}", peer.name, String::from_utf8_lossy(&text).trim()),
+}
+
+/// The paired device `spec`, with a fresh address if none is known.
+fn paired(spec: &str) -> Result<(Config, Peer)> {
+    let mut cfg = Config::load()?;
+    cfg.ensure_device_id()?;
+    let peer = cfg.peer(spec).cloned().ok_or_else(|| anyhow!("'{spec}' is not paired – see `devcmd devices`"))?;
+    if peer.addr.is_empty() {
+        peers::refresh(&mut cfg);
     }
-    let r: Imported = serde_json::from_slice(&text)?;
-    println!("\x1b[32m✓\x1b[0m \x1b[1m{}\x1b[0m is on {} now – in {}", r.title, peer.name, r.cwd);
+    let peer = cfg.peer(&peer.id).cloned().unwrap_or(peer);
+    Ok((cfg, peer))
+}
+
+/// Prints how a thread arrived (`place`: "on macbook", "here").
+fn print_imported(r: &Imported, place: &str) {
+    println!("\x1b[32m✓\x1b[0m \x1b[1m{}\x1b[0m is {place} now – in {}", r.title, r.cwd);
     for n in &r.notes {
         println!("  {n}");
     }
     if r.imported {
-        println!("  In T3 Code there through its session import – the agent resumes its own session with the full context.");
+        println!("  In T3 Code {} through its session import – the agent resumes its own session with the full context.", if place == "here" { "here" } else { "there" });
     } else if r.restarted {
-        println!("  Copied 1:1 into T3 Code there, which was restarted – the thread is in its sidebar.");
+        println!("  Copied 1:1 into T3 Code, which was restarted – the thread is in its sidebar.");
     }
-    if o.keep {
+}
+
+/// Archives the moved thread here, unless `keep`.
+fn leave_here(thread: &str, keep: bool, there: &str) {
+    if keep {
         println!("  \x1b[2mThe thread stays here as well (--keep).\x1b[0m");
-    } else {
-        match archive_moved(&t.id) {
-            Ok(what) => println!("  The thread is {what} – continue on {} (T3 Code's archive restores it here).", peer.name),
-            Err(e) => println!("  \x1b[33m!\x1b[0m Not archived here ({e:#}) – archive it in T3 Code and continue on {}.", peer.name),
+        return;
+    }
+    match archive_moved(thread) {
+        Ok(what) => println!("  Here the thread is {what} – continue on {there} (T3 Code's archive restores it)."),
+        Err(e) => println!("  \x1b[33m!\x1b[0m Not archived here ({e:#}) – archive it in T3 Code and continue on {there}."),
+    }
+}
+
+pub fn move_thread(o: MoveOpts) -> Result<()> {
+    if o.project.is_some() {
+        return move_project(o);
+    }
+    let list = threads()?;
+    let t = resolve(&list, o.thread.as_deref())?;
+    let mut p = prepare(&t, o.full, !o.no_restart)?;
+    let (cfg, peer) = paired(&o.to)?;
+    println!(
+        "Moving \x1b[1m{}\x1b[0m to {}: {} thread(s), {} rows, {} file(s) ({}){}",
+        t.title,
+        peer.name,
+        p.bundle.threads.len(),
+        p.rows,
+        p.files.len(),
+        crate::sysinfo::human_bytes(p.size),
+        if p.repo.is_some() { ", repository state" } else { "" }
+    );
+    if t.running {
+        println!("  \x1b[33m!\x1b[0m The thread is busy here – it moves as it is now; what the agent does from now on stays here.");
+    }
+    if o.dry_run {
+        for (name, p) in &p.files {
+            println!("  {name}  \x1b[2m{}\x1b[0m", p.display());
         }
+        return Ok(());
+    }
+    if p.repo.is_some() && !crate::sync::service::running() {
+        bail!("devcmd is not running here – {} fetches the repository from this device (devcmd service install)", peer.name);
+    }
+    let refs = p.refs.clone();
+    p.attach_repo(&cfg, o.env, &refs)?;
+    let res = p.send(&cfg, &peer);
+    p.drop_snapshot(&cfg);
+    let r = res?;
+    print_imported(&r, &format!("on {}", peer.name));
+    leave_here(&t.id, o.keep, &peer.name);
+    Ok(())
+}
+
+/// The project meant by `spec` (title, folder, folder name or id) among the
+/// threads in `list`; empty: the project of thread `thread`. Its id and title.
+fn pick_project(list: &[ThreadInfo], spec: &str, thread: Option<&str>, local: bool) -> Result<(String, String)> {
+    if spec.is_empty() {
+        if thread.is_none() && !local {
+            bail!("which project? name it (--project <name>) or one of its threads");
+        }
+        let t = resolve(list, thread)?;
+        return Ok((t.project_id, t.project));
+    }
+    let mut projects: Vec<(&str, &str, &str)> = list.iter().map(|t| (t.project_id.as_str(), t.project.as_str(), t.project_root.as_str())).collect();
+    projects.sort();
+    projects.dedup();
+    let lower = spec.to_lowercase();
+    let base = |root: &str| Path::new(root).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let exact: Vec<_> = projects.iter().filter(|(id, title, root)| *id == spec || title.to_lowercase() == lower || *root == spec.trim_end_matches('/') || base(root) == lower).collect();
+    let hits = if exact.is_empty() { projects.iter().filter(|(_, title, _)| title.to_lowercase().contains(&lower)).collect() } else { exact };
+    match hits.as_slice() {
+        [(id, title, _)] => Ok((id.to_string(), title.to_string())),
+        [] => bail!("no T3 project with threads matches '{spec}' – devcmd t3 list shows them"),
+        many => bail!("'{spec}' matches {} projects – be more specific: {}", many.len(), many.iter().map(|p| p.1).collect::<Vec<_>>().join(", ")),
+    }
+}
+
+/// Threads of project `id` in `list`, oldest first.
+fn project_threads(list: &[ThreadInfo], id: &str) -> Vec<ThreadInfo> {
+    list.iter().rev().filter(|t| t.project_id == id).cloned().collect()
+}
+
+/// Prints the outcome of moving or pulling (`verb`) several threads; `Err` if any failed.
+fn summary(verb: &str, done: usize, failed: &[(String, anyhow::Error)]) -> Result<()> {
+    println!();
+    if failed.is_empty() {
+        println!("\x1b[32m✓\x1b[0m All {done} thread(s) {verb}.");
+        return Ok(());
+    }
+    println!("{done} thread(s) {verb}, \x1b[31m{} failed\x1b[0m:", failed.len());
+    for (title, e) in failed {
+        println!("  \x1b[31m✗\x1b[0m {title}: {e:#}");
+    }
+    bail!("{} of {} thread(s) failed", failed.len(), done + failed.len())
+}
+
+/// `devcmd t3 move --project`: all threads of a project, the repository once
+/// per working directory, one thread after the other.
+fn move_project(o: MoveOpts) -> Result<()> {
+    let list = threads()?;
+    let (pid, name) = pick_project(&list, o.project.as_deref().unwrap_or_default(), o.thread.as_deref(), true)?;
+    let mine = project_threads(&list, &pid);
+    let (cfg, peer) = paired(&o.to)?;
+    println!("Moving project \x1b[1m{name}\x1b[0m to {}: {} thread(s)", peer.name, mine.len());
+    let mut failed: Vec<(String, anyhow::Error)> = Vec::new();
+    let mut ready = Vec::new();
+    for t in &mine {
+        match prepare(t, o.full, !o.no_restart) {
+            Ok(p) => ready.push((t, p)),
+            Err(e) => failed.push((t.title.clone(), e)),
+        }
+    }
+    if o.dry_run {
+        for (t, p) in &ready {
+            println!("  {}  {}  \x1b[2m{} rows, {} file(s), {}\x1b[0m", short(&t.id), t.title, p.rows, p.files.len(), p.workdir.display());
+        }
+        return Ok(());
+    }
+    if ready.iter().any(|(_, p)| p.repo.is_some()) && !crate::sync::service::running() {
+        bail!("devcmd is not running here – {} fetches the repository from this device (devcmd service install)", peer.name);
+    }
+    // The checkpoint refs of all threads that share a working directory go with its one snapshot.
+    let mut refs: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+    for (_, p) in &ready {
+        refs.entry(p.workdir.clone()).or_default().extend(p.refs.iter().cloned());
+    }
+    let mut repo_sent: HashSet<PathBuf> = HashSet::new();
+    let mut done = 0;
+    for (t, mut p) in ready {
+        println!("\n\x1b[1m{}\x1b[0m \x1b[2m({}, {} rows, {} file(s))\x1b[0m", t.title, short(&t.id), p.rows, p.files.len());
+        let res = (|| {
+            if !repo_sent.contains(&p.workdir) {
+                p.attach_repo(&cfg, o.env, &refs[&p.workdir])?;
+            }
+            let r = p.send(&cfg, &peer);
+            p.drop_snapshot(&cfg);
+            r
+        })();
+        match res {
+            Ok(r) => {
+                if p.bundle.handoff.is_some() {
+                    repo_sent.insert(p.workdir.clone());
+                }
+                print_imported(&r, &format!("on {}", peer.name));
+                leave_here(&t.id, o.keep, &peer.name);
+                done += 1;
+            }
+            Err(e) => {
+                println!("  \x1b[31m✗\x1b[0m {e:#}");
+                failed.push((t.title.clone(), e));
+            }
+        }
+    }
+    summary("moved", done, &failed)
+}
+
+// ------------------------------------------------------------------ pull
+
+pub struct PullOpts {
+    pub thread: Option<String>,
+    pub from: String,
+    /// Pull all threads of a project (`Some("")`: the project of `thread`).
+    pub project: Option<String>,
+    pub env: bool,
+    pub no_restart: bool,
+    pub full: bool,
+    pub keep: bool,
+}
+
+/// What `POST /api/t3/export` asks for.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct ExportReq {
+    thread: String,
+    full: bool,
+    env: bool,
+    restart: bool,
+    /// With the repository state of its working directory …
+    repo: bool,
+    /// … and the checkpoint refs of these threads too (same working directory).
+    siblings: Vec<String>,
+}
+
+/// The threads on `peer`.
+fn remote_threads(cfg: &Config, peer: &Peer) -> Result<Vec<ThreadInfo>> {
+    let (status, body) = crate::server::http("GET", &peers::endpoint(cfg, Some(peer)), "/api/t3/threads", None, Duration::from_secs(30)).map_err(|e| e.context(format!("{} is not reachable", peer.name)))?;
+    match status {
+        200 => Ok(serde_json::from_str(&body)?),
+        404 => bail!("{} runs an older devcmd without `t3` – update it (devcmd update --all)", peer.name),
+        403 => bail!("{} does not share its T3 threads with this device – there: devcmd allow t3", peer.name),
+        _ => bail!("{}: {}", peer.name, body.trim()),
+    }
+}
+
+/// `devcmd t3 pull`: fetches threads from another device and imports them
+/// here, as `move` there would; that device archives them afterwards.
+pub fn pull(o: PullOpts) -> Result<()> {
+    let (cfg, peer) = paired(&o.from)?;
+    let list = remote_threads(&cfg, &peer)?;
+    let picked = match &o.project {
+        Some(spec) => {
+            let (pid, name) = pick_project(&list, spec, o.thread.as_deref(), false)?;
+            let ts = project_threads(&list, &pid);
+            println!("Pulling project \x1b[1m{name}\x1b[0m from {}: {} thread(s)", peer.name, ts.len());
+            ts
+        }
+        None => {
+            let spec = o.thread.as_deref().ok_or_else(|| anyhow!("which thread? name one (id or part of its title) – devcmd t3 list --on {} shows them", peer.name))?;
+            vec![resolve(&list, Some(spec))?]
+        }
+    };
+    let many = o.project.is_some();
+    let mut repo_sent: HashSet<String> = HashSet::new();
+    let mut failed: Vec<(String, anyhow::Error)> = Vec::new();
+    let mut done = 0;
+    for t in &picked {
+        if many {
+            println!("\n\x1b[1m{}\x1b[0m \x1b[2m({})\x1b[0m", t.title, short(&t.id));
+        } else {
+            println!("Pulling \x1b[1m{}\x1b[0m from {}", t.title, peer.name);
+        }
+        if t.running {
+            println!("  \x1b[33m!\x1b[0m An agent is working in it on {} – it comes as it is now; what the agent does from now on stays there.", peer.name);
+        }
+        let with_repo = !repo_sent.contains(&t.cwd);
+        let siblings = if with_repo { picked.iter().filter(|x| x.cwd == t.cwd && x.id != t.id).map(|x| x.id.clone()).collect() } else { Vec::new() };
+        let req = ExportReq { thread: t.id.clone(), full: o.full, env: o.env, restart: !o.no_restart, repo: with_repo, siblings };
+        match pull_one(&cfg, &peer, &req, o.keep) {
+            Ok(()) => {
+                if with_repo {
+                    repo_sent.insert(t.cwd.clone());
+                }
+                done += 1;
+            }
+            Err(e) if many => {
+                println!("  \x1b[31m✗\x1b[0m {e:#}");
+                failed.push((t.title.clone(), e));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    if many { summary("pulled", done, &failed) } else { Ok(()) }
+}
+
+fn pull_one(cfg: &Config, peer: &Peer, req: &ExportReq, keep: bool) -> Result<()> {
+    let http = Http { ep: peers::endpoint(cfg, Some(peer)) };
+    let body = serde_json::to_vec(req)?;
+    let mut s = http.send("POST", "/api/t3/export", "application/json", body.len() as u64).map_err(|e| e.context(format!("{} is not reachable", peer.name)))?;
+    s.write_all(&body)?;
+    let (status, mut resp) = Http::receive(s, Duration::from_secs(900))?;
+    if status != 200 {
+        let mut text = Vec::new();
+        resp.read_to_end(&mut text)?;
+        match status {
+            404 if text.starts_with(b"not found") => bail!("{} runs an older devcmd without `t3 pull` – update it (devcmd update --all)", peer.name),
+            403 if !text.windows(4).any(|w| w == b".env") => bail!("{} does not share its T3 threads with this device – there: devcmd allow t3", peer.name),
+            403 => bail!("{}", String::from_utf8_lossy(&text).trim()),
+            _ => bail!("{}: {}", peer.name, String::from_utf8_lossy(&text).trim()),
+        }
+    }
+    let res = import(cfg, &peer.id, &peer.name, &mut resp, &|m| println!("  \x1b[2m{}\x1b[0m", m.trim_start_matches("t3: ")));
+    drop(resp);
+    // Tell the other device: it removes the snapshot and archives the thread there.
+    let archive = res.is_ok() && !keep;
+    let done = http.json::<Value>("POST", "/api/t3/pulled", &serde_json::to_vec(&json!({ "thread": req.thread, "archive": archive }))?);
+    let r = res?;
+    print_imported(&r, "here");
+    match done {
+        _ if keep => println!("  \x1b[2mThe thread stays on {} as well (--keep).\x1b[0m", peer.name),
+        Ok(v) if v["error"].is_string() => println!("  \x1b[33m!\x1b[0m Not archived on {} ({}) – archive it there and continue here.", peer.name, v["error"].as_str().unwrap_or_default()),
+        Ok(v) => println!("  On {} the thread is {} – continue here.", peer.name, v["archived"].as_str().unwrap_or("archived")),
+        Err(e) => println!("  \x1b[33m!\x1b[0m Not archived on {} ({e:#}) – archive it there and continue here.", peer.name),
     }
     Ok(())
 }
 
+/// A thread handed out with `/api/t3/export`, until `/api/t3/pulled`.
+struct Pull {
+    peer: String,
+    thread: String,
+    repo: Option<String>,
+    at: std::time::Instant,
+}
+
+static PULLS: std::sync::Mutex<Vec<Pull>> = std::sync::Mutex::new(Vec::new());
+
+/// Removes the snapshot repository `repo`, unless another pull still uses it.
+fn drop_pull_repo(cfg: &Config, pulls: &[Pull], repo: &Option<String>) {
+    if let Some(r) = repo
+        && !pulls.iter().any(|p| p.repo.as_ref() == Some(r))
+    {
+        let _ = fs::remove_dir_all(cfg.repo_root().join(r));
+    }
+}
+
+/// `POST /api/t3/export`: the thread, as `move` would send it, as the response.
+fn export(req: &mut Request, cfg: &Config, client: &str, log: &dyn Fn(String)) -> Result<Response<std::io::PipeReader>, (u16, String)> {
+    let mut body = String::new();
+    req.as_reader().take(1 << 20).read_to_string(&mut body).map_err(|e| (400, format!("{e}\n")))?;
+    let e: ExportReq = serde_json::from_str(&body).map_err(|_| (400, "invalid request\n".to_string()))?;
+    if e.env && !cfg.allows(ShareKind::Env, client) {
+        return Err((403, format!("{} does not share .env files with this device – there: devcmd allow env\n", cfg.device_name())));
+    }
+    let err = |e: anyhow::Error| (400, format!("{e:#}\n"));
+    let t = threads().map_err(err)?.into_iter().find(|t| t.id == e.thread).ok_or_else(|| (404, format!("no T3 thread {} on {}\n", e.thread, cfg.device_name())))?;
+    let mut p = prepare(&t, e.full, e.restart).map_err(err)?;
+    if e.repo {
+        let mut refs = p.refs.clone();
+        refs.extend(e.siblings.iter().flat_map(|s| thread_refs(s)));
+        p.attach_repo(cfg, e.env, &refs).map_err(err)?;
+    }
+    let (len, write) = p.encode().map_err(err)?;
+    let name = cfg.peers.iter().find(|x| x.id == client).map(|x| x.name.clone()).unwrap_or_else(|| client.to_string());
+    {
+        let mut pulls = PULLS.lock().unwrap_or_else(|e| e.into_inner());
+        // Snapshots of pulls that never finished.
+        let (stale, keep): (Vec<Pull>, Vec<Pull>) = std::mem::take(&mut *pulls).into_iter().partition(|x| x.at.elapsed() > Duration::from_secs(3600) || (x.peer == client && x.thread == t.id));
+        *pulls = keep;
+        for s in &stale {
+            drop_pull_repo(cfg, &pulls, &s.repo);
+        }
+        pulls.push(Pull { peer: client.to_string(), thread: t.id.clone(), repo: p.bundle.handoff.as_ref().map(|h| h.repo.clone()), at: std::time::Instant::now() });
+    }
+    crate::audit::record(client, "t3", &format!("thread {} taken", t.title));
+    log(format!("t3: thread '{}' taken by {name}", t.title));
+    let (r, mut w) = std::io::pipe().map_err(|e| (500, format!("{e}\n")))?;
+    std::thread::spawn(move || {
+        let _ = write(&mut w);
+    });
+    let header = tiny_http::Header::from_bytes("Content-Type", "application/octet-stream").expect("valid header");
+    Ok(Response::new(200.into(), vec![header], r, Some(len as usize), None))
+}
+
+/// `POST /api/t3/pulled`: the thread arrived (or not); the snapshot goes,
+/// and the thread is archived here when asked.
+fn pulled(req: &mut Request, cfg: &Config, client: &str) -> (u16, String) {
+    #[derive(Deserialize)]
+    struct Done {
+        thread: String,
+        #[serde(default)]
+        archive: bool,
+    }
+    let mut body = String::new();
+    let _ = req.as_reader().take(1 << 16).read_to_string(&mut body);
+    let Ok(d) = serde_json::from_str::<Done>(&body) else { return (400, "invalid request\n".into()) };
+    let mut pulls = PULLS.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(i) = pulls.iter().position(|p| p.peer == client && p.thread == d.thread) else { return (404, "no such pull\n".into()) };
+    let p = pulls.remove(i);
+    drop_pull_repo(cfg, &pulls, &p.repo);
+    drop(pulls);
+    if !d.archive {
+        return (200, "{}".into());
+    }
+    match archive_moved(&d.thread) {
+        Ok(what) => (200, json!({ "archived": what }).to_string()),
+        Err(e) => (200, json!({ "error": format!("{e:#}") }).to_string()),
+    }
+}
+
 // ------------------------------------------------------------------ receiver
 
-/// `GET /api/t3/threads`, `POST /api/t3/import` and `POST /api/t3/link` (paired
-/// devices with the `t3` share); `GET /api/t3/ca` for every paired device.
+/// `GET /api/t3/threads`, `POST /api/t3/import`, `/api/t3/export`,
+/// `/api/t3/pulled` and `/api/t3/link` (paired devices with the `t3` share);
+/// `GET /api/t3/ca` for every paired device.
 pub fn serve(mut req: Request, path: &str, own_token: Option<&str>, password: Option<String>, log: &dyn Fn(String)) -> Result<()> {
     let Some(client) = build::requester(own_token, password.as_deref()) else {
         return req.respond(Response::from_string("only for paired devices\n").with_status_code(403)).map_err(Into::into);
@@ -616,6 +996,14 @@ pub fn serve(mut req: Request, path: &str, own_token: Option<&str>, password: Op
                     req.respond(Response::from_string(format!("{e:#}\n")).with_status_code(400)).map_err(Into::into)
                 }
             }
+        }
+        "/api/t3/export" => match export(&mut req, &cfg, &client, log) {
+            Ok(resp) => req.respond(resp).map_err(Into::into),
+            Err((code, text)) => req.respond(Response::from_string(text).with_status_code(code)).map_err(Into::into),
+        },
+        "/api/t3/pulled" => {
+            let (code, text) = pulled(&mut req, &cfg, &client);
+            req.respond(Response::from_string(text).with_status_code(code)).map_err(Into::into)
         }
         "/api/t3/import" => {
             let name = cfg.peers.iter().find(|p| p.id == client).map(|p| p.name.clone()).unwrap_or_else(|| client.clone());
@@ -1193,9 +1581,11 @@ fn official_import(c: &Connection, root: &Path, project_id: Option<&str>, b: &Bu
     };
     let mut rpc = Rpc::connect(&origin).map_err(|e| format!("{e:#}"))?;
     let scan = rpc.call("agentSessions.scan", json!({})).map_err(|e| format!("{e:#}"))?;
-    let count = scan["candidates"].as_array().into_iter().flatten().find(|c| c["projectId"].as_str() == Some(project.as_str())).and_then(|c| c["threadCount"].as_u64()).unwrap_or(0);
-    if count as usize > sessions {
-        return Err(format!("T3 Code's session import would also bring in {} other recent session(s) of this project", count as usize - sessions));
+    let count = scan["candidates"].as_array().into_iter().flatten().find(|c| c["projectId"].as_str() == Some(project.as_str())).and_then(|c| c["threadCount"].as_u64()).unwrap_or(0) as usize;
+    // Sessions T3 Code imported before (an earlier move into this project) count, but don't come again.
+    let before = imported_before(c, &project, &b.claude_sessions);
+    if count > sessions + before {
+        return Err(format!("T3 Code's session import would also bring in {} other recent session(s) of this project", count - sessions - before));
     }
     let res = rpc.call("agentSessions.import", json!({ "projectId": project, "expectedWorkspaceRoot": root_s })).map_err(|e| format!("{e:#}"))?;
     log(format!("t3: session import: {res}"));
@@ -1217,15 +1607,34 @@ fn official_import(c: &Connection, root: &Path, project_id: Option<&str>, b: &Bu
     {
         log(format!("t3: keeping the title: {e:#}"));
     }
+    // Moved away from here before: the import finds it in the archive.
+    let archived = c.query_row("SELECT archived_at IS NOT NULL FROM orchestration_v2_projection_threads WHERE thread_id = ?1", [&id], |r| r.get::<_, bool>(0)).unwrap_or(false);
+    if archived && let Err(e) = rpc.dispatch(json!({ "type": "thread.unarchive", "threadId": id })) {
+        log(format!("t3: restoring the thread from the archive: {e:#}"));
+    }
     if let Err(e) = rpc.dispatch(json!({ "type": "thread.unsettle", "threadId": id, "reason": "user" })) {
         log(format!("t3: moving the thread to Active: {e:#}"));
     }
     Ok(id)
 }
 
-/// Whether an agent is working in `thread` here.
+/// Threads of `project` T3 Code's session import made (and that are still
+/// there), except those of `sessions`.
+fn imported_before(c: &Connection, project: &str, sessions: &[String]) -> usize {
+    let Ok(mut st) = c.prepare("SELECT thread_id FROM orchestration_v2_projection_threads WHERE project_id = ?1 AND thread_id LIKE 'import:%' AND deleted_at IS NULL AND archived_at IS NULL") else { return 0 };
+    let ids: Vec<String> = st.query_map([project], |r| r.get(0)).map(|rows| rows.flatten().collect()).unwrap_or_default();
+    ids.iter().filter(|id| !sessions.iter().any(|s| id.ends_with(&format!(":{s}")))).count()
+}
+
+/// Whether an agent is working in `thread` here (a run that is not done:
+/// queued, starting, running or waiting for an answer).
 fn thread_busy(c: &Connection, thread: &str) -> bool {
-    c.query_row("SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ?1 AND status = 'running')", [thread], |r| r.get(0)).unwrap_or(false)
+    c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ?1 AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting'))",
+        [thread],
+        |r| r.get(0),
+    )
+    .unwrap_or(false)
 }
 
 /// Archives the moved thread here – in T3 Code it can be restored from the
@@ -1238,7 +1647,7 @@ fn archive_moved(thread: &str) -> Result<&'static str> {
     let busy = open_ro().map(|c| thread_busy(&c, thread)).unwrap_or(false);
     if !busy {
         archive_now(thread)?;
-        return Ok("archived here");
+        return Ok("archived");
     }
     let exe = std::env::current_exe()?;
     let mut cmd = std::process::Command::new(exe);
@@ -1255,7 +1664,7 @@ fn archive_moved(thread: &str) -> Result<&'static str> {
         }
     }
     cmd.spawn().context("starting the archiver")?;
-    Ok("archived here once the agent's current answer is done")
+    Ok("archived once its agent's current answer is done")
 }
 
 fn archive_now(thread: &str) -> Result<()> {
@@ -1270,18 +1679,23 @@ pub fn archive_when_idle(thread: &str) -> Result<()> {
     let deadline = std::time::Instant::now() + Duration::from_secs(2 * 3600);
     // A moment for the agent to finish its answer after the move returned.
     std::thread::sleep(Duration::from_secs(3));
-    while std::time::Instant::now() < deadline {
-        match open_ro() {
-            Ok(c) if !thread_busy(&c, thread) => {
-                drop(c);
-                // The run just ended: let T3 Code settle it first.
-                std::thread::sleep(Duration::from_secs(2));
-                return archive_now(thread);
-            }
-            _ => std::thread::sleep(Duration::from_secs(3)),
-        }
+    if !wait_idle(|| open_ro().map(|c| thread_busy(&c, thread)).unwrap_or(true), Duration::from_secs(3), deadline) {
+        return Ok(());
     }
-    Ok(())
+    // The run just ended: let T3 Code settle it first.
+    std::thread::sleep(Duration::from_secs(2));
+    archive_now(thread)
+}
+
+/// Polls `busy` every `poll` until it says no (true) or `deadline` passes (false).
+fn wait_idle(busy: impl Fn() -> bool, poll: Duration, deadline: std::time::Instant) -> bool {
+    while std::time::Instant::now() < deadline {
+        if !busy() {
+            return true;
+        }
+        std::thread::sleep(poll);
+    }
+    false
 }
 
 fn insert(tx: &Connection, t: &Table, verb: &str) -> Result<usize> {
@@ -1669,19 +2083,8 @@ pub fn list(on: Option<&str>) -> Result<()> {
     let list = match on.filter(|s| *s != "local") {
         None => threads()?,
         Some(spec) => {
-            let mut cfg = Config::load()?;
-            let peer = cfg.peer(spec).cloned().ok_or_else(|| anyhow!("'{spec}' is not paired – see `devcmd devices`"))?;
-            if peer.addr.is_empty() {
-                peers::refresh(&mut cfg);
-            }
-            let peer = cfg.peer(&peer.id).cloned().unwrap_or(peer);
-            let (status, body) = crate::server::http("GET", &peers::endpoint(&cfg, Some(&peer)), "/api/t3/threads", None, Duration::from_secs(30))
-                .map_err(|e| e.context(format!("{} is not reachable", peer.name)))?;
-            match status {
-                200 => serde_json::from_str(&body)?,
-                404 => bail!("{} runs an older devcmd without `t3` – update it (devcmd update --all)", peer.name),
-                _ => bail!("{}: {}", peer.name, body.trim()),
-            }
+            let (cfg, peer) = paired(spec)?;
+            remote_threads(&cfg, &peer)?
         }
     };
     if list.is_empty() {
@@ -1700,7 +2103,7 @@ pub fn list(on: Option<&str>) -> Result<()> {
             println!("  {mark} {}  {:<50}  \x1b[2m{}  {}\x1b[0m", short(&t.id), t.title, t.provider, t.updated.get(..16).unwrap_or(&t.updated).replace('T', " "));
         }
     }
-    println!("\x1b[2m● this thread  ◐ an agent is working · move one: devcmd t3 move <id|title> --to <device>\x1b[0m");
+    println!("\x1b[2m● this thread  ◐ an agent is working · move one: devcmd t3 move <id|title> --to <device> · fetch one: devcmd t3 pull <id|title> --from <device>\x1b[0m");
     Ok(())
 }
 
@@ -1755,5 +2158,71 @@ mod tests {
         insert(&c, &t, "INSERT").unwrap();
         let (n, b): (i64, Vec<u8>) = c.query_row("SELECT n, b FROM t", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((n, b), (1, vec![1, 2]));
+    }
+
+    fn info(id: &str, project_id: &str, project: &str, root: &str) -> ThreadInfo {
+        ThreadInfo { id: id.into(), title: format!("thread {id}"), project: project.into(), provider: String::new(), updated: String::new(), running: false, cwd: root.into(), project_id: project_id.into(), project_root: root.into() }
+    }
+
+    #[test]
+    fn projects() {
+        // Newest first, as `threads()` lists them.
+        let list = vec![info("c3", "p1", "devcmd", "/h/devcmd"), info("b2", "p2", "Website", "/h/web"), info("a1", "p1", "devcmd", "/h/devcmd")];
+        assert_eq!(pick_project(&list, "devcmd", None, false).unwrap().0, "p1");
+        assert_eq!(pick_project(&list, "/h/web/", None, false).unwrap().0, "p2");
+        assert_eq!(pick_project(&list, "web", None, false).unwrap().0, "p2");
+        assert_eq!(pick_project(&list, "", Some("b2"), false).unwrap().0, "p2");
+        assert!(pick_project(&list, "", None, false).is_err());
+        assert!(pick_project(&list, "nothing", None, false).is_err());
+        let ids: Vec<String> = project_threads(&list, "p1").into_iter().map(|t| t.id).collect();
+        assert_eq!(ids, ["a1", "c3"]);
+    }
+
+    #[test]
+    fn imported_sessions() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, project_id TEXT, deleted_at TEXT, archived_at TEXT);
+             INSERT INTO orchestration_v2_projection_threads VALUES ('import:claude:s1', 'p', NULL, NULL), ('import:claude:s2', 'p', NULL, NULL),
+               ('import:claude:s3', 'p', NULL, '2026'), ('import:claude:s4', 'q', NULL, NULL), ('plain', 'p', NULL, NULL);",
+        )
+        .unwrap();
+        assert_eq!(imported_before(&c, "p", &[]), 2);
+        assert_eq!(imported_before(&c, "p", &["s2".into()]), 1);
+    }
+
+    /// The deferred archive (`archive-when-idle`): it waits while the thread
+    /// has a running run, and goes on once that run ended.
+    #[test]
+    fn archive_waits_for_the_run() {
+        let dir = std::env::temp_dir().join(format!("devcmd-t3-busy-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("state.sqlite");
+        let c = Connection::open(&db).unwrap();
+        c.execute_batch(
+            "CREATE TABLE orchestration_v2_projection_runs (run_id TEXT, thread_id TEXT, status TEXT);
+             INSERT INTO orchestration_v2_projection_runs VALUES ('r0', 't', 'completed'), ('r1', 't', 'running'), ('r2', 'other', 'running');",
+        )
+        .unwrap();
+        assert!(thread_busy(&c, "t"));
+        assert!(!thread_busy(&c, "idle"));
+        c.execute("INSERT INTO orchestration_v2_projection_runs VALUES ('r3', 'w', 'waiting'), ('r4', 'd', 'cancelled')", []).unwrap();
+        assert!(thread_busy(&c, "w"));
+        assert!(!thread_busy(&c, "d"));
+        let ro = Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        // Still running at the deadline: no archive.
+        let soon = std::time::Instant::now() + Duration::from_millis(200);
+        assert!(!wait_idle(|| thread_busy(&ro, "t"), Duration::from_millis(20), soon));
+        // The run ends meanwhile: archived after it, not before.
+        let start = std::time::Instant::now();
+        let ender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            c.execute("UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE run_id = 'r1'", []).unwrap();
+        });
+        assert!(wait_idle(|| thread_busy(&ro, "t"), Duration::from_millis(20), start + Duration::from_secs(10)));
+        assert!(start.elapsed() >= Duration::from_millis(300));
+        assert!(thread_busy(&ro, "other"));
+        ender.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 }

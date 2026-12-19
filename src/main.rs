@@ -847,6 +847,9 @@ enum T3Cmd {
         /// Target device
         #[arg(long)]
         to: String,
+        /// Move all threads of a project (title or folder; without a value: the thread's project)
+        #[arg(long, num_args = 0..=1, default_missing_value = "")]
+        project: Option<String>,
         /// Also send the project's ignored .env files
         #[arg(long)]
         env: bool,
@@ -873,6 +876,30 @@ enum T3Cmd {
         /// All paired devices (the default)
         #[arg(long)]
         all: bool,
+    },
+    /// Fetch a thread from a paired device (there: devcmd allow t3); it is
+    /// archived there once it is here
+    Pull {
+        /// Thread id, id prefix or part of its title there (devcmd t3 list --on <device>)
+        thread: Option<String>,
+        /// Device to fetch it from
+        #[arg(long)]
+        from: String,
+        /// Pull all threads of a project (title or folder; without a value: the thread's project)
+        #[arg(long, num_args = 0..=1, default_missing_value = "")]
+        project: Option<String>,
+        /// Also fetch the project's ignored .env files (there: devcmd allow env)
+        #[arg(long)]
+        env: bool,
+        /// Don't restart T3 Code here (only with a 1:1 copy)
+        #[arg(long)]
+        no_restart: bool,
+        /// Copy the thread 1:1 (tool calls, subagents) instead of T3 Code's session import
+        #[arg(long)]
+        full: bool,
+        /// Keep the thread there as well (by default it is archived there once here)
+        #[arg(long)]
+        keep: bool,
     },
     /// Archives a moved thread once its agent is done (started by `move`)
     #[command(hide = true)]
@@ -963,7 +990,7 @@ enum Share {
     Browse,
     /// project .env files (devcmd env) – they hold secrets
     Env,
-    /// T3 Code: receiving its threads (devcmd t3 move)
+    /// T3 Code threads: moved here, listed and pulled from here (devcmd t3)
     T3,
 }
 
@@ -1295,7 +1322,8 @@ fn real_main() -> Result<()> {
             Some(T3ProxyCmd::Trust { device, print }) => t3proxy::trust(&device, print),
             Some(T3ProxyCmd::Ca) => t3proxy::print_ca(),
         },
-        Some(Cmd::T3(T3Cmd::Move { thread, to, env, no_restart, full, keep, dry_run })) => t3::move_thread(t3::MoveOpts { thread, to, env, no_restart, full, keep, dry_run }),
+        Some(Cmd::T3(T3Cmd::Move { thread, to, project, env, no_restart, full, keep, dry_run })) => t3::move_thread(t3::MoveOpts { thread, to, project, env, no_restart, full, keep, dry_run }),
+        Some(Cmd::T3(T3Cmd::Pull { thread, from, project, env, no_restart, full, keep })) => t3::pull(t3::PullOpts { thread, from, project, env, no_restart, full, keep }),
         Some(Cmd::T3(T3Cmd::Doctor { on, all: _ })) => t3doctor::run(on.as_deref()),
         Some(Cmd::T3(T3Cmd::ArchiveWhenIdle { thread })) => t3::archive_when_idle(&thread),
         Some(Cmd::T3(T3Cmd::Link { device, access, restart })) => t3link::link(t3link::LinkOpts { device, access, restart }),
@@ -1873,9 +1901,11 @@ fn share_access(what: Option<Share>, on: bool, only: Vec<String>, projects: Vec<
     row(K::Clipboard, "read and set the clipboard (devcmd clip)");
     row(K::Logs, "read the devcmd log, container and service logs (devcmd logs)");
     row(K::Browse, "list and fetch files of the home directory (devcmd ls / fetch)");
+    row(K::Env, "read and write the .env files of projects here (devcmd env)");
+    row(K::T3, "T3 Code threads: move them here, list and pull them from here (devcmd t3)");
     let slug = util::slug(&cfg.device_name());
     match (what, on) {
-        (None, _) => println!("\nChange with: devcmd allow|deny <builds|docker|ports|shell|files|clipboard|logs|browse> [--for <device>]"),
+        (None, _) => println!("\nChange with: devcmd allow|deny <builds|docker|ports|shell|files|clipboard|logs|browse|env|t3> [--for <device>]"),
         (Some(Share::Docker), true) => println!("\nOn a paired device:  devcmd docker connect {slug}"),
         (Some(Share::Browse), true) => println!("\nOn a paired device:  devcmd ls {slug}:   (hidden files: [browse] hidden = true)"),
         (Some(Share::Shell), true) => println!("\nOn a paired device:  devcmd shell --on {slug}"),

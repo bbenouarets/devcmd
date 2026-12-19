@@ -346,7 +346,8 @@ impl TuiConfig {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct T3Config {
-    /// Paired devices may move T3 Code threads here (`devcmd allow t3`).
+    /// Paired devices may move T3 Code threads here, and list and pull
+    /// them from here (`devcmd allow t3`).
     pub accept: bool,
     /// Only these paired devices (ids); empty: all paired devices.
     #[serde(skip_serializing_if = "Vec::is_empty")]
