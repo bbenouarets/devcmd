@@ -312,26 +312,8 @@ fn items(app: &App, tab: Tab) -> (Vec<ListItem<'static>>, String, &'static str) 
             (items, format!("{head} · {} files · {staged} staged", st.files.len()), "✓ Working tree clean")
         }
         Tab::Log => {
-            let items = app
-                .log
-                .iter()
-                .map(|l| {
-                    let mut spans = highlight::graph_spans(&l.graph);
-                    if let Some(c) = &l.commit {
-                        let marked = app.git.mark.as_deref().is_some_and(|m| m.starts_with(&c.hash) || c.hash.starts_with(m));
-                        spans.push(Span::styled(format!("{} ", c.hash), if marked { th::pill(PEACH) } else { Style::new().fg(YELLOW) }));
-                        if !c.refs.is_empty() {
-                            for r in c.refs.split(", ") {
-                                spans.extend(highlight::ref_chip(r));
-                                spans.push(Span::raw(" "));
-                            }
-                        }
-                        spans.push(Span::styled(c.subject.clone(), th::text()));
-                        spans.push(Span::styled(format!("  {} · {}", c.author, c.date), th::subtle()));
-                    }
-                    ListItem::new(Line::from(spans))
-                })
-                .collect();
+            // Virtualised: the rows are built in `log_rows` for the visible window.
+            let items = Vec::new();
             let mut extra = if app.log_all { "all branches".to_string() } else { app.status.branch.clone() };
             if !app.gx.log_filter.is_empty() {
                 extra = format!("{extra} · /{}", app.gx.log_filter);
@@ -429,6 +411,40 @@ fn list_len(app: &App, tab: Tab) -> usize {
     }
 }
 
+/// Rows of the commit log in `window`.
+fn log_rows(app: &App, window: std::ops::Range<usize>) -> Vec<ListItem<'static>> {
+    app.log[window]
+        .iter()
+        .map(|l| {
+            let mut spans = highlight::graph_spans(&l.graph);
+            if let Some(c) = &l.commit {
+                let marked = app.git.mark.as_deref().is_some_and(|m| m.starts_with(&c.hash) || c.hash.starts_with(m));
+                spans.push(Span::styled(format!("{} ", c.hash), if marked { th::pill(PEACH) } else { Style::new().fg(YELLOW) }));
+                if !c.refs.is_empty() {
+                    for r in c.refs.split(", ") {
+                        spans.extend(highlight::ref_chip(r));
+                        spans.push(Span::raw(" "));
+                    }
+                }
+                spans.push(Span::styled(c.subject.clone(), th::text()));
+                spans.push(Span::styled(format!("  {} · {}", c.author, c.date), th::subtle()));
+            }
+            ListItem::new(Line::from(spans))
+        })
+        .collect()
+}
+
+/// Draws a panel's list; the log only builds its visible rows.
+#[allow(clippy::too_many_arguments)]
+fn panel_list(f: &mut Frame, app: &mut App, tab: Tab, area: Rect, block: ratatui::widgets::Block<'static>, items: Vec<ListItem<'static>>, focused: bool, empty: &str) {
+    if tab != Tab::Log {
+        return ui::render_list(f, app, list_id(tab), area, block, items, focused, empty);
+    }
+    let window = ui::list_window(app, ListId::Log, block.inner(area).height, app.log.len());
+    let rows = log_rows(app, window.clone());
+    ui::render_window(f, app, ListId::Log, area, block, rows, window, focused, empty);
+}
+
 fn list_id(tab: Tab) -> ListId {
     match tab {
         Tab::Status => ListId::Status,
@@ -497,7 +513,7 @@ fn draw_panel(f: &mut Frame, app: &mut App, area: Rect, i: usize, title: &str, t
         f.render_widget(block, area);
         return;
     }
-    ui::render_list(f, app, list_id(tab), area, block, items, focused, empty);
+    panel_list(f, app, tab, area, block, items, focused, empty);
 }
 
 /// Narrow terminals: a panel strip, the focused panel and the main pane below.
@@ -520,13 +536,47 @@ fn draw_narrow(f: &mut Frame, app: &mut App, area: Rect, focus: usize) {
     let focused = app.focus == Focus::List;
     let (items, extra, empty) = items(app, tab);
     let block = ui::pane_block(ui::title_line(title, Some(extra), focused), focused);
-    ui::render_list(f, app, list_id(tab), list, block, items, focused, empty);
+    panel_list(f, app, tab, list, block, items, focused, empty);
     ui::draw_detail(f, app, detail);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The log builds only its visible rows; scrolling, the selection and
+    /// clicks (the pane's offset) behave like a full list.
+    #[test]
+    fn virtual_log_window() {
+        let dir = std::env::temp_dir().join(format!("devcmd-vlog-{}", std::process::id()));
+        let mut app = App::new(dir);
+        app.log = (0..5000)
+            .map(|i| crate::git::LogLine {
+                graph: "* ".into(),
+                commit: Some(crate::git::CommitSummary { hash: format!("{i:07x}"), author: "a".into(), date: "now".into(), refs: String::new(), subject: format!("commit {i}") }),
+            })
+            .collect();
+        app.log_pane.set_len(app.log.len());
+        app.log_pane.select(4321);
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 12)).unwrap();
+        term.draw(|f| {
+            let block = ui::pane_block("", true);
+            let area = f.area();
+            panel_list(f, &mut app, Tab::Log, area, block, Vec::new(), true, "");
+        })
+        .unwrap();
+        let screen: String = term.backend().buffer().content.iter().map(|c| c.symbol()).collect();
+        assert!(screen.contains("▌ ● 00010e1 commit 4321"), "{screen}");
+        let off = app.log_pane.state.offset();
+        assert!(off <= 4321 && 4321 < off + 10 && off > 4000, "{off}");
+        // Moving up past the window scrolls it with two rows of padding.
+        app.log_pane.select(off);
+        assert_eq!(ui::list_window(&mut app, ListId::Log, 10, 5000).start, off - 2);
+        app.log_pane.select(0);
+        assert_eq!(ui::list_window(&mut app, ListId::Log, 10, 5000), 0..10);
+        app.log_pane.select(4999);
+        assert_eq!(ui::list_window(&mut app, ListId::Log, 10, 5000), 4990..5000);
+    }
 
     #[test]
     fn panel_heights() {

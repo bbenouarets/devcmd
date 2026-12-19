@@ -74,7 +74,7 @@ fn run_with(cwd: PathBuf, clean: bool, setup: impl FnOnce(&mut App)) -> Result<(
         prev_hook(info);
     }));
 
-    let mut app = App::new(cwd);
+    let mut app = App::new_lazy(cwd);
     if !clean {
         app.load_init(&config_dir());
     }
@@ -85,11 +85,21 @@ fn run_with(cwd: PathBuf, clean: bool, setup: impl FnOnce(&mut App)) -> Result<(
     // Every installation serves; without background service the TUI does.
     app.ensure_server();
     setup(&mut app);
-    let result = event_loop(&mut terminal, &mut app);
+    // `DEVCMD_TUI_EXIT=first-frame`: draw once, report the time to the first
+    // frame on stderr and quit (startup measurements, docs/development.md).
+    let result = if std::env::var("DEVCMD_TUI_EXIT").is_ok_and(|v| v == "first-frame") {
+        terminal.draw(|f| ui::draw(f, &mut app)).map(|_| ()).map_err(Into::into)
+    } else {
+        event_loop(&mut terminal, &mut app)
+    };
+    let first_frame = started.elapsed();
 
     let _ = execute!(io::stdout(), DisableMouseCapture);
     ratatui::restore();
     drop(app); // stops an embedded server
+    if std::env::var("DEVCMD_TUI_EXIT").is_ok_and(|v| v == "first-frame") {
+        eprintln!("first frame after {:.1} ms", first_frame.as_secs_f64() * 1000.0);
+    }
     result
 }
 
@@ -328,6 +338,80 @@ mod snapshot {
             app.tick();
             term.draw(|f| ui::draw(f, &mut app)).unwrap();
             emit(&term, "final", &mut step);
+        }
+    }
+
+    /// The interactive TUI reads only the status before its first frame; the
+    /// other lists come from a worker, and an older result never replaces a
+    /// newer one.
+    #[test]
+    fn lazy_git_lists() {
+        let base = std::env::temp_dir().join(format!("devcmd-lazy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let git = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(&base).args(args).output().unwrap().status.success(), "{args:?}");
+        git(&["init", "-q", "-b", "main"]);
+        for i in 0..3 {
+            std::fs::write(base.join("a.txt"), format!("{i}")).unwrap();
+            git(&["add", "a.txt"]);
+            git(&["-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", &format!("c{i}")]);
+        }
+        std::fs::write(base.join("b.txt"), "new").unwrap();
+        let mut app = App::new_lazy(base.clone());
+        assert_eq!(app.status.files.len(), 1, "status before the first frame");
+        assert!(app.log.is_empty(), "log comes later");
+        assert!(app.needs_fast_tick(), "ticks fast while the worker runs");
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while app.log.is_empty() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+            app.tick();
+        }
+        assert_eq!(app.log.iter().filter(|l| l.commit.is_some()).count(), 3);
+        assert_eq!(app.branches.len(), 1);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Frame and tick costs per tool for a repository (docs/development.md):
+    /// `DEVCMD_BENCH=<repo> cargo test --release draw_bench -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn draw_bench() {
+        let Ok(dir) = std::env::var("DEVCMD_BENCH") else { return };
+        let t = std::time::Instant::now();
+        let mut app = App::new(PathBuf::from(dir));
+        println!("App::new {:>8.2} ms", t.elapsed().as_secs_f64() * 1e3);
+        let t = std::time::Instant::now();
+        app.after_change();
+        println!("after_change (blocking) {:>8.2} ms", t.elapsed().as_secs_f64() * 1e3);
+        let t = std::time::Instant::now();
+        let mut lazy = App::new_lazy(PathBuf::from(std::env::var("DEVCMD_BENCH").unwrap()));
+        println!("App::new_lazy {:>8.2} ms", t.elapsed().as_secs_f64() * 1e3);
+        let t = std::time::Instant::now();
+        lazy.after_change();
+        println!("after_change (lazy, UI thread) {:>8.2} ms", t.elapsed().as_secs_f64() * 1e3);
+        drop(lazy);
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+            app.refresh_sync(false);
+        }
+        println!("refresh_sync {:>8.3} ms", t.elapsed().as_secs_f64() * 1e3 / 20.0);
+        let mut term = Terminal::new(TestBackend::new(200, 50)).unwrap();
+        for id in ["git", "log", "devices", "run", "ports", "clean", "monitor", "security", "repos", "start"] {
+            app.run_action(&format!("tool.open:{id}"));
+            app.tick();
+            term.draw(|f| ui::draw(f, &mut app)).unwrap();
+            let n = 50;
+            let t = std::time::Instant::now();
+            for _ in 0..n {
+                term.draw(|f| ui::draw(f, &mut app)).unwrap();
+            }
+            let draw = t.elapsed().as_secs_f64() * 1e3 / n as f64;
+            let t = std::time::Instant::now();
+            for _ in 0..n {
+                app.tick();
+            }
+            let tick = t.elapsed().as_secs_f64() * 1e3 / n as f64;
+            println!("{id:<9} draw {draw:>7.3} ms   tick {tick:>7.3} ms");
         }
     }
 }

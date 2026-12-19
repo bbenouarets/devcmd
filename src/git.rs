@@ -309,7 +309,7 @@ pub fn log(dir: &Path, all: bool, limit: usize) -> Result<Vec<LogLine>> {
 
 // ---------------------------------------------------------------- branches
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Branch {
     pub name: String,
     pub remote: bool,

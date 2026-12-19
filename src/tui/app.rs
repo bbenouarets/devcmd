@@ -369,6 +369,44 @@ pub enum JobResult {
     GitX(super::gitx::Loaded),
     /// A registered tool's background result.
     Tool(Box<dyn FnOnce(&mut App) + Send>),
+    /// Git lists read in the background (`App::lazy_git`).
+    GitLists(Box<GitLists>),
+}
+
+/// Git lists read by a background worker; `None`: not asked for. Results of
+/// an older request never replace those of a newer one (`gen`).
+#[derive(Default)]
+pub struct GitLists {
+    generation: u64,
+    repo: PathBuf,
+    status: Option<Result<Status, String>>,
+    log: Option<Result<Vec<LogLine>, String>>,
+    branches: Option<Result<Vec<Branch>, String>>,
+    worktrees: Option<Result<Vec<Worktree>, String>>,
+    stashes: Option<Result<Vec<Stash>, String>>,
+}
+
+fn err_text<T>(r: Result<T>) -> Result<T, String> {
+    r.map_err(|e| e.to_string())
+}
+
+impl GitLists {
+    /// Reads the lists of `tabs` (git panels) in `repo`.
+    fn load(generation: u64, repo: PathBuf, tabs: &[Tab], log_all: bool, filter: &str) -> Self {
+        let mut out = GitLists { generation, ..Default::default() };
+        for t in tabs {
+            match t {
+                Tab::Status => out.status = Some(err_text(git::status(&repo))),
+                Tab::Log => out.log = Some(err_text(super::gitx::load_log(&repo, log_all, filter))),
+                Tab::Branches => out.branches = Some(err_text(git::branches(&repo))),
+                Tab::Worktrees => out.worktrees = Some(err_text(git::worktrees(&repo))),
+                Tab::Stash => out.stashes = Some(err_text(git::stashes(&repo))),
+                _ => {}
+            }
+        }
+        out.repo = repo;
+        out
+    }
 }
 
 pub struct Hint {
@@ -580,10 +618,31 @@ pub struct App {
     commit_draft: String,
     pub pending: Option<Effect>,
     pub quit: bool,
+    /// Read git lists in the background instead of on the UI thread (the
+    /// interactive TUI; tests read them synchronously).
+    pub lazy_git: bool,
+    /// Generation of the last git list request, the generation each list
+    /// (status, log, branches, worktrees, stash) was last read at, and the
+    /// requests still running.
+    git_gen: u64,
+    git_applied: [u64; 5],
+    git_running: usize,
 }
 
 impl App {
+    /// Reads every git list before it returns (tests).
+    #[cfg(test)]
     pub fn new(cwd: PathBuf) -> Self {
+        Self::with_git(cwd, false)
+    }
+
+    /// The interactive TUI: only the status (for the title bar) is read before
+    /// the first frame, the other git lists arrive from a background worker.
+    pub fn new_lazy(cwd: PathBuf) -> Self {
+        Self::with_git(cwd, true)
+    }
+
+    fn with_git(cwd: PathBuf, lazy_git: bool) -> Self {
         let (tx, rx) = channel();
         let repo = git::repo_root(&cwd).ok();
         let repo_name = repo
@@ -702,6 +761,10 @@ impl App {
             commit_draft: String::new(),
             pending: None,
             quit: false,
+            lazy_git,
+            git_gen: 0,
+            git_applied: [0; 5],
+            git_running: 0,
         };
         app.apply_tui_config();
         app.refresh_all();
@@ -717,7 +780,9 @@ impl App {
     pub fn refresh_all(&mut self) {
         self.refresh_sync(false);
         self.refresh_status();
-        if self.repo.is_some() {
+        if self.repo.is_some() && self.lazy_git {
+            self.spawn_git_lists(&[Tab::Log, Tab::Branches, Tab::Worktrees, Tab::Stash]);
+        } else if self.repo.is_some() {
             self.refresh_tab_data(Tab::Log);
             self.refresh_tab_data(Tab::Branches);
             self.refresh_tab_data(Tab::Worktrees);
@@ -728,7 +793,15 @@ impl App {
 
     fn refresh_status(&mut self) {
         let Some(repo) = self.repo.clone() else { return };
-        match git::status(&repo) {
+        self.git_gen += 1;
+        self.git_applied[0] = self.git_gen;
+        let res = git::status(&repo);
+        self.apply_status(res.map_err(|e| e.to_string()));
+    }
+
+    /// Shows a newly read status, keeping the selected file.
+    fn apply_status(&mut self, res: Result<Status, String>) {
+        match res {
             Ok(st) => {
                 // Keep the selection on the same file if possible.
                 let prev = self.selected_file().map(|f| (f.path.clone(), f.section));
@@ -740,9 +813,71 @@ impl App {
                     }
                 self.fix_status_selection(1);
             }
-            Err(e) => self.toast(Level::Error, e.to_string()),
+            Err(e) => self.toast(Level::Error, e),
         }
         self.last_refresh = Instant::now();
+    }
+
+    /// Reads the lists of `tabs` in the background ([`GitLists`]).
+    fn spawn_git_lists(&mut self, tabs: &[Tab]) {
+        let Some(repo) = self.repo.clone() else { return };
+        self.git_gen += 1;
+        self.git_running += 1;
+        let (generation, tabs, all, filter) = (self.git_gen, tabs.to_vec(), self.log_all, self.gx.log_filter.clone());
+        self.spawn_quiet("git lists", move || JobResult::GitLists(Box::new(GitLists::load(generation, repo, &tabs, all, &filter))));
+    }
+
+    /// Applies lists from the worker unless newer ones are shown already.
+    fn apply_git_lists(&mut self, l: GitLists) {
+        self.git_running = self.git_running.saturating_sub(1);
+        if self.repo.as_ref() != Some(&l.repo) {
+            return;
+        }
+        let fresh = |applied: &mut u64| {
+            let ok = l.generation >= *applied;
+            if ok {
+                *applied = l.generation;
+            }
+            ok
+        };
+        let mut errors = Vec::new();
+        let mut shown = false;
+        if let Some(r) = l.status
+            && fresh(&mut self.git_applied[0])
+        {
+            let before = (files_signature(&self.status), self.status.branch.clone(), self.status.ahead, self.status.behind);
+            self.apply_status(r);
+            shown |= before != (files_signature(&self.status), self.status.branch.clone(), self.status.ahead, self.status.behind);
+            if self.tab == Tab::Status {
+                self.reload_detail(true);
+            }
+        }
+        macro_rules! list {
+            ($field:expr, $i:expr, $target:ident, $pane:ident, $tab:expr) => {
+                if let Some(r) = $field
+                    && fresh(&mut self.git_applied[$i])
+                {
+                    match r {
+                        Ok(v) => {
+                            self.$target = v;
+                            self.$pane.set_len(self.$target.len());
+                            shown |= self.tab == $tab;
+                        }
+                        Err(e) => errors.push(e),
+                    }
+                }
+            };
+        }
+        list!(l.log, 1, log, log_pane, Tab::Log);
+        list!(l.branches, 2, branches, branch_pane, Tab::Branches);
+        list!(l.worktrees, 3, worktrees, wt_pane, Tab::Worktrees);
+        list!(l.stashes, 4, stashes, stash_pane, Tab::Stash);
+        if shown && matches!(self.tab, Tab::Log | Tab::Branches | Tab::Worktrees | Tab::Stash) {
+            self.reload_detail(false);
+        }
+        if let Some(e) = errors.into_iter().next() {
+            self.toast(Level::Error, e);
+        }
     }
 
     /// Re-reads vaults and open conflicts. Returns true if something changed.
@@ -893,6 +1028,14 @@ impl App {
 
     fn refresh_tab_data(&mut self, tab: Tab) {
         let Some(repo) = self.repo.clone() else { return };
+        if self.lazy_git && matches!(tab, Tab::Log | Tab::Branches | Tab::Worktrees | Tab::Stash) {
+            return self.spawn_git_lists(&[tab]);
+        }
+        // Read here: newer than whatever a worker still brings.
+        if let Some(i) = [Tab::Status, Tab::Log, Tab::Branches, Tab::Worktrees, Tab::Stash].iter().position(|t| *t == tab) {
+            self.git_gen += 1;
+            self.git_applied[i] = self.git_gen;
+        }
         let res: Result<()> = (|| {
             match tab {
                 Tab::Status => self.refresh_status(),
@@ -1375,6 +1518,7 @@ impl App {
                 },
                 JobResult::GitX(l) => super::gitx::on_loaded(self, l),
                 JobResult::Tool(f) => f(self),
+                JobResult::GitLists(l) => self.apply_git_lists(*l),
                 JobResult::RemoteRepos { url, result } => {
                     if self.remote_repos_url.as_deref() == Some(&url) {
                         match result {
@@ -1441,8 +1585,14 @@ impl App {
                 dirty |= self.probe_local_server();
             }
         }
-        // Cheap periodic refresh so the view follows edits made elsewhere.
-        if self.repo.is_some() && self.modal.is_none() && self.last_refresh.elapsed() > Duration::from_secs(3) {
+        // Periodic refresh so the view follows edits made elsewhere: every 3 s
+        // in Git, every 10 s elsewhere (title bar, toolbar badge); in the
+        // background in the interactive TUI.
+        let every = Duration::from_secs(if self.tab.tool().id == "git" { 3 } else { 10 });
+        if self.lazy_git && self.repo.is_some() && self.modal.is_none() && self.git_running == 0 && self.last_refresh.elapsed() > every {
+            self.last_refresh = Instant::now();
+            self.spawn_git_lists(&[Tab::Status]);
+        } else if !self.lazy_git && self.repo.is_some() && self.modal.is_none() && self.last_refresh.elapsed() > Duration::from_secs(3) {
             let before = files_signature(&self.status);
             let head = (self.status.branch.clone(), self.status.ahead, self.status.behind);
             self.refresh_status();
@@ -1459,7 +1609,7 @@ impl App {
     }
 
     pub fn needs_fast_tick(&self) -> bool {
-        !self.jobs.is_empty() || self.detail_due.is_some() || !self.seq.is_empty() || self.t3chat.live() || (self.lua.is_some() && self.procs.iter().any(|p| !p.announced))
+        !self.jobs.is_empty() || self.git_running > 0 || self.detail_due.is_some() || !self.seq.is_empty() || self.t3chat.live() || (self.lua.is_some() && self.procs.iter().any(|p| !p.announced))
     }
 
     /// `RunFinished` for Run entries that ended since the last tick.
@@ -3460,6 +3610,27 @@ fn device_base(cfg: &crate::config::Config, s: &ServerEntry) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// A worker's lists are shown unless a newer read happened meanwhile.
+    #[test]
+    fn older_git_lists_never_win() {
+        let dir = std::env::temp_dir().join(format!("devcmd-gen-{}", std::process::id()));
+        let mut app = App::new(dir.clone());
+        app.repo = Some(dir.clone());
+        let branch = |name: &str| Branch { name: name.into(), ..Default::default() };
+        let lists = |generation, name: &str| GitLists { generation, repo: dir.clone(), branches: Some(Ok(vec![branch(name)])), ..Default::default() };
+        app.git_running = 2;
+        app.git_gen = 7;
+        app.apply_git_lists(lists(7, "new"));
+        app.apply_git_lists(lists(5, "old"));
+        assert_eq!(app.branches.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["new"]);
+        assert_eq!(app.git_running, 0);
+        // Another repository's lists are dropped.
+        app.apply_git_lists(GitLists { generation: 9, repo: dir.join("x"), branches: Some(Ok(vec![])), ..Default::default() });
+        assert_eq!(app.branches.len(), 1);
+    }
+
     #[test]
     fn shell_words() {
         assert_eq!(super::shell_words(r#"a 'b c' "d e" f\ g ''"#), vec!["a", "b c", "d e", "f g", ""]);

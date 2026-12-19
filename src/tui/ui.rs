@@ -389,6 +389,59 @@ pub(super) fn render_list(f: &mut Frame, app: &mut App, id: ListId, area: Rect, 
     app.list_areas.push((id, inner));
 }
 
+/// The rows of a long list that fit into `height`: moves the pane's scroll
+/// offset like a `List` would (selection visible, two rows of padding) and
+/// returns the visible range. Build only those rows, then [`render_window`].
+pub(super) fn list_window(app: &mut App, id: ListId, height: u16, total: usize) -> std::ops::Range<usize> {
+    let pane = app.pane_mut(id);
+    let h = height as usize;
+    if h == 0 || total == 0 {
+        return 0..0;
+    }
+    let sel = pane.selected();
+    let pad = 2.min(h.saturating_sub(1) / 2);
+    let mut off = pane.state.offset();
+    if sel < off + pad {
+        off = sel.saturating_sub(pad);
+    }
+    if sel + pad >= off + h {
+        off = (sel + pad + 1).saturating_sub(h);
+    }
+    off = off.min(total.saturating_sub(h));
+    *pane.state.offset_mut() = off;
+    off..(off + h).min(total)
+}
+
+/// Draws the visible rows of a long list (`items` = the rows of `window`
+/// from [`list_window`]) – virtualised: a 20 000 commit log costs as much as
+/// one screen. Looks and behaves like [`render_list`].
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_window(f: &mut Frame, app: &mut App, id: ListId, area: Rect, block: Block<'static>, items: Vec<ListItem<'static>>, window: std::ops::Range<usize>, focused: bool, empty: &str) {
+    let inner = block.inner(area);
+    let pane = app.pane_mut(id);
+    let (total, sel) = (pane.len, pane.selected());
+    if total == 0 || items.is_empty() {
+        return render_list(f, app, id, area, block, items, focused, empty);
+    }
+    let list = List::new(items)
+        .block(block)
+        .highlight_style(if focused || !theme::look().cursorline { selected() } else { Style::new().bg(SELECTION) })
+        .highlight_symbol(Line::styled(if focused { "▌ " } else { "  " }, Style::new().fg(ACCENT)))
+        .highlight_spacing(ratatui::widgets::HighlightSpacing::Always);
+    let mut state = ListState::default().with_selected(sel.checked_sub(window.start));
+    f.render_stateful_widget(list, area, &mut state);
+    if total > inner.height as usize {
+        let mut sb = ScrollbarState::new(total.saturating_sub(inner.height as usize)).position(window.start);
+        f.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::VerticalRight).begin_symbol(None).end_symbol(None).thumb_style(Style::new().fg(SUBTLE)).track_style(Style::new().fg(BORDER)),
+            area.inner(ratatui::layout::Margin { horizontal: 0, vertical: 1 }),
+            &mut sb,
+        );
+    }
+    app.hits.push((inner, Hit::List(id)));
+    app.list_areas.push((id, inner));
+}
+
 pub(super) fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
     let focused = app.focus == Focus::Detail;
     let total = app.detail.lines.len();
