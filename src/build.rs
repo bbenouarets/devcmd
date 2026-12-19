@@ -172,6 +172,20 @@ struct Job {
     args: Vec<String>,
     /// The client prints to a terminal: ask tools for colours.
     color: bool,
+    /// Memory limit of the whole job (`3G`, `auto`): it is ended above it
+    /// (dev servers: the client starts it again).
+    #[serde(default)]
+    memory: Option<String>,
+}
+
+/// What a job reports about its memory (`m` frames).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct MemReport {
+    pub(crate) rss: u64,
+    pub(crate) limit: u64,
+    /// It was over the limit and is being ended.
+    pub(crate) restart: bool,
 }
 
 /// What a device offers for remote builds (part of `/api/info`).
@@ -400,7 +414,7 @@ pub(crate) fn rel_name(base: &Path, path: &Path) -> Option<String> {
 
 /// PATH for build tools. Services start with a minimal PATH, so add the
 /// login shell's PATH and the usual install locations of go, cargo and dotnet.
-fn tool_path() -> &'static std::ffi::OsString {
+pub(crate) fn tool_path() -> &'static std::ffi::OsString {
     static PATH: OnceLock<std::ffi::OsString> = OnceLock::new();
     PATH.get_or_init(|| {
         let mut dirs: Vec<PathBuf> = Vec::new();
@@ -647,7 +661,7 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
             };
             log(format!("{peer_name}: {} {} ({})", job.action.verb(), job.project, job.lang.map(|l| l.label()).unwrap_or("command")));
             crate::audit::record(&client, "builds", &format!("{} {}", job.action.verb(), job.project.rsplit_once('-').map(|(n, _)| n).unwrap_or(&job.project)));
-            run_job(req, &client, job)
+            run_job(req, &client, job, log)
         }
         (Method::Get, "/api/build/artifacts") => {
             let project = query_param(query, "project").unwrap_or_default();
@@ -1014,10 +1028,13 @@ fn script_for(job: &Job, lang: Lang, dir: &Path) -> Result<Option<String>> {
 struct JobGuard {
     child: Child,
     done: bool,
+    /// Where its process group is recorded (`procguard`).
+    record: PathBuf,
 }
 
 impl Drop for JobGuard {
     fn drop(&mut self) {
+        let _ = fs::remove_file(&self.record);
         if self.done {
             return;
         }
@@ -1053,7 +1070,7 @@ fn frame(w: &mut dyn Write, kind: u8, data: &[u8]) -> io::Result<()> {
     w.flush()
 }
 
-fn run_job(req: Request, client: &str, job: Job) -> Result<()> {
+fn run_job(req: Request, client: &str, job: Job, log: &dyn Fn(String)) -> Result<()> {
     let ws = Workspace::open(client, &job.project)?;
     let workdir = if job.workdir.is_empty() {
         ws.src()
@@ -1102,10 +1119,22 @@ fn run_job(req: Request, client: &str, job: Job) -> Result<()> {
         let _ = fs::create_dir_all(ws.out());
         cmd.env("DEVCMD_OUT", ws.out());
     }
+    let limit = job.memory.as_deref().and_then(crate::procguard::resolve_limit);
+    if let Some(limit) = limit
+        && let Some(opts) = crate::procguard::node_options(std::env::var("NODE_OPTIONS").ok().as_deref(), &args.join(" "), limit)
+    {
+        cmd.env("NODE_OPTIONS", opts);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
+    }
+    crate::procguard::die_with_parent(&mut cmd);
+    // What an earlier service left running in this workspace (killed, updated).
+    let record = ws.dir.join("job.json");
+    if let Some(old) = crate::procguard::reap(&record) {
+        log(format!("ended a left-over job of {client} (pid {}: {})", old.pid, old.command));
     }
     let child = match cmd.spawn() {
         Ok(c) => c,
@@ -1113,7 +1142,12 @@ fn run_job(req: Request, client: &str, job: Job) -> Result<()> {
     };
     // Close our copies of the pipe's write end: EOF arrives when the job ends.
     drop(cmd);
-    let mut guard = JobGuard { child, done: false };
+    let shown_cmd = args.last().map(|a| a.rsplit("exec ").next().unwrap_or(a).to_string()).unwrap_or_default();
+    crate::procguard::record(&record, child.id(), &shown_cmd);
+    let pgid = child.id();
+    let mut guard = JobGuard { child, done: false, record };
+    let mut mem = limit.map(crate::procguard::MemGuard::new);
+    let mut over = false;
 
     let tool = program.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let ws_dir = ws.dir.to_string_lossy().to_string();
@@ -1155,6 +1189,21 @@ fn run_job(req: Request, client: &str, job: Job) -> Result<()> {
                 }
             }
             break st;
+        }
+        if !over
+            && let Some(m) = mem.as_mut()
+            && let Some(too_big) = m.check(pgid)
+        {
+            frame(&mut out, b'm', &serde_json::to_vec(&MemReport { rss: m.rss, limit: m.limit, restart: too_big })?)?;
+            if too_big {
+                over = true;
+                let (rss, lim) = (crate::sysinfo::human_bytes(m.rss), crate::sysinfo::human_bytes(m.limit));
+                frame(&mut out, b'o', format!("\r\ndevcmd: the dev server uses {rss} (limit {lim}) – ending it\r\n").as_bytes())?;
+                crate::procguard::kill_group(pgid, Duration::from_secs(10));
+                if let Some(freed) = crate::procguard::trim_next_cache(&workdir) {
+                    frame(&mut out, b'o', format!("devcmd: removed .next/cache/webpack ({})\r\n", crate::sysinfo::human_bytes(freed)).as_bytes())?;
+                }
+            }
         }
         match rx.recv_timeout(Duration::from_secs(1)) {
             Ok(data) => frame(&mut out, b'o', &data)?,
@@ -1349,6 +1398,18 @@ fn pack_artifacts(job: &Job, lang: Option<Lang>, workdir: &Path, ws: &Workspace)
 }
 
 /// `devcmd builder clean`: removes all build workspaces on this device.
+/// At service start: ends jobs an earlier service left running (killed,
+/// updated) – their process groups are recorded in each workspace.
+pub fn reap_jobs(log: fn(String)) {
+    for client in fs::read_dir(builds_dir()).into_iter().flatten().flatten() {
+        for ws in fs::read_dir(client.path()).into_iter().flatten().flatten() {
+            if let Some(old) = crate::procguard::reap(&ws.path().join("job.json")) {
+                log(format!("ended a left-over job (pid {}: {})", old.pid, old.command));
+            }
+        }
+    }
+}
+
 pub fn clean() -> Result<u64> {
     let dir = builds_dir();
     let size = dir_size(&dir);
@@ -1603,7 +1664,7 @@ fn git_root(dir: &Path) -> Option<PathBuf> {
 
 /// Files that make up the project: everything git would not ignore.
 pub(crate) fn project_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
-    const SKIP: &[&str] = &[".git", ".devcmd", "target", "bin", "obj", "node_modules", ".vs", ".idea"];
+    const SKIP: &[&str] = &[".git", ".devcmd", "target", "bin", "obj", "node_modules", ".next", ".vs", ".idea"];
     let mut files = Vec::new();
     let add_walk = |dir: &Path, files: &mut Vec<(String, PathBuf)>, skip: &dyn Fn(&str) -> bool| {
         let mut found = Vec::new();
@@ -1842,6 +1903,8 @@ pub(crate) struct Prepared {
     pub(crate) root: PathBuf,
     pub(crate) rel: String,
     pub(crate) lang: Option<Lang>,
+    /// Memory limit for the job there (`Job::memory`).
+    pub(crate) memory: Option<String>,
     project: String,
     manifest: Manifest,
     paths: BTreeMap<String, PathBuf>,
@@ -1855,7 +1918,12 @@ impl Prepared {
 }
 
 pub(crate) fn prepare(opts: &Opts) -> Result<Prepared> {
-    let cwd = std::env::current_dir()?.canonicalize()?;
+    prepare_in(&std::env::current_dir()?, opts)
+}
+
+/// Like `prepare`, for the project at `cwd` instead of the current directory.
+pub(crate) fn prepare_in(cwd: &Path, opts: &Opts) -> Result<Prepared> {
+    let cwd = cwd.canonicalize().with_context(|| format!("{} is gone", cwd.display()))?;
     let root = git_root(&cwd).and_then(|r| r.canonicalize().ok()).unwrap_or_else(|| cwd.clone());
 
     // The project directory: nearest directory with a go.mod / Cargo.toml / *.csproj.
@@ -1886,7 +1954,7 @@ pub(crate) fn prepare(opts: &Opts) -> Result<Prepared> {
         manifest.insert(name.clone(), FileMeta { size: meta.len(), hash, exec: is_exec(&meta) });
         paths.insert(name, path);
     }
-    Ok(Prepared { root, rel, lang, project, manifest, paths })
+    Ok(Prepared { root, rel, lang, memory: None, project, manifest, paths })
 }
 
 fn describe(lang: Option<Lang>, action: Action) -> String {
@@ -1908,6 +1976,9 @@ pub fn run(opts: Opts) -> Result<i32> {
     run_on(&target, &p, &opts, &Console::Direct, &|_| {})
 }
 
+/// Receives a job's output and status lines (`Console::Sink`).
+pub(crate) type Sink = std::sync::Arc<dyn Fn(&[u8]) + Send + Sync>;
+
 /// Where the output of a job goes: straight to the terminal, or line by line
 /// with the device name in front (several devices at once).
 pub(crate) enum Console {
@@ -1915,6 +1986,26 @@ pub(crate) enum Console {
     Tagged(String),
     /// Status lines tagged, the program output collected (benchmarks).
     Capture(String, std::sync::Arc<Mutex<Vec<u8>>>),
+    /// Everything to `write` (dev servers: a session's log, or the terminal).
+    Sink(SinkConsole),
+}
+
+/// A dev server's console: output, cancel, memory reports.
+pub(crate) struct SinkConsole {
+    pub(crate) write: Sink,
+    /// The job ends as soon as it is set.
+    pub(crate) cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) mem: std::sync::Arc<JobMem>,
+    pub(crate) color: bool,
+}
+
+/// The memory of a running job as it reports it (0: unknown).
+#[derive(Default)]
+pub(crate) struct JobMem {
+    pub(crate) rss: std::sync::atomic::AtomicU64,
+    pub(crate) limit: std::sync::atomic::AtomicU64,
+    /// Memory at which it was ended for being over the limit.
+    pub(crate) restart: std::sync::atomic::AtomicU64,
 }
 
 static CONSOLE: Mutex<()> = Mutex::new(());
@@ -1923,6 +2014,7 @@ impl Console {
     fn status(&self, line: &str) {
         match self {
             Console::Direct => eprintln!("{line}"),
+            Console::Sink(c) => (c.write)(format!("{line}\n").as_bytes()),
             Console::Tagged(tag) | Console::Capture(tag, _) => {
                 let _g = CONSOLE.lock().unwrap();
                 eprintln!("{tag} \x1b[0m{line}");
@@ -1942,6 +2034,10 @@ impl Console {
                 out.write_all(data)?;
                 out.flush()
             }
+            Console::Sink(c) => {
+                (c.write)(data);
+                Ok(())
+            }
             Console::Tagged(tag) => {
                 pending.extend_from_slice(data);
                 let Some(last) = pending.iter().rposition(|b| *b == b'\n') else { return Ok(()) };
@@ -1954,6 +2050,29 @@ impl Console {
                     out.write_all(line)?;
                 }
                 out.flush()
+            }
+        }
+    }
+
+    /// Colored output: a terminal, or a log shown in one later.
+    fn color(&self) -> bool {
+        match self {
+            Console::Sink(c) => c.color,
+            _ => io::stdout().is_terminal(),
+        }
+    }
+
+    fn cancelled(&self) -> bool {
+        matches!(self, Console::Sink(c) if c.cancel.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    fn memory(&self, m: MemReport) {
+        if let Console::Sink(c) = self {
+            use std::sync::atomic::Ordering::SeqCst;
+            c.mem.rss.store(m.rss, SeqCst);
+            c.mem.limit.store(m.limit, SeqCst);
+            if m.restart {
+                c.mem.restart.store(m.rss, SeqCst);
             }
         }
     }
@@ -2008,7 +2127,8 @@ pub(crate) fn run_on_timed(target: &Target, p: &Prepared, opts: &Opts, con: &Con
         action: opts.action,
         release: opts.release,
         args: opts.args.clone(),
-        color: io::stdout().is_terminal(),
+        color: con.color(),
+        memory: p.memory.clone(),
     };
     let body = serde_json::to_vec(&job)?;
     let mut s = target.http.send("POST", "/api/build/run", "application/json", body.len() as u64)?;
@@ -2021,6 +2141,10 @@ pub(crate) fn run_on_timed(target: &Target, p: &Prepared, opts: &Opts, con: &Con
     }
     let mut pending = Vec::new();
     let exit: Exit = loop {
+        // The device sends a heartbeat every second: a cancel takes effect quickly.
+        if con.cancelled() {
+            bail!("stopped");
+        }
         let mut head = [0u8; 5];
         stream.read_exact(&mut head).context("connection to the build device lost")?;
         let mut data = vec![0u8; u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize];
@@ -2031,6 +2155,11 @@ pub(crate) fn run_on_timed(target: &Target, p: &Prepared, opts: &Opts, con: &Con
                 if let Ok(st) = serde_json::from_slice::<Start>(&data) {
                     con.status(&format!("\x1b[2m  $ {}\x1b[0m", st.command));
                     on_start(&st.dir);
+                }
+            }
+            b'm' => {
+                if let Ok(m) = serde_json::from_slice::<MemReport>(&data) {
+                    con.memory(m);
                 }
             }
             b'x' => break serde_json::from_slice(&data)?,

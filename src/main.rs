@@ -10,6 +10,8 @@ mod config;
 mod dashboard;
 mod debug;
 mod devserver;
+mod devsession;
+mod procguard;
 mod devcontainer;
 mod discovery;
 mod dotfiles;
@@ -134,8 +136,26 @@ enum Cmd {
     /// devcmd remote --on <device> -- <command>
     /// Run the project's dev server (next dev, vite …) on another device with
     /// hot reload: changes here reach it at once, its ports are forwarded to
-    /// the same localhost ports – devcmd dev --on workstation [-- command]
+    /// the same localhost ports – devcmd dev --on workstation [-- command].
+    /// With the background service it keeps running there and comes back after
+    /// restarts: devcmd dev ls · stop · logs · attach
+    #[command(args_conflicts_with_subcommands = true)]
     Dev {
+        #[command(subcommand)]
+        cmd: Option<DevCmd>,
+        /// Leave it running in the background service instead of attaching
+        #[arg(short, long)]
+        detach: bool,
+        /// Run it on this machine, kept by the service with the memory guard (no sync, no forwarding)
+        #[arg(long, conflicts_with_all = ["on", "ports"])]
+        here: bool,
+        /// Restart it when its processes use more memory: 3G, 512M, auto (¼ of the RAM, 2–8 GB), off.
+        /// Default: [dev] memory_limit, else auto for Next.js
+        #[arg(long, value_name = "SIZE")]
+        mem_limit: Option<String>,
+        /// Next.js: run next dev with Turbopack (much less memory)
+        #[arg(long)]
+        turbopack: bool,
         /// Device to run on (default: the only one that accepts builds; `auto`: the least busy one)
         #[arg(long)]
         on: Option<String>,
@@ -1248,6 +1268,24 @@ enum VaultCmd {
     Uninstall,
 }
 
+#[derive(Subcommand)]
+enum DevCmd {
+    /// Dev servers the background service keeps running
+    #[command(alias = "list")]
+    Ls,
+    /// Stop a dev server (default: the one of this folder; `all`: every one)
+    Stop { id: Option<String> },
+    /// Show the output of a dev server
+    Logs {
+        id: Option<String>,
+        /// Keep following it (Ctrl-C only stops following)
+        #[arg(short, long)]
+        follow: bool,
+    },
+    /// Follow a dev server again; Ctrl-C stops it, closing the terminal detaches
+    Attach { id: Option<String> },
+}
+
 fn main() {
     if let Err(e) = real_main() {
         eprintln!("\x1b[31merror:\x1b[0m {e:#}");
@@ -1325,8 +1363,17 @@ fn real_main() -> Result<()> {
         Some(Cmd::Build(a)) => remote_build(build::Action::Build, a),
         Some(Cmd::Test(a)) => remote_build(build::Action::Test, a),
         Some(Cmd::Run(a)) => remote_build(build::Action::Run, a),
-        Some(Cmd::Dev { on, ports, command }) => {
-            let code = devserver::run(devserver::Opts { on, ports, args: command })?;
+        Some(Cmd::Dev { cmd: Some(cmd), .. }) => match cmd {
+            DevCmd::Ls => devsession::ls(),
+            DevCmd::Stop { id } => devsession::stop(id.as_deref()),
+            DevCmd::Logs { id, follow } => devsession::logs(id.as_deref(), follow),
+            DevCmd::Attach { id } => {
+                let s = devsession::resolve(id.as_deref())?;
+                devsession::attach(&s.id, true).map(|_| ())
+            }
+        },
+        Some(Cmd::Dev { cmd: None, on, ports, command, detach, here, mem_limit, turbopack }) => {
+            let code = devserver::run(devserver::Opts { on, ports, args: command, detach, here, mem_limit, turbopack })?;
             if code != 0 {
                 std::process::exit(code.clamp(1, 255));
             }

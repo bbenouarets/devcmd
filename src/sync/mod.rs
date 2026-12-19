@@ -551,11 +551,14 @@ pub fn daemon(serve: bool) -> Result<()> {
             }
         }
     };
+    // Jobs an earlier service left running would hold their ports.
+    crate::build::reap_jobs(log);
     update_server(&mut cfg, &mut server, &mut server_retry);
     crate::transfer::sync_loop(log);
     crate::mirror::watch(log);
     crate::envsync::watch(log);
     crate::dotfiles::watch(log);
+    crate::devsession::watch(log);
     crate::build::prune_loop(log);
     crate::clean::auto_loop(log);
     crate::health::watch(log);

@@ -49,6 +49,9 @@ pub struct Config {
     /// Look and keys of the terminal interface (`[tui]`).
     #[serde(skip_serializing_if = "TuiConfig::is_default")]
     pub tui: TuiConfig,
+    /// `devcmd dev`: memory guard of dev servers (`[dev]`).
+    #[serde(skip_serializing_if = "DevConfig::is_default")]
+    pub dev: DevConfig,
     /// Devices linked with `devcmd pair`.
     #[serde(rename = "peer")]
     pub peers: Vec<Peer>,
@@ -330,6 +333,22 @@ pub struct CleanConfig {
     /// Also clear tool caches when the disk runs low (`devcmd clean --auto on --caches`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub caches: bool,
+}
+
+/// `[dev]`: dev servers of `devcmd dev`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct DevConfig {
+    /// Restart a dev server whose processes use more memory (`3G`, `auto`,
+    /// `off`). Unset: `auto` for Next.js (a quarter of the RAM, 2–8 GB), off otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_limit: Option<String>,
+}
+
+impl DevConfig {
+    pub fn is_default(&self) -> bool {
+        *self == DevConfig::default()
+    }
 }
 
 /// `[tui]`: colour scheme, styling, toolbar and key bindings of the TUI.

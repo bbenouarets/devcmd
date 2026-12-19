@@ -112,6 +112,22 @@ impl App {
         self.add_proc(ProcKind::Dev, format!("{} · {on}", self.repo_name), &args);
     }
 
+    /// Dev servers the background service keeps (also those it resumed) as
+    /// entries of the Run tab: `x` stops one, quitting only detaches.
+    pub(super) fn attach_dev_sessions(&mut self) {
+        if !crate::devsession::service_alive(false) {
+            return;
+        }
+        for s in crate::devsession::list() {
+            let args = vec!["dev".to_string(), "attach".to_string(), s.id.clone()];
+            let name = s.dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            if let Ok(p) = Proc::start(ProcKind::Dev, format!("{name} · {} · {}", s.device_name, s.id), &s.dir, &args) {
+                self.procs.push(p);
+            }
+        }
+        self.proc_pane.set_len(self.procs.len());
+    }
+
     /// Opens the first forwarded URL of the selected dev server.
     pub(super) fn open_dev_url(&mut self) {
         let Some(p) = self.procs.get(self.proc_pane.selected()) else { return };

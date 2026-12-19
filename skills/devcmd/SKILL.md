@@ -124,6 +124,7 @@ devcmd forward --on <device> --auto [ports…]   # forward the device's dev serv
 - **`devcmd clean` deletes.** Run it with `--dry-run` first and only delete (`--yes`) when the user asked for it. Without `--yes` and without a terminal it only lists.
 - **`devcmd clean --auto on` deletes in the background** – only enable it when the user asks for it.
 - **`devcmd logs --on <device>`** needs `allow logs` there. Do not use `-f` in an agent (it never ends); read with `-n`.
+- **`devcmd dev -d`** starts a dev server that keeps running in the background service (also after restarts) – prefer it in an agent, read with `devcmd dev logs <id>` (no `-f`), end it with `devcmd dev stop <id>` when done.
 - **`devcmd dev`, `devcmd debug` and `forward --auto` run until stopped** and wait for a debugger/forever – start them in the background, or leave them to the user. `debug` needs `allow builds` and `allow ports` there.
 - **`devcmd ports --on <device>`** needs `allow ports` there; localhost-only servers are reached with `devcmd forward --on <device> <port>`.
 - **Outside the LAN:** devcmd tries the last address, mDNS, `devcmd address` entries and the addresses the device reported (e.g. its Tailscale IP). The pinned certificate is checked on every address.
@@ -171,6 +172,10 @@ devcmd test  [--on <device>] [-r] [-- tool args]
 devcmd run   [--on <device>] [-r] [-- program args]
 devcmd remote [--on <device>] -- '<shell command>'
 devcmd dev [--on <device>] [-p PORT] [-- <command>]   # dev server there with live file sync for hot reload, ports on localhost; default: dev = "…" in .devcmd.toml, package.json dev/start/serve, Django, Rails, Go (Air)
+devcmd dev -d [--on <device>] …   # kept by the background service (survives restarts, same local ports); Ctrl-C while attached stops it, closing the terminal detaches
+devcmd dev ls | logs [id] [-f] | attach [id] | stop [id|all]   # dev servers the service keeps
+devcmd dev --here [-d]            # dev server on this machine, kept by the service (memory guard, back after restarts)
+devcmd dev --mem-limit 3G|auto|off [--turbopack]   # memory guard: restart above the limit (default auto for Next.js; [dev] memory_limit); Turbopack for next dev
 devcmd cache host on [--max 20G]     # this device keeps the shared build cache (sccache, Go, Gradle, Bazel)
 devcmd cache use <device>|off        # builds here use it; devcmd cache [status|clear|env]
 eval "$(devcmd cache env)"           # own shell: sccache env + GOCACHEPROG="devcmd cache goprog" (Go 1.24+)
@@ -292,6 +297,8 @@ Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] aut
   - `logs.rs`: `devcmd logs`, `/api/logs` (streamed, NUL keepalive every 5s)
   - `debug.rs`: `devcmd debug` (debugger scripts per language, VS Code configs)
   - `devserver.rs`: `devcmd dev` (live sync via `/api/build/patch`, dev server ports forwarded)
+  - `devsession.rs`: dev servers kept by the service (`<data>/devcmd/dev/`, resumed on start with the same local ports; `devcmd dev ls|stop|logs|attach`)
+  - `procguard.rs`: process groups of jobs/dev servers recorded and reaped after a service restart; memory guard (group RSS, limits, NODE_OPTIONS)
   - `space.rs`: `devcmd space` (disk usage by consumer, safe/check-first classification, `/api/space`)
   - `update.rs`: self-update and `/api/update`
   - `discovery.rs`: mDNS

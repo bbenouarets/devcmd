@@ -649,6 +649,7 @@ impl App {
         app.probe_local_server();
         app.rebuild_servers();
         app.scan_network();
+        app.attach_dev_sessions();
         app
     }
 
