@@ -1385,7 +1385,7 @@ mod flows {
         app.run_action("tool.open:start");
         // 2: the second recent repository.
         user(&mut app, KeyCode::Char('2'));
-        assert_eq!(app.repo.as_deref(), Some(other.as_path()));
+        assert_eq!(app.repo.as_deref(), Some(other_r.as_path()));
         assert_eq!(app.start.recent[0], other_r);
         // c: init.lua does not exist – created from the starter, opened in the editor; esc returns.
         app.run_action("tool.open:start");
