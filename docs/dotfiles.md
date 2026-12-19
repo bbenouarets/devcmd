@@ -83,7 +83,7 @@ To share most of a shell config and keep the rest local, source a local file fro
 
 ## What is never synced
 
-- devcmd's own configuration, keys and tokens (`~/.config/devcmd`, its data folder)
+- devcmd's own configuration, keys and tokens (`~/.config/devcmd`, its data folder) – except the TUI's `init.lua` and `lua/*.lua`, which you may add yourself ([they are code that runs in your TUI](security.md#tui-configuration-initlua))
 - SSH and GPG keys: `~/.ssh` (except `~/.ssh/config`), `~/.gnupg`, the macOS keychains, `id_*` without `.pub`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.kdbx`, `*.gpg`
 - files known to hold credentials: `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.config/gh`, `~/.config/gcloud`, `~/.password-store`, `.netrc`, `.git-credentials`, `.npmrc`, `.pypirc`, `.pgpass`, `.my.cnf`, `credentials*`, `.env*` (those have [`devcmd env`](env-sync.md))
 - shell and tool histories (`.zsh_history`, `.bash_history`, `.viminfo` …)

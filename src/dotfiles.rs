@@ -110,9 +110,16 @@ const DENY_EXT: &[&str] = &[".pem", ".key", ".p12", ".pfx", ".kdbx", ".gpg", ".k
 /// Never walked into, never synced.
 const SKIP: &[&str] = &[".git", "node_modules", "__pycache__", ".cache", ".DS_Store", ".devcmd-tmp"];
 
+/// The TUI's Lua configuration (`init.lua`, `lua/*.lua`): synced only when
+/// you add it, like a shell rc file – the rest of devcmd's config holds keys.
+fn tui_lua(rel: &str) -> bool {
+    let inside = [".config/devcmd/", "Library/Application Support/devcmd/"].iter().find_map(|d| rel.strip_prefix(d));
+    inside.is_some_and(|r| r == "init.lua" || r == "lua" || (r.starts_with("lua/") && r.ends_with(".lua"))) && !rel.split('/').any(|c| SKIP.contains(&c))
+}
+
 /// Why `rel` (below home) must not be synced, if so.
 pub fn denied(rel: &str) -> Option<&'static str> {
-    if rel == ".ssh/config" {
+    if rel == ".ssh/config" || tui_lua(rel) {
         return None;
     }
     if DENY_DIRS.iter().any(|d| rel == *d || rel.starts_with(&format!("{d}/"))) {
@@ -1350,7 +1357,8 @@ mod tests {
         for no in [".ssh/id_ed25519", ".ssh/known_hosts", ".gnupg/pubring.kbx", ".aws/credentials", ".netrc", ".git-credentials", ".config/devcmd/config.toml", ".env", "work/key.pem", "id_rsa", ".zsh_history", ".config/nvim/.git/config"] {
             assert!(denied(no).is_some(), "{no}");
         }
-        for ok in [".gitconfig", ".zshrc", ".ssh/config", ".config/nvim/init.lua", ".ssh_id.pub", "id_rsa.pub"] {
+        assert!(denied(".config/devcmd").is_some() && denied(".config/devcmd/lua/x.txt").is_some() && denied(".config/devcmd/lua/.git/x.lua").is_some());
+        for ok in [".gitconfig", ".zshrc", ".ssh/config", ".config/nvim/init.lua", ".ssh_id.pub", "id_rsa.pub", ".config/devcmd/init.lua", ".config/devcmd/lua", ".config/devcmd/lua/plugins/git.lua", "Library/Application Support/devcmd/init.lua"] {
             assert!(denied(ok).is_none(), "{ok}");
         }
         assert!(private_key(b"x\n-----BEGIN OPENSSH PRIVATE KEY-----\nabc"));

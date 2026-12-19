@@ -69,7 +69,43 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         app.hits.clear();
         super::picker::draw(f, app);
     }
+    if let Some((title, next)) = app.whichkey() {
+        draw_whichkey(f, &title, &next);
+    }
     theme::apply(f.buffer_mut());
+}
+
+/// The which-key popup above the footer: the continuations of the typed keys.
+fn draw_whichkey(f: &mut Frame, title: &str, next: &[super::keymap::Next]) {
+    let screen = f.area();
+    let col_w = 30u16;
+    let width = screen.width.saturating_sub(4).max(col_w);
+    let cols = (width / col_w).max(1) as usize;
+    let rows = next.len().div_ceil(cols).max(1);
+    let h = (rows as u16 + 2).min(screen.height.saturating_sub(3));
+    let area = Rect::new(screen.x + 2, screen.bottom().saturating_sub(h + 1), width, h);
+    f.render_widget(Clear, area);
+    let block = theme::float_frame().border_style(Style::new().fg(ACCENT)).title(Span::styled(format!(" {title} "), bold(ACCENT))).title_bottom(Line::styled(" esc cancels ", subtle()).right_aligned());
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if next.is_empty() {
+        f.render_widget(Paragraph::new(Line::styled("no mappings", subtle())), inner);
+        return;
+    }
+    for (i, n) in next.iter().enumerate() {
+        let (c, r) = (i / rows, i % rows);
+        if r as u16 >= inner.height {
+            continue;
+        }
+        let cell = Rect::new(inner.x + c as u16 * col_w, inner.y + r as u16, col_w, 1).intersection(inner);
+        let key = super::keymap::pretty(n.key);
+        let line = Line::from(vec![
+            Span::styled(format!("{key:>5} "), bold(ACCENT)),
+            Span::styled("→ ", subtle()),
+            Span::styled(truncate(&n.desc, col_w as usize - 9), if n.group { bold(MAUVE) } else { theme::text() }),
+        ]);
+        f.render_widget(Paragraph::new(line), cell);
+    }
 }
 
 /// Body of the built-in tabs (`tools::View::draw`).
@@ -176,9 +212,10 @@ fn draw_toolbar(f: &mut Frame, app: &mut App, area: Rect) {
         let g = t.glyph();
         if g.is_empty() { t.title.to_string() } else { format!("{g} {}", t.title) }
     };
-    let key_w = |t: &super::tools::Tool| t.key.map(|_| 2).unwrap_or(0);
+    // The leader sequence opening each tool (`gs`), shown small before its name.
+    let seqs: Vec<String> = tools.iter().map(|t| app.tool_keys(t.id).map(|k| format!("{k} ")).unwrap_or_default()).collect();
     let width = |pad: usize, titles: bool| -> usize {
-        tools.iter().map(|t| key_w(t) + if titles { label(t).chars().count() } else { 0 } + 2 * pad + 4).sum::<usize>() + more.chars().count() + 6
+        tools.iter().zip(&seqs).map(|(t, k)| k.chars().count() + if titles { label(t).chars().count() } else { 0 } + 2 * pad + 4).sum::<usize>() + more.chars().count() + 6
     };
     // Too narrow: less padding, then only the keys of inactive tools.
     let compact = theme::look().compact();
@@ -208,13 +245,13 @@ fn draw_toolbar(f: &mut Frame, app: &mut App, area: Rect) {
         let active = tab == Some(app.tab);
         let temporary = i >= pinned;
         let title = if keys_only && !active { tool.glyph().to_string() } else { label(tool) };
-        let key = tool.key.map(|k| format!("{k} ")).unwrap_or_default();
+        let key = &seqs[i];
         let mut title_style = if active { Style::new().fg(TEXT).add_modifier(Modifier::BOLD) } else { Style::new().fg(SUBTLE) };
         if temporary {
             title_style = title_style.add_modifier(Modifier::ITALIC);
         }
         let parts = [
-            Span::styled(format!("{pad}{key}"), Style::new().fg(if active { ACCENT } else { OVERLAY })),
+            Span::styled(format!("{pad}{key}"), Style::new().fg(if active { ACCENT } else { OVERLAY }).add_modifier(Modifier::DIM)),
             Span::styled(title, title_style),
             Span::styled(format!("{badge}{pad}"), Style::new().fg(if tab == Some(Tab::Sync) { PEACH } else { YELLOW }).add_modifier(Modifier::BOLD)),
         ];
@@ -249,13 +286,20 @@ fn draw_footer(f: &mut Frame, app: &mut App, area: Rect) {
     let unread = app.notes.unread;
     let badge = if unread > 0 { format!(" ● {unread} ") } else { String::new() };
     let badge_w = badge.chars().count() as u16 + if unread > 0 { 1 } else { 0 };
-    let right_w = 20u16 + badge_w;
+    // Help and quit as they are mapped now.
+    let lhs = |a: &str| app.keys.lhs_of(a, &["normal"]).map(|k| app.keys.pretty(&k));
+    let (help_k, quit_k) = (lhs("help"), lhs("quit"));
+    let help_w = help_k.as_ref().map_or(0, |k| k.chars().count() as u16 + 8);
+    let quit_w = quit_k.as_ref().map_or(0, |k| k.chars().count() as u16 + 8);
+    let right_w = help_w + quit_w + badge_w;
     for h in app.hints() {
-        let w = (h.key.chars().count() + h.label.chars().count() + 3) as u16;
+        // The key the hint's action is mapped to now; unmapped actions are left out.
+        let Some(key) = app.hint_key(&h) else { continue };
+        let w = (key.chars().count() + h.label.chars().count() + 3) as u16;
         if x + w > area.right().saturating_sub(right_w) {
             break;
         }
-        spans.push(Span::styled(format!(" {} ", h.key), key_style));
+        spans.push(Span::styled(format!(" {key} "), key_style));
         spans.push(Span::styled(format!(" {}", h.label), subtle()));
         app.hits.push((Rect::new(x, area.y, w, 1), Hit::Key(h.code, h.mods)));
         spans.push(Span::raw("   "));
@@ -267,19 +311,23 @@ fn draw_footer(f: &mut Frame, app: &mut App, area: Rect) {
         right.push(Span::styled(badge, if theme::look().statusline == theme::Statusline::Plain { bold(PEACH) } else { pill(PEACH) }));
         right.push(Span::raw(" "));
     }
-    right.extend([
-        Span::styled(" ? ", key_style),
-        Span::styled(" help  ", subtle()),
-        Span::styled(" q ", key_style),
-        Span::styled(" quit ", subtle()),
-    ]);
+    if let Some(k) = &help_k {
+        right.extend([Span::styled(format!(" {k} "), key_style), Span::styled(" help  ", subtle())]);
+    }
+    if let Some(k) = &quit_k {
+        right.extend([Span::styled(format!(" {k} "), key_style), Span::styled(" quit ", subtle())]);
+    }
     let r = Rect::new(area.right().saturating_sub(right_w), area.y, right_w, 1);
     f.render_widget(Paragraph::new(Line::from(right)).alignment(Alignment::Right), r);
     if unread > 0 {
         app.hits.push((Rect::new(r.x, r.y, badge_w, 1), Hit::Key(KeyCode::Char('N'), KeyModifiers::NONE)));
     }
-    app.hits.push((Rect::new(r.x + badge_w + 2, r.y, 9, 1), Hit::Key(KeyCode::Char('?'), KeyModifiers::NONE)));
-    app.hits.push((Rect::new(r.x + badge_w + 11, r.y, 9, 1), Hit::Key(KeyCode::Char('q'), KeyModifiers::NONE)));
+    if help_k.is_some() {
+        app.hits.push((Rect::new(r.x + badge_w, r.y, help_w, 1), Hit::Key(KeyCode::Char('?'), KeyModifiers::NONE)));
+    }
+    if quit_k.is_some() {
+        app.hits.push((Rect::new(r.x + badge_w + help_w, r.y, quit_w, 1), Hit::Key(KeyCode::Char('q'), KeyModifiers::NONE)));
+    }
 }
 
 fn draw_toast(f: &mut Frame, app: &App, body: Rect) {
@@ -1149,63 +1197,44 @@ fn draw_modal(f: &mut Frame, app: &mut App) {
 }
 
 fn draw_help(f: &mut Frame, app: &mut App) {
-    let area = centered(f.area(), 92, 30);
+    let area = centered(f.area(), 130, 42);
     f.render_widget(Clear, area);
-    let block = modal_block("Keyboard & mouse", ACCENT).title_bottom(Line::styled(" any key or click closes ", subtle()).right_aligned());
+    let block = modal_block("Keys in effect", ACCENT).title_bottom(Line::styled(" any key or click closes · :Keymaps lists every mode ", subtle()).right_aligned());
     let inner = block.inner(area);
     f.render_widget(block, area);
-    let [left, right] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).spacing(2).areas(inner);
-
-    let row = |k: &str, d: &str| Line::from(vec![Span::styled(format!("{k:>9}  "), bold(ACCENT)), Span::styled(d.to_string(), theme::text())]);
+    let cols: [Rect; 3] = Layout::horizontal([Constraint::Percentage(33), Constraint::Percentage(33), Constraint::Percentage(34)]).spacing(2).areas(inner);
+    // Help is open, so the active mode is `help`; show the view behind it.
+    app.help = false;
+    let groups = app.active_mappings();
+    app.help = true;
     let head = |t: &str| Line::styled(t.to_string(), bold(MAUVE));
-    let global = vec![
-        head("Navigation"),
-        row("/", "tool launcher: every tool"),
-        row("1-9 0 -", "open a tool by its key"),
-        row("! @ #", "Monitor · Security · Repos"),
-        row("[ ]", "previous / next on the toolbar"),
-        row("j/k  ↑/↓", "move selection"),
-        row("g/G", "first / last"),
-        row("tab  h/l", "switch pane"),
-        row("J/K", "scroll detail"),
-        row("^d / ^u", "detail half page"),
-        Line::raw(""),
-        head("Git"),
-        row("f", "fetch --all"),
-        row("p", "pull --ff-only"),
-        row("P", "push (sets upstream)"),
-        row("R", "refresh"),
-        Line::raw(""),
-        head("Anywhere"),
-        row(": / ^p", "command palette"),
-        row("^f", "search (Log, Security)"),
-        row("N", "notifications"),
-        Line::raw(""),
-        head("Mouse"),
-        row("click", "select · toolbar · hints"),
-        row("double", "activate (like ⏎)"),
-        row("wheel", "scroll list / diff"),
-        Line::raw(""),
-        row("?", "this help"),
-        row("q / ^c", "quit"),
-    ];
-    let mut tab_help = vec![head(app.tab.title())];
-    for h in app.hints() {
-        tab_help.push(row(h.key, h.label));
-    }
-    let extra = app.tab.tool().help;
-    for (k, d) in extra {
-        if *k == "X" && d.is_empty() {
-            continue;
+    let row = |lhs: &str, desc: &str, src: &str| {
+        let mut spans = vec![Span::styled(format!("{:>11}  ", truncate(lhs, 11)), bold(ACCENT)), Span::styled(desc.to_string(), theme::text())];
+        if !src.is_empty() {
+            spans.push(Span::styled(format!("  {src}"), Style::new().fg(PEACH)));
         }
-        if d.is_empty() && !k.is_empty() {
-            tab_help.push(head(k));
-        } else if k.is_empty() {
-            tab_help.push(Line::raw(""));
+        Line::from(spans)
+    };
+    // Normal mode: plain keys | leader sequences; the tool's own keys on the right.
+    let mut columns: [Vec<Line>; 3] = Default::default();
+    for (i, (title, items)) in groups.iter().enumerate() {
+        if i == 0 && groups.len() > 1 {
+            columns[0].push(head(title));
+            columns[1].push(head("Leader"));
+            for (lhs, desc, src) in items {
+                let c = if lhs.starts_with("<leader>") { 1 } else { 0 };
+                columns[c].push(row(&lhs.replace("<leader>", "␣"), desc, src));
+            }
         } else {
-            tab_help.push(row(k, d));
+            columns[2].push(head(title));
+            for (lhs, desc, src) in items {
+                columns[2].push(row(lhs, desc, src));
+            }
+            columns[2].push(Line::raw(""));
         }
     }
-    f.render_widget(Paragraph::new(global), left);
-    f.render_widget(Paragraph::new(tab_help), right);
+    columns[0].extend([Line::raw(""), head("Mouse"), row("click", "select · toolbar · hints", ""), row("double", "activate (like ⏎)", "")]);
+    for (lines, area) in columns.into_iter().zip(cols) {
+        f.render_widget(Paragraph::new(lines), area);
+    }
 }

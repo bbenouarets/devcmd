@@ -5,6 +5,8 @@ pub(crate) mod devtabs;
 mod editor;
 mod gitx;
 mod highlight;
+mod keydefs;
+mod keymap;
 mod keys;
 mod launcher;
 mod monitor;
@@ -30,7 +32,24 @@ use ratatui::crossterm::{cursor, execute};
 
 use app::{App, Effect, Level};
 
-pub fn run(cwd: PathBuf) -> Result<()> {
+/// The directory of config.toml and init.lua (`~/.config/devcmd`).
+pub fn config_dir() -> PathBuf {
+    crate::config::Config::path().parent().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// `devcmd tui --init`: writes a commented starter init.lua (never overwrites).
+pub fn write_starter() -> Result<PathBuf> {
+    let path = config_dir().join("init.lua");
+    if path.exists() {
+        anyhow::bail!("{} exists already – not overwritten", path.display());
+    }
+    std::fs::create_dir_all(config_dir())?;
+    std::fs::write(&path, app::lua::starter())?;
+    Ok(path)
+}
+
+/// Starts the TUI; `clean`: without init.lua.
+pub fn run(cwd: PathBuf, clean: bool) -> Result<()> {
     let mut terminal = ratatui::init();
     execute!(io::stdout(), EnableMouseCapture)?;
     let prev_hook = std::panic::take_hook();
@@ -40,6 +59,10 @@ pub fn run(cwd: PathBuf) -> Result<()> {
     }));
 
     let mut app = App::new(cwd);
+    if !clean {
+        app.load_init(&config_dir());
+    }
+    app.fire("UIEnter", "", Vec::new());
     // Every installation serves; without background service the TUI does.
     app.ensure_server();
     let result = event_loop(&mut terminal, &mut app);
@@ -349,14 +372,14 @@ mod flows {
         assert_eq!(git(&repo, &["diff", "--cached", "--name-only"]), "a.txt");
 
         // New branch from the branches tab.
-        press(&mut app, KeyCode::Char('3'));
+        app.run_action("tool.open:branches");
         press(&mut app, KeyCode::Char('n'));
         typ(&mut app, "feature/x");
         press(&mut app, KeyCode::Enter);
         assert_eq!(git(&repo, &["branch", "--show-current"]), "feature/x");
 
         // Worktree for a new branch at the default location.
-        press(&mut app, KeyCode::Char('4'));
+        app.run_action("tool.open:worktrees");
         press(&mut app, KeyCode::Char('n'));
         typ(&mut app, "hotfix");
         press(&mut app, KeyCode::Enter);
@@ -366,7 +389,7 @@ mod flows {
         assert_eq!(app.worktrees.len(), 2);
 
         // Stash with message, then pop it.
-        press(&mut app, KeyCode::Char('5'));
+        app.run_action("tool.open:stash");
         press(&mut app, KeyCode::Char('n'));
         typ(&mut app, "wip");
         press(&mut app, KeyCode::Enter);
@@ -377,7 +400,7 @@ mod flows {
         assert!(repo.join("c.txt").exists());
 
         // Remove the worktree again (confirm dialog).
-        press(&mut app, KeyCode::Char('4'));
+        app.run_action("tool.open:worktrees");
         press(&mut app, KeyCode::Char('j'));
         press(&mut app, KeyCode::Char('D'));
         press(&mut app, KeyCode::Char('y'));
@@ -419,7 +442,7 @@ mod flows {
         click(&mut app, rect.x + 1, rect.y);
         assert_eq!(app.tab, Tab::Server);
         // Wheel over the list moves the selection.
-        app.on_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        app.run_action("tool.open:status");
         term.draw(|f| super::ui::draw(f, &mut app)).unwrap();
         app.on_mouse(MouseEvent { kind: MouseEventKind::ScrollDown, column: 5, row: 8, modifiers: KeyModifiers::NONE });
         assert_eq!(app.status_pane.selected(), 3);
@@ -614,7 +637,7 @@ mod flows {
         assert!(matches!(&app.modal, Some(Modal::Confirm { message, .. }) if message.contains("devcmd t3 move --to mac --keep 'abc q'")));
         // No: back in the form; esc closes it.
         press(&mut app, KeyCode::Char('n'));
-        assert!(app.form.is_some() && app.procs.is_empty());
+        assert!(app.form.is_some() && app.procs.is_empty(), "{:?}", app.procs.iter().map(|p| p.title.clone()).collect::<Vec<_>>());
         press(&mut app, KeyCode::Esc);
         assert!(app.form.is_none());
 
@@ -687,17 +710,17 @@ mod flows {
         let screen = draw(&mut term, &mut app);
         assert_eq!(
             screen[2],
-            "   1 ± Status 1    2 ≡ Log    3 ⎇ Branches    6 ⌂ Devices    0 ▶ Run    9 ⇌ Ports                                                   / more"
+            "   gs ± Status 1    gl ≡ Log    gb ⎇ Branches    d ⌂ Devices    r ▶ Run    p ⇌ Ports                                                / more"
         );
         assert!(screen[3].contains("━━━━━━━━━━━━━━━"));
         // A tool that is not pinned opens in the temporary slot, which the next one replaces.
-        press(&mut app, KeyCode::Char('8'));
+        app.run_action("tool.open:docker");
         assert_eq!(app.tab, Tab::Docker);
         let screen = draw(&mut term, &mut app);
-        assert!(screen[2].contains("9 ⇌ Ports  │  8 ◫ Docker"), "{}", screen[2]);
-        press(&mut app, KeyCode::Char('@'));
+        assert!(screen[2].contains("p ⇌ Ports  │  k ◫ Docker"), "{}", screen[2]);
+        app.run_action("tool.open:security");
         let screen = draw(&mut term, &mut app);
-        assert!(screen[2].contains("│  @ ⚷ Security") && !screen[2].contains("Docker"), "{}", screen[2]);
+        assert!(screen[2].contains("│ s ⚷ Security") && !screen[2].contains("Docker"), "{}", screen[2]);
         // [ / ] cycle through the toolbar.
         press(&mut app, KeyCode::Char(']'));
         assert_eq!(app.tab, Tab::Status);
@@ -740,7 +763,7 @@ mod flows {
 
         // The palette lists tools; pinning saves only `[tui] toolbar`.
         std::fs::write(base.join("config.toml"), "[server]\nport = 19555\n").unwrap();
-        press(&mut app, KeyCode::Char('8'));
+        app.run_action("tool.open:docker");
         app.run_palette(super::palette::Run::Pin("docker", true));
         assert!(app.toolbar.contains(&"docker") && app.transient.is_none());
         let saved = std::fs::read_to_string(base.join("config.toml")).unwrap();
@@ -822,7 +845,7 @@ mod flows {
         // Compact, ascii, plain status line: toolbar right below the title bar, no icons, no pills.
         let (screen, _) = render(&mut app, crate::config::TuiConfig { density: "compact".into(), icons: "ascii".into(), statusline: "plain".into(), ..Default::default() });
         assert!(screen[0].starts_with(" devcmd  devcmd-styles"), "{}", screen[0]);
-        assert!(screen[1].starts_with("  1 Status 1  2 Log  3 Branches"), "{}", screen[1]);
+        assert!(screen[1].starts_with("  gs Status 1  gl Log  gb Branches"), "{}", screen[1]);
         assert!(screen[3].starts_with("╭"), "{}", screen[3]);
         // Powerline with Nerd Font glyphs; no borders.
         let (screen, buf) = render(&mut app, crate::config::TuiConfig { statusline: "powerline".into(), icons: "nerd".into(), border: "none".into(), ..Default::default() });

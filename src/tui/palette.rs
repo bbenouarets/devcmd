@@ -32,6 +32,8 @@ pub enum Run {
     Tool(&'static str),
     /// Pin (true) or unpin the tool on the toolbar and save `[tui] toolbar`.
     Pin(&'static str, bool),
+    /// An action or user command by name (keymap.rs, init.lua).
+    Action(String),
 }
 
 #[derive(Debug, Clone)]
@@ -73,8 +75,8 @@ pub fn actions(app: &mut App) -> Vec<PaletteAction> {
         KeyCode::Enter => "⏎".into(),
         other => format!("{other:?}").to_lowercase(),
     };
-    for t in super::tools::TOOLS {
-        let key = t.key.map(|k| format!(" · {k}")).unwrap_or_default();
+    for t in super::tools::all() {
+        let key = app.tool_keys(t.id).map(|k| format!(" · {k}")).unwrap_or_default();
         out.push(PaletteAction::new(
             format!("Go to {}", t.title),
             format!("tool{key}"),
@@ -110,6 +112,14 @@ pub fn actions(app: &mut App) -> Vec<PaletteAction> {
         Run::Key(None, KeyCode::Char('R'), KeyModifiers::NONE),
     ));
     out.push(PaletteAction::new("Notifications", "N", Run::Notifications));
+    // init.lua: user commands first, then the keymap views.
+    for (name, desc) in app.user_commands() {
+        out.push(PaletteAction::new(name.clone(), format!("{desc} · user command"), Run::Action(name)));
+    }
+    out.push(PaletteAction::new("Keymaps: every mapping", "keymaps · <leader>?", Run::Action("keymaps".into())));
+    if app.lua_dir.is_some() {
+        out.push(PaletteAction::new("Reload init.lua", "reload", Run::Action("reload".into())));
+    }
     out.push(PaletteAction::new(
         "Help: keys of this tab",
         "?",
@@ -148,10 +158,10 @@ pub fn actions(app: &mut App) -> Vec<PaletteAction> {
             if matches!(h.code, KeyCode::Char(c) if c.is_ascii_digit()) || h.label.is_empty() {
                 continue;
             }
-            let key = if h.key.is_empty() {
-                key_name(h.code)
-            } else {
-                h.key.to_string()
+            let key = match app.hint_key(&h) {
+                Some(k) if !k.is_empty() => k,
+                _ if h.key.is_empty() => key_name(h.code),
+                _ => h.key.to_string(),
             };
             out.push(PaletteAction::new(
                 format!("{}: {}", t.title(), h.label),
@@ -303,6 +313,7 @@ impl App {
                 }
             }
             Run::Pin(id, pin) => self.pin_tool(id, pin),
+            Run::Action(name) => self.run_action(&name),
             Run::Theme(name) => {
                 let colors = self.cfg.tui.colors.clone();
                 let warnings = super::theme::set(&name, &colors, super::theme::look());

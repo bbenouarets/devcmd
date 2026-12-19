@@ -13,7 +13,7 @@ use super::app::{App, Hit};
 use super::editor::Editor;
 use super::palette::score;
 use super::theme;
-use super::tools::{Kind, TOOLS, Tool};
+use super::tools::{self, Kind, Tool};
 
 pub struct Launcher {
     pub editor: Editor,
@@ -36,8 +36,8 @@ impl Launcher {
     pub fn filter(&mut self, recent: &[&'static str]) {
         let q = self.editor.text();
         let rank = |t: &Tool| recent.iter().position(|r| *r == t.id).unwrap_or(usize::MAX);
-        let mut m: Vec<(i64, usize, usize, &'static Tool)> = TOOLS
-            .iter()
+        let mut m: Vec<(i64, usize, usize, &'static Tool)> = tools::all()
+            .into_iter()
             .enumerate()
             .filter_map(|(i, t)| {
                 let s = score(&q, t.title).or_else(|| score(&q, t.id)).or_else(|| in_description(&q, t.description))?;
@@ -107,16 +107,23 @@ impl App {
     }
 
     /// Footer hints of a view tool (for the preview), as if it were active.
+    /// The tool's own mappings (one row per action), then its notes.
     fn hints_of(&mut self, t: &Tool) -> Vec<(String, String)> {
-        let Kind::View(tab, view) = &t.kind else { return Vec::new() };
-        if t.needs_repo && self.repo.is_none() {
-            return Vec::new();
+        let mut rows: Vec<(String, String)> = Vec::new();
+        for (_, lhs, m) in self.keys.list().into_iter().filter(|(mode, ..)| mode == t.id) {
+            let lhs = self.keys.pretty(&super::keymap::parse_seq(&lhs, &self.keys.leader).unwrap_or_default());
+            let desc = if m.desc.is_empty() { m.target() } else { m.desc.clone() };
+            match rows.iter_mut().find(|r| r.1 == desc) {
+                Some(r) => r.0 = format!("{} {lhs}", r.0),
+                None => rows.push((lhs, desc)),
+            }
         }
-        let current = self.tab;
-        self.tab = *tab;
-        let h = (view.hints)(self);
-        self.tab = current;
-        h.into_iter().map(|h| (h.key.to_string(), h.label.to_string())).collect()
+        for (k, d) in t.help.iter().filter(|(k, d)| !k.is_empty() && !d.is_empty()) {
+            if !rows.iter().any(|r| r.1 == *d) {
+                rows.push((k.to_string(), d.to_string()));
+            }
+        }
+        rows
     }
 }
 
@@ -126,6 +133,11 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     let chosen = l.chosen();
     let hints = chosen.map(|t| app.hints_of(t)).unwrap_or_default();
     let pinned = |id: &str| app.toolbar.contains(&id);
+    let seqs: std::collections::HashMap<&str, String> = tools::all().iter().map(|t| (t.id, app.tool_keys(t.id).unwrap_or_default())).collect();
+    let chosen_key = chosen.map(|t| match app.keys.lhs_of(&format!("tool.open:{}", t.id), &["normal"]) {
+        Some(k) => format!("key {}", app.keys.notation(&k)),
+        None => format!("no key – devcmd.keymap.set(\"n\", \"…\", \"tool.open:{}\")", t.id),
+    });
     let Some(l) = app.launcher.as_mut() else { return };
     let screen = f.area();
     let w = 104.min(screen.width.saturating_sub(4));
@@ -139,7 +151,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     let [results, preview] = if wide { Layout::horizontal([Constraint::Percentage(48), Constraint::Percentage(52)]).spacing(1).areas(area) } else { [area, Rect::default()] };
 
     // Results: prompt, then the list.
-    let count = format!(" {}/{} ", l.matches.len(), TOOLS.len());
+    let count = format!(" {}/{} ", l.matches.len(), tools::all().len());
     let block = theme::float_frame()
         .border_style(Style::new().fg(theme::ACCENT))
         .title(Span::styled(" Tools ", theme::bold(theme::ACCENT)))
@@ -166,7 +178,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         let base = if sel { theme::selected() } else { Style::new() };
         let glyph = t.glyph();
         let icon = if glyph.is_empty() { String::new() } else { format!("{glyph} ") };
-        let key = t.key.map(|k| k.to_string()).unwrap_or_default();
+        let key = seqs.get(t.id).cloned().unwrap_or_default();
         let tag = if pinned(t.id) { "" } else { "more" };
         let used = 2 + icon.chars().count() + t.title.chars().count() + key.chars().count() + tag.chars().count() + 3;
         lines.push(Line::from(vec![
@@ -197,10 +209,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         Line::styled(t.description, theme::text()),
         Line::raw(""),
     ];
-    let mut facts = vec![match t.key {
-        Some(k) => format!("key {k}"),
-        None => format!("no key – [tui.keys] {} = \"…\"", t.id),
-    }];
+    let mut facts = vec![chosen_key.unwrap_or_default()];
     facts.push(if pinned(t.id) { "on the toolbar".into() } else { "temporary slot (pin: [tui] toolbar)".into() });
     if t.needs_repo {
         facts.push("needs a git repository".into());
@@ -226,7 +235,7 @@ mod tests {
     #[test]
     fn ranking() {
         let mut l = Launcher::new(&[]);
-        assert_eq!(l.matches.len(), TOOLS.len());
+        assert_eq!(l.matches.len(), tools::all().len());
         assert_eq!(l.chosen().unwrap().id, "status");
         // Recently used first.
         l.filter(&["docker", "log"]);

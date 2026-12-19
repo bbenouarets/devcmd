@@ -27,6 +27,7 @@
 | [Overview & everyday use](overview.md) | `dashboard`, `schedule`, battery and `--on auto`, `session` handover |
 | [macOS app](../apps/macos/README.md) | The SwiftUI app: build, run, pages |
 | [TUI](tui.md) | The git interface in the terminal: tools, keys, mouse, command palette, notifications, themes; dotfiles editor, T3 Code, backups and every devcmd command as a form |
+| [Keymaps & init.lua](lua.md) | Leader sequences, which-key, modes, every action by name; `init.lua` (Lua): keymaps, options, commands, autocommands, tools of your own |
 | [Configuration](configuration.md) | `config.toml`, files and directories, environment variables |
 | [Skill for AI agents](agent-skill.md) | `npx skills add bbenouarets/devcmd` |
 | [Troubleshooting](troubleshooting.md) | Common messages and what to do |
@@ -36,7 +37,8 @@
 
 | Command | Purpose | Docs |
 | --- | --- | --- |
-| `devcmd` / `devcmd tui [path]` | Open the git TUI | [TUI](tui.md) |
+| `devcmd` / `devcmd tui [path] [--clean]` | Open the git TUI (`--clean`: without init.lua) | [TUI](tui.md) |
+| `devcmd tui --init` | Write a commented starter `init.lua` | [Keymaps & init.lua](lua.md) |
 | `devcmd pair [code] [--host H]` | Show a code / connect with a code | [Pairing](pairing.md) |
 | `devcmd devices` | This device, paired and nearby devices | [Pairing](pairing.md) |
 | `devcmd unpair <device>` | Remove the link on both sides | [Pairing](pairing.md) |

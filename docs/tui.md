@@ -9,13 +9,13 @@ devcmd tui ~/code/project
 
 ## Tools, toolbar and launcher
 
-Every view is a *tool*. The toolbar under the title bar shows only the pinned tools – by default Status, Log, Branches, Devices, Run and Ports – each with its key and icon. `/` opens the **tool launcher** with all of them:
+Every view is a *tool*. Tools open with **leader sequences** – space, then a mnemonic: `␣gs` Status, `␣gl` Log, `␣d` Devices, `␣r` Run … ([all of them](lua.md#leader-sequences-and-which-key)). After the leader a **which-key** popup lists what can follow (`g → +git`); `esc` cancels. The toolbar under the title bar shows only the pinned tools – by default Status, Log, Branches, Devices, Run and Ports – each with its sequence (without the leader, e.g. `gs`) and icon. `/` opens the **tool launcher** with all of them:
 
 - type to filter (fuzzy on the name, words of the description also match), `↑`/`↓` (or `ctrl+n`/`ctrl+p`, `tab`) choose, `⏎` opens, `esc` closes;
-- recently used tools come first; the preview on the right shows the description, the key, whether the tool is pinned and its keys;
+- recently used tools come first; the preview on the right shows the description, the key sequence, whether the tool is pinned and its keys;
 - click a result to open it; `/ more` at the right end of the toolbar opens the launcher too.
 
-A tool that is not pinned opens in a **temporary slot** at the end of the toolbar (after `│`, in italics) – like a preview tab: the next unpinned tool you open replaces it. Pin tools with `[tui] toolbar` or the palette's *Toolbar: pin …* / *unpin …* (saved to the config). Every tool keeps its direct key (`1`–`9`, `0`, `-`, `!`, `@`, `#`) and works whether it is pinned or not; `[`/`]` move through the toolbar.
+A tool that is not pinned opens in a **temporary slot** at the end of the toolbar (after `│`, in italics) – like a preview tab: the next unpinned tool you open replaces it. Pin tools with `[tui] toolbar` or the palette's *Toolbar: pin …* / *unpin …* (saved to the config). Leader sequences work whether a tool is pinned or not; `[`/`]` move through the toolbar. Every key is a mapping you can change – see [Keymaps](#keymaps).
 
 ```toml
 [tui]
@@ -26,36 +26,36 @@ Tool ids: `status`, `log`, `branches`, `worktrees`, `stash`, `devices`, `sync`, 
 
 | Tool | Contents | Main keys |
 | --- | --- | --- |
-| `1` Status | changed files (staged / changes / untracked / conflicts) + diff | `␣` stage/unstage · `a` all · `c` commit · `A` amend · `d` discard · `e` open in editor · `s` stash · `v` stage hunks or single lines · `b` blame · `H` file history · `m` merge conflicts |
-| `2` Log | commit graph + details | `a` all branches · `b` branch here · `c` checkout · `r` revert · `y` copy hash · `ctrl+f` search (esc clears) · `i` interactive rebase from here · `C` cherry-pick · `t` tags · `z` reflog / undo · `o` pull requests (`gh`) · `F` history of a file |
-| `3` Branches | local & remote branches | `⏎` switch · `n` new · `w` as worktree · `m` merge · `r` rebase · `D`/`X` delete |
-| `4` Worktrees | all worktrees incl. status | `⏎` open a shell in the worktree · `n` new · `D`/`X` remove · `p` prune |
-| `5` Stash | stashes + contents | `⏎` apply · `o` pop · `n` new · `D` drop |
-| `6` Devices | this device, paired and nearby devices, their repositories | `p` show pairing code · `j` enter code · `S` share repo · `c` clone · `H` hand off · `O` pick up · `s` send files · `v`/`V` clipboard from/to the device (text or image) · `b` browse its files (⏎ open or fetch, ⌫ up, `d` fetch into Downloads; needs `allow browse` there) · `C` shared clipboard on/off · `x` shell there · `w` wake · `m`/`M` mirror its repositories / update mirrors · `a` what the device may use here (shares) · `u` unpair · `r` rescan; CPU, memory and disk of the selected device and its CPU over the last hour in the title |
-| `7` Sync | vaults (last sync, errors) and open conflicts with word diff | `c` keep current · `o` take other · `b` keep both · `e`/`⏎` merge in the editor · `s` sync now · `v` jobs view: scheduled jobs and repository mirrors (`⏎`/`r` run now · `p` pause/resume a job · `D` remove · `u` update all mirrors; the detail shows the last output or the mirrored repositories) |
-| `8` Docker | containers of this device and of connected engines ([`devcmd docker connect`](remote-docker.md)) with their logs | `⏎`/`l` logs · `s` start/stop · `r` restart · `e` shell in the container · `D` remove · `y` copy id; compose projects are grouped: `S` stop/start the project · `U` up (compose files on this device) · `X` down |
-| `9` Ports | development servers here and on paired devices that share their ports | `⏎`/`o` open in the browser (remote ports are forwarded first) · `f` forward / stop · `y` copy URL · `a` all ports · `r` refresh |
-| `0` Run | builds, tests, debug sessions, logs and `devcmd up` started here, with live output; the title shows the last result of the tests on push | `b` build · `t` test · `d` debug (writes `.vscode/launch.json`) – each on a device you pick, build/test also on `all` · `L` logs of the devcmd service, a container or a user service, here or on a device · `u` `devcmd up` for the project's `.devcmd.toml` · `v` [`devcmd dev`](remote-builds.md) on a device (forwarded URLs and synced changes above the output, `o` opens the URL); with the background service it is [kept there](remote-builds.md#kept-by-the-background-service): dev servers it runs (also resumed ones) appear here at start, `x` stops one, quitting the TUI only detaches · `a` project actions: pre-push hooks (status, install, remove), `.env` sync (status, keep in sync, send/fetch once), stash to/from a device, build cache status – each runs as an entry with its output · `x` stop (again: kill) · `r` run again · `D` remove |
-| `-` Clean | build output below your project folders (`[clean] paths`, else `~/Projects`, `~/code`, …) and tool caches, with disk space | `␣` mark · `a` mark all · `D` delete · `o` only older than 30/90/180 days · `c` tool caches · `A` automatic cleanup on/off · `p` add a folder · `s` Storage view: what fills the disk ([`devcmd space`](clean.md)) – items safe to delete, items to check first, largest folders, disk bar; `␣` mark · `a` mark all safe · `D` free · `d` another device (read-only) · `r` measure again |
-| `!` Monitor | CPU, memory and disk of this and every paired device, their CPU over the last hour as a sparkline, warnings (low disk, sustained full load, throttling, service not running) and the processes using the most CPU (`devcmd top`); the first row, *All devices*, lists the warnings and top processes of all devices together | `⏎` details · `r` refresh (also every 10 s while open) |
-| `@` Security | what each paired device may use here (shares with all devices first, then per device), time-limited shares with the time left; the audit log of the selected device on the right | `x` revoke the share (`devcmd deny`) · `+` extend a time-limited share by an hour · `ctrl+f` filter the log by text (`⏎` keeps, `esc` clears; `/` types a slash there) · `w` only one kind (shell, docker, builds …) · `a` log of the selected / all devices · `r` reload |
-| Themes (no key; `/`) | colour schemes and styling with live preview, see [Themes and styling](#themes-and-styling) | `j`/`k` choose · `tab` schemes ⇄ style · `←`/`→` change an option · `⏎` save · `esc` revert |
-| `#` Repos | every git repository below your project folders (`[clean] paths`, else `~/Projects`, `~/code`, …, up to three folders deep) with branch, local changes, ahead/behind and last commit; the right side shows changed files and recent commits | `⏎` switch the TUI to the repository · `␣` mark · `a` mark all · `f` fetch · `p` pull `--ff-only` – both for the marked repositories, else all (pull skips repositories with local changes or without upstream) · `y` copy path · `r` rescan |
+| `␣gs` Status | changed files (staged / changes / untracked / conflicts) + diff | `⏎` stage/unstage · `a` all · `c` commit · `A` amend · `d` discard · `e` open in editor · `s` stash · `v` stage hunks or single lines · `b` blame · `H` file history · `m` merge conflicts |
+| `␣gl` Log | commit graph + details | `a` all branches · `b` branch here · `c` checkout · `r` revert · `y` copy hash · `ctrl+f` search (esc clears) · `i` interactive rebase from here · `C` cherry-pick · `t` tags · `z` reflog / undo · `o` pull requests (`gh`) · `F` history of a file |
+| `␣gb` Branches | local & remote branches | `⏎` switch · `n` new · `w` as worktree · `m` merge · `r` rebase · `D`/`X` delete |
+| `␣gw` Worktrees | all worktrees incl. status | `⏎` open a shell in the worktree · `n` new · `D`/`X` remove · `p` prune |
+| `␣gz` Stash | stashes + contents | `⏎` apply · `o` pop · `n` new · `D` drop |
+| `␣d` Devices | this device, paired and nearby devices, their repositories | `p` show pairing code · `e` enter code · `S` share repo · `c` clone · `H` hand off · `O` pick up · `s` send files · `v`/`V` clipboard from/to the device (text or image) · `b` browse its files (⏎ open or fetch, ⌫ up, `d` fetch into Downloads; needs `allow browse` there) · `C` shared clipboard on/off · `x` shell there · `w` wake · `m`/`M` mirror its repositories / update mirrors · `a` what the device may use here (shares) · `u` unpair · `r` rescan; CPU, memory and disk of the selected device and its CPU over the last hour in the title |
+| `␣v` Sync | vaults (last sync, errors) and open conflicts with word diff | `c` keep current · `o` take other · `b` keep both · `e`/`⏎` merge in the editor · `s` sync now · `v` jobs view: scheduled jobs and repository mirrors (`⏎`/`r` run now · `p` pause/resume a job · `D` remove · `u` update all mirrors; the detail shows the last output or the mirrored repositories) |
+| `␣k` Docker | containers of this device and of connected engines ([`devcmd docker connect`](remote-docker.md)) with their logs | `⏎`/`l` logs · `s` start/stop · `r` restart · `e` shell in the container · `D` remove · `y` copy id; compose projects are grouped: `S` stop/start the project · `U` up (compose files on this device) · `X` down |
+| `␣p` Ports | development servers here and on paired devices that share their ports | `⏎`/`o` open in the browser (remote ports are forwarded first) · `f` forward / stop · `y` copy URL · `a` all ports · `r` refresh |
+| `␣r` Run | builds, tests, debug sessions, logs and `devcmd up` started here, with live output; the title shows the last result of the tests on push | `b` build · `t` test · `d` debug (writes `.vscode/launch.json`) – each on a device you pick, build/test also on `all` · `L` logs of the devcmd service, a container or a user service, here or on a device · `u` `devcmd up` for the project's `.devcmd.toml` · `v` [`devcmd dev`](remote-builds.md) on a device (forwarded URLs and synced changes above the output, `o` opens the URL); with the background service it is [kept there](remote-builds.md#kept-by-the-background-service): dev servers it runs (also resumed ones) appear here at start, `x` stops one, quitting the TUI only detaches · `a` project actions: pre-push hooks (status, install, remove), `.env` sync (status, keep in sync, send/fetch once), stash to/from a device, build cache status – each runs as an entry with its output · `x` stop (again: kill) · `r` run again · `D` remove |
+| `␣c` Clean | build output below your project folders (`[clean] paths`, else `~/Projects`, `~/code`, …) and tool caches, with disk space | `x` mark · `a` mark all · `D` delete · `o` only older than 30/90/180 days · `c` tool caches · `A` automatic cleanup on/off · `p` add a folder · `s` Storage view: what fills the disk ([`devcmd space`](clean.md)) – items safe to delete, items to check first, largest folders, disk bar; `x` mark · `a` mark all safe · `D` free · `d` another device (read-only) · `r` measure again |
+| `␣m` Monitor | CPU, memory and disk of this and every paired device, their CPU over the last hour as a sparkline, warnings (low disk, sustained full load, throttling, service not running) and the processes using the most CPU (`devcmd top`); the first row, *All devices*, lists the warnings and top processes of all devices together | `⏎` details · `r` refresh (also every 10 s while open) |
+| `␣s` Security | what each paired device may use here (shares with all devices first, then per device), time-limited shares with the time left; the audit log of the selected device on the right | `x` revoke the share (`devcmd deny`) · `+` extend a time-limited share by an hour · `ctrl+f` filter the log by text (`⏎` keeps, `esc` clears; `/` types a slash there) · `w` only one kind (shell, docker, builds …) · `a` log of the selected / all devices · `r` reload |
+| `␣T` Themes | colour schemes and styling with live preview, see [Themes and styling](#themes-and-styling) | `j`/`k` choose · `tab` schemes ⇄ style · `←`/`→` change an option · `⏎` save · `esc` revert |
+| `␣R` Repos | every git repository below your project folders (`[clean] paths`, else `~/Projects`, `~/code`, …, up to three folders deep) with branch, local changes, ahead/behind and last commit; the right side shows changed files and recent commits | `⏎` switch the TUI to the repository · `x` mark · `a` mark all · `f` fetch · `p` pull `--ff-only` – both for the marked repositories, else all (pull skips repositories with local changes or without upstream) · `y` copy path · `r` rescan |
 
-Tools without a key (`/`, the palette or `[tui.keys]`):
+More tools (`/`, the palette, or their sequence):
 
 | Tool | Contents | Main keys |
 | --- | --- | --- |
-| Dotfiles | the [synced dotfiles](dotfiles.md): who keeps them, last sync, sharing; every file with its machine-specific versions (`[os.linux]` = the one used here, `+2` = more in the store) and its state; conflicts; paths inside synced folders that are refused, with the reason | `e`/`⏎` edit the file in home in the built-in editor (`ctrl+s` saves, `esc` closes; the dotfiles service sends it with its next round) · `E` edit a version in the store · `v` new version for this OS or this device from the file here · `a` sync a path (checked like `dotfiles add`) · `D` stop syncing · `s` sync now · on a conflict: word diff, `c` keep synced · `o` take other · `b` keep both |
-| T3 Code | T3 Code threads here or on a device (`d`), by project, `◐` = an agent is working | `m` move the thread to a device · `M` its whole project · on a device: `p`/`P` pull · both open a form with `--keep`, `--full`, `--env`, `--no-restart`, `--dry-run` and ask before running · `c` doctor: every check (✓ ! ✗) of this and the paired devices, `⏎` runs a fix that is a devcmd command here · `l` link with a device (access level) · `r` restart T3 Code when idle · `x` proxy: status, on, off, trust a device, CA |
-| Backups | repository mirrors of paired devices (`devcmd mirror`): last update, newest WIP snapshot, errors | `u` update all · `⏎` update this mirror · `r` restore a working repository (target folder, then with or without the WIP snapshot) · `a` mirror a device · `p` let devices back up this one · `D` stop mirroring · `X` stop and delete the copy |
-| Build cache | `devcmd cache status` (sccache, Go, Gradle, Bazel) next to the actions | `h` host it here · `H` stop hosting · `u` use a device's cache (or off) · `c` clear · `e` shell lines · `s` status |
-| Updates | `devcmd update --check`: the version of this and every paired device | `c` check · `u` update this device · `U` update all devices (Run entry with the result table) |
-| Commands | every devcmd command from the CLI's own command tree, with its help | `f` filter · `⏎` opens its form: flags are switches (`␣`), choices cycle (`←`/`→`), device fields pick a paired device (`⏎`), the command line is shown below; `ctrl+s` asks, then runs it as a Run entry with live output (interactive ones like `shell` in the terminal, `ctrl+t` switches) |
+| `␣.` Dotfiles | the [synced dotfiles](dotfiles.md): who keeps them, last sync, sharing; every file with its machine-specific versions (`[os.linux]` = the one used here, `+2` = more in the store) and its state; conflicts; paths inside synced folders that are refused, with the reason | `e`/`⏎` edit the file in home in the built-in editor (`ctrl+s` saves, `esc` closes; the dotfiles service sends it with its next round) · `E` edit a version in the store · `v` new version for this OS or this device from the file here · `a` sync a path (checked like `dotfiles add`) · `D` stop syncing · `s` sync now · on a conflict: word diff, `c` keep synced · `o` take other · `b` keep both |
+| `␣t` T3 Code | T3 Code threads here or on a device (`d`), by project, `◐` = an agent is working | `m` move the thread to a device · `M` its whole project · on a device: `p`/`P` pull · both open a form with `--keep`, `--full`, `--env`, `--no-restart`, `--dry-run` and ask before running · `c` doctor: every check (✓ ! ✗) of this and the paired devices, `⏎` runs a fix that is a devcmd command here · `L` link with a device (access level) · `r` restart T3 Code when idle · `x` proxy: status, on, off, trust a device, CA |
+| `␣b` Backups | repository mirrors of paired devices (`devcmd mirror`): last update, newest WIP snapshot, errors | `u` update all · `⏎` update this mirror · `r` restore a working repository (target folder, then with or without the WIP snapshot) · `a` mirror a device · `p` let devices back up this one · `D` stop mirroring · `X` stop and delete the copy |
+| `␣C` Build cache | `devcmd cache status` (sccache, Go, Gradle, Bazel) next to the actions | `h` host it here · `H` stop hosting · `u` use a device's cache (or off) · `c` clear · `e` shell lines · `s` status |
+| `␣u` Updates | `devcmd update --check`: the version of this and every paired device | `c` check · `u` update this device · `U` update all devices (Run entry with the result table) |
+| `␣x` Commands | every devcmd command from the CLI's own command tree, with its help | `f` filter · `⏎` opens its form: flags are switches (`␣`), choices cycle (`←`/`→`), device fields pick a paired device (`⏎`), the command line is shown below; `ctrl+s` asks, then runs it as a Run entry with live output (interactive ones like `shell` in the terminal, `ctrl+t` switches) |
 
 Every CLI feature is reachable: views of their own (above and in the table before), the project actions of the Run tab (`a`: hooks, `.env` sync, stash, cache) – and *Commands* for the rest (`db`, `image`, `expose`, `devcontainer`, `bench`, `release`, `profile`, `schedule add`, `vault add`, `allow`/`deny`, `address`, `rotate` …). Long operations run in the background or as Run entries; destructive ones ask first.
 
-`!`, `@` and `#` are shift+1/2/3 on a US layout; on a German layout `"` and `§` work too. When the terminal is too narrow for all names, the toolbar shows only the keys and icons of the inactive tools.
+The shortcuts `db`, `image`, `expose`, `devcontainer`, `bench`, `release`, `profile` and `schedule` are under `␣e` (+extra). When the terminal is too narrow for all names, the toolbar shows only the sequences and icons of the inactive tools.
 
 The Docker and Ports tabs refresh every 5 seconds; forwardings started there end when the TUI closes or the port disappears. Runs of the Run tab (builds, debug sessions, logs) are stopped when the TUI closes.
 
@@ -81,23 +81,24 @@ Cherry-pick (`C` in Log) applies the selected commit on the current branch; on c
 
 | Key | Action |
 | --- | --- |
+| `␣` (leader) | tool sequences with the which-key popup: `␣gs`, `␣d` … · `␣␣` launcher · `␣?` all keymaps · `␣gf`/`␣gp`/`␣gP` fetch/pull/push anywhere |
 | `/` | tool launcher |
-| `1`–`9`, `0`, `-`, `!`, `@`, `#` | open a tool (`[`/`]`: previous/next on the toolbar) |
+| `[` / `]` | previous / next tool on the toolbar |
 | `j`/`k`, arrows | move |
 | `g`/`G` | top/bottom |
 | `Tab`, `h`/`l` | switch pane |
 | `J`/`K` | scroll the diff / logs |
-| `f` / `p` / `P` | fetch / pull / push |
+| `f` / `p` / `P` | fetch / pull / push (in the git tools) |
 | `R` | refresh |
 | `:` or `ctrl+p` | command palette |
 | `ctrl+f` | search the Log / filter the Security audit log |
 | `N` | notification center |
-| `?` | help |
+| `?` | the keys in effect here, with their source |
 | `q` | quit |
 
 ## Command palette
 
-`:` or `ctrl+p` opens a search over actions: type a few letters in order (`go dock`, `psh`, `cl del`), `⏎` runs the best match, `↑`/`↓` (or `ctrl+n`/`ctrl+p`) choose another one, `esc` closes. It finds every tool (`Go to …`), pinning the current tool to the toolbar, fetch/pull/push, refresh, the notification center, the themes and every action a tool shows in its footer – the palette switches to that tool and presses the key there, so the action behaves exactly as if you had pressed it. The launcher (`/`) is for tools, the palette for actions.
+`:` or `ctrl+p` opens a search over actions: type a few letters in order (`go dock`, `psh`, `cl del`), `⏎` runs the best match, `↑`/`↓` (or `ctrl+n`/`ctrl+p`) choose another one, `esc` closes. It finds every tool (`Go to …`), pinning the current tool to the toolbar, fetch/pull/push, refresh, the notification center, the themes, *Keymaps* (every mapping of every mode with its action, description and source – like `:map`), *Reload init.lua*, the user commands of your init.lua, and every action a tool shows in its footer – the palette switches to that tool and presses the key there, so the action behaves exactly as if you had pressed it. The launcher (`/`) is for tools, the palette for actions.
 
 ## Notification center
 
@@ -130,17 +131,38 @@ text = "white"
 - **density:** `compact` drops the blank rows around the toolbar and the padding inside panes.
 - **Colours:** `accent`, `green`, `red`, `yellow`, `mauve`, `teal`, `peach`, `text`, `subtle`, `border`, `selection`, `dark` (text on coloured pills), `mantle` (title and footer bars), `overlay`, `add_bg`, `del_bg` (diff lines), `base` (background with `transparent = false`); values as `#rrggbb` or colour names (`blue`, `lightred`, `darkgray`, `reset` = terminal default).
 
-## Key bindings
+## Keymaps
 
-```toml
-[tui.keys]                 # extra keys for actions and tools
-palette = "ctrl+k"
-quit = "ctrl+q"
-docker = "D"
-themes = "T"
+Every key runs a named action (`status.stage`, `git.push`, `tool.open:devices` …) and every mapping can be changed: keys are sequences in vim notation (`gg`, `<leader>gs`, `<C-w>l`, `<A-1>`), with a leader (space) and modes – `normal` everywhere in a tool, one per tool (its id), and overlays like the palette or dialogs where you type. `?` shows the keys in effect with their source, `:Keymaps` (or `␣?`) every mode.
+
+Change them in `~/.config/devcmd/init.lua` – the TUI's Lua configuration, modelled on Neovim (`devcmd tui --init` writes a commented starter file, `:reload` applies changes, `devcmd tui --clean` starts without it):
+
+```lua
+devcmd.g.mapleader = " "
+devcmd.keymap.set("normal", "<C-s>", "git.push", { desc = "push" })
+devcmd.keymap.set("status", "S", "status.stage_all")
+devcmd.keymap.del("normal", "q")
+devcmd.api.create_user_command("Wip", function() devcmd.api.shell("git commit -am wip") end, { desc = "wip commit" })
 ```
 
-Actions `quit`, `help`, `palette`, `tools` (the launcher), `search` (`ctrl+f`), `notifications`, `next-tab`, `prev-tab`, `refresh`, `fetch`, `pull`, `push`, `scroll-down`, `scroll-up`, `switch-pane`, and every tool by its id or title (`status`, `log`, `devices`, `docker`, `clean`, `themes`, …) – also tools without a key of their own. Keys are written as `x`, `X`, `ctrl+k`, `alt+1`, `f5`, `enter`, `space`, `pgdn` …. A bound key wins over the keys of the tools; the built-in keys keep working. Unknown names, keys or option values are reported in a notice when the TUI starts.
+The same file sets options (`devcmd.o.theme`, `timeoutlen` …), adds commands to the palette, autocommands (`ToolEnter`, `RunFinished` …) and simple tools of your own. Everything – modes, notation, the API and the full default table – is in [Keymaps and init.lua](lua.md).
+
+`[tui.keys]` in `config.toml` keeps working (mode `normal`; mappings from init.lua win):
+
+```toml
+[tui]
+leader = " "               # default
+timeoutlen = 1000          # ms: d vs. dd – after this the shorter mapping runs
+whichkey_delay = 300       # ms before the which-key popup
+
+[tui.keys]
+palette = "ctrl+k"
+quit = "<C-q>"
+docker = "<leader>D"       # a tool, by its id or title
+"status.stage" = "S"       # any action
+```
+
+Old action names keep working: `quit`, `help`, `palette`, `tools` (launcher), `search`, `notifications`, `next-tab`, `prev-tab`, `refresh`, `fetch`, `pull`, `push`, `scroll-down`, `scroll-up`, `switch-pane` and every tool by id or title; keys as `x`, `X`, `ctrl+k`, `alt+1`, `f5`, `enter`, `space`, `pgdn` or vim notation. A mapping of yours wins over the built-in key of a tool. Unknown names, keys or option values are reported in a notice when the TUI starts.
 
 ## Commit dialog
 

@@ -664,6 +664,8 @@ pub enum TextKind {
     Blame,
     History,
     Commit,
+    /// Any read-only text (the keymaps list).
+    Plain,
 }
 
 pub struct Text {
@@ -963,6 +965,24 @@ fn open_history(app: &mut App, path: &str) {
 pub fn open_search(app: &mut App) {
     let current = app.gx.log_filter.clone();
     ask(app, "Search history", "Message, author, branch or hash · empty shows everything", &current, Ask::LogFilter);
+}
+
+/// The keymap mode of the open overlay (see keydefs.rs).
+pub fn mode(app: &App) -> Option<&'static str> {
+    Some(match app.gx.view.as_ref()? {
+        View::Hunks(_) => "hunks",
+        View::Rebase(_) => "rebase",
+        View::Conflicts(_) => "conflicts",
+        View::Refs(r) if r.kind == RefKind::Reflog => "reflog",
+        View::Refs(_) => "tags",
+        View::Prs(_) => "prs",
+        View::Text(_) => "text",
+    })
+}
+
+/// Opens read-only text over the body (`esc` closes).
+pub fn open_text(app: &mut App, title: String, lines: Vec<Line<'static>>) {
+    app.gx.view = Some(View::Text(Text::new(TextKind::Plain, title, lines, Vec::new(), None)));
 }
 
 /// Keys of the Status and Log tabs that open the overlays. Returns true if used.
@@ -1612,7 +1632,7 @@ fn empty_prs() -> Prs {
 }
 
 fn text_key(app: &mut App, t: &mut Text, key: KeyEvent) -> Next {
-    let Some(repo) = app.repo.clone() else { return Next::Close };
+    let repo = app.repo.clone().unwrap_or_default();
     let page = 20isize;
     let has_cursor = !t.links.is_empty();
     match key.code {
@@ -2143,7 +2163,7 @@ mod tests {
         press(&mut app, KeyCode::Esc);
 
         // Log: search, tags, reflog, rebase editor.
-        press(&mut app, KeyCode::Char('2'));
+        app.run_action("tool.open:log");
         app.on_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
         for c in "first".chars() {
             press(&mut app, KeyCode::Char(c));

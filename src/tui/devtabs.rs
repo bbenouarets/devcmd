@@ -250,6 +250,8 @@ pub struct Proc {
     pub started: Instant,
     pub ended: Arc<Mutex<Option<Instant>>>,
     stops: u8,
+    /// `RunFinished` was sent for it (init.lua autocommands).
+    pub announced: bool,
 }
 
 const MAX_LINES: usize = 20_000;
@@ -257,9 +259,21 @@ const MAX_LINES: usize = 20_000;
 impl Proc {
     /// Runs this devcmd binary with `args` in `dir`, in its own process group.
     pub fn start(kind: ProcKind, title: String, dir: &Path, args: &[String]) -> Result<Proc, String> {
+        let mut cmd = Command::new(crate::util::self_exe());
+        cmd.args(args);
+        Self::spawn(kind, title, dir, cmd, format!("$ devcmd {}", args.join(" ")))
+    }
+
+    /// Runs a shell command (`sh -c`) in `dir` (init.lua: `devcmd.api.shell`).
+    pub fn shell(title: String, dir: &Path, command: &str) -> Result<Proc, String> {
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(command);
+        Self::spawn(ProcKind::Task, title, dir, cmd, format!("$ {command}"))
+    }
+
+    fn spawn(kind: ProcKind, title: String, dir: &Path, mut cmd: Command, first: String) -> Result<Proc, String> {
         use std::os::unix::process::CommandExt;
-        let mut child = Command::new(crate::util::self_exe())
-            .args(args)
+        let mut child = cmd
             .current_dir(dir)
             .env("NO_COLOR", "1")
             .stdin(Stdio::null())
@@ -268,7 +282,7 @@ impl Proc {
             .process_group(0)
             .spawn()
             .map_err(|e| e.to_string())?;
-        let lines = Arc::new(Mutex::new(vec![format!("$ devcmd {}", args.join(" "))]));
+        let lines = Arc::new(Mutex::new(vec![first]));
         let exit = Arc::new(Mutex::new(None));
         let ended = Arc::new(Mutex::new(None));
         for stream in [child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>)].into_iter().flatten() {
@@ -305,7 +319,7 @@ impl Proc {
             *d2.lock().unwrap() = Some(Instant::now());
             *e2.lock().unwrap() = Some(code);
         });
-        Ok(Proc { kind, title, lines, exit, pid, started: Instant::now(), ended, stops: 0 })
+        Ok(Proc { kind, title, lines, exit, pid, started: Instant::now(), ended, stops: 0, announced: false })
     }
 
     pub fn running(&self) -> bool {

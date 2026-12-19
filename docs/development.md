@@ -54,23 +54,32 @@ DEVCMD_SNAPSHOT=/path/to/repo DEVCMD_KEYS="2,3,?" cargo test render_tabs -- --ig
 | `src/git.rs` | git CLI wrapper |
 | `src/config.rs` | `config.toml` |
 | `src/notify.rs` | Desktop notifications |
-| `src/tui/` | TUI: `app.rs` state & input, `ui.rs` rendering (title bar, toolbar, footer, built-in views), `tools.rs` tool registry, `launcher.rs` (`/`), `palette.rs` (`:`), `picker.rs` (Themes tool), `theme.rs` colour schemes and style helpers, `keys.rs` `[tui.keys]`, `editor.rs`, `highlight.rs`, `devtabs.rs` (Docker and Ports) |
+| `src/tui/` | TUI: `app.rs` state & input, `ui.rs` rendering (title bar, toolbar, footer, built-in views), `tools.rs` tool registry, `launcher.rs` (`/`), `palette.rs` (`:`), `picker.rs` (Themes tool), `theme.rs` colour schemes and style helpers, `keymap.rs` keymap engine + `keydefs.rs` default actions + `input.rs` keys → actions, `lua.rs` init.lua, `keys.rs` key helpers, `editor.rs`, `highlight.rs`, `devtabs.rs` (Docker and Ports) |
 
 ## Adding a TUI tool
 
-Every view of the TUI is a tool in `src/tui/tools.rs` (`TOOLS`): id (for `[tui] toolbar` and `[tui.keys]`), title, optional direct key, Nerd Font and Unicode icon, a one-line description for the launcher, whether it needs a repository, and help rows. The toolbar, the launcher (`/`), the command palette, key bindings and the help overlay all read the registry, so a new tool needs:
+Every view of the TUI is a tool in `src/tui/tools.rs` (`TOOLS`): id (for `[tui] toolbar`, `tool.open:<id>` and the tool's keymap mode), title, Nerd Font and Unicode icon, a one-line description for the launcher, whether it needs a repository, and notes for the launcher preview. The toolbar, the launcher (`/`), the command palette and the keymaps all read the registry, so a new tool needs:
 
 1. a variant in `Tab` (`src/tui/app.rs`) – the view's identity;
 2. a module, e.g. `src/tui/dotfiles.rs`, with its state (a field on `App`), and
    - `draw(f, app, area)` – use `ui::pane_block`, `ui::render_list` (with `ListId::Tool(Tab::…)`), `ui::draw_detail`, and the `theme` helpers (`pane_frame`, `icon`, `selected`, colour constants) instead of literal borders or glyphs, so schemes and styling options apply;
-   - `key(app, key)` – the keys left after the global ones (`j`/`k`/`g`/`G` move the tool's `pane`);
+   - `key(app, key)` – the tool's keys (`j`/`k`/`g`/`G` move the tool's `pane`; they are global actions);
    - `hints(app)` – footer hints; the palette offers them as actions automatically;
    - `open(app)` – load data when the tool becomes active; `detail(app, force)` – reload the right pane;
-3. one `Tool { … kind: Kind::View(Tab::…, View { draw, key, hints, open, detail, pane: Some(|a| &mut a.….pane), refresh: None, capture: None }) }` entry in `TOOLS` (`capture`: keys before the global ones, for typing modes or an editor).
+3. one `Tool { … kind: Kind::View(Tab::…, View { draw, key, hints, open, detail, pane: Some(|a| &mut a.….pane), refresh: None, capture: None }) }` entry in `TOOLS` (`capture`: keys before the global ones, for typing modes or an editor – also add the typing state to `App::key_chain` in `src/tui/input.rs` as an overlay mode);
+4. its keys as named actions: one row per action in `src/tui/keydefs.rs` (`d(mode, lhs, "<tool>.<action>", desc)`; `k(…, key)` when the default key differs from the key the handler matches, e.g. because space is the leader), and its leader sequence (`<leader>…` → `tool.open:<id>`) in `GLOBAL_DEFS` in `src/tui/keymap.rs`.
+
+### Keymaps
+
+`src/tui/keymap.rs` is the engine: key notation, the mapping store (built-in defaults, `[tui.keys]`, init.lua), lookup over a chain of modes (tool mode, then `normal`; user mappings first), sequences with `timeoutlen` and the which-key continuations. Actions are names; a tool action runs by pressing its internal `key` in the tool's handler (`App::tool_raw`), global ones in `App::global_key` or by name in `App::try_action` (`src/tui/input.rs`). Footer hints keep their internal key and show whatever the action is mapped to (`App::hint_key`). `App::on_key` is the built-in dispatch without the keymap (mouse hints, the palette, tests); the terminal's keys go through `App::on_user_key`. Tests can drive time: `App::feed_key(key, now)` and `App::keys_tick(now)`.
+
+### Lua
+
+`src/tui/lua.rs` embeds Lua 5.4 (`mlua`, vendored – built from C sources with `cc`, so `--target x86_64-apple-darwin` on an arm Mac needs only Xcode's clang). Lua never borrows the `App`: API functions record keymap changes and requests in `Shared`, and the app applies them after each call (`lua_apply`, `lua_drain`); `devcmd.api.current()` reads a snapshot taken before the call. Errors go through `fmt_err` into notices with `file:line`; an instruction-count hook stops calls after 5 s. Custom tools are leaked `Tool`s in a thread-local registry (`tools::register_custom`) shown through one generic view (`Tab::Lua(i)`). The tests in `lua.rs` load an init.lua from a temporary directory with `App::load_init`.
 
 Modules declared inside `app.rs` (`#[path = "…"] mod …`) may use its helpers: `ask_yes`, `ask_text`, `ask_pick` (dialogs with a closure), `devcmd_bg` (a devcmd command in the background), `run_devcmd` (a Run entry with live output, or the terminal) and `open_form(Form::new(&["t3", "move"]).map(|f| f.set("to", dev)))` – the command form built from clap's command tree.
 
-Pickers that open over the current view (like *Themes*) use `Kind::Overlay(open_fn)` and need no `Tab`. Tools without a key are reached through `/`, the palette or `[tui.keys] <id> = "…"`. `tools::tests::registry_is_consistent` checks ids, keys and icon widths; add a render test with `ratatui::backend::TestBackend` next to the others in `src/tui/mod.rs`.
+Pickers that open over the current view (like *Themes*) use `Kind::Overlay(open_fn)` and need no `Tab`. `tools::tests::registry_is_consistent` checks ids and icon widths, `keydefs::tests` and `keymap::tests` the default mappings (every tool has a leader sequence, no tool-local mapping on the leader); add a render test with `ratatui::backend::TestBackend` next to the others in `src/tui/mod.rs`.
 
 ## Network
 

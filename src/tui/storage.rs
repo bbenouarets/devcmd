@@ -185,7 +185,10 @@ impl App {
                 if list.is_empty() {
                     match self.storage.selected_row().and_then(|r| self.storage.item(r)).cloned() {
                         Some(i) if i.safe => list.push(i),
-                        Some(_) => return self.toast(Level::Info, "Only items that are safe to delete – mark them with ␣"),
+                        Some(_) => {
+                            let key = self.action_keys("storage.mark").unwrap_or_else(|| "x".into());
+                            return self.toast(Level::Info, format!("Only items that are safe to delete – mark them with {key}"));
+                        }
                         None => return,
                     }
                 }

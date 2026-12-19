@@ -130,6 +130,12 @@ Every paired device can fetch from and push to the repositories this device's se
 - The private key `tls-key.der` is also in the config directory with mode `0600`.
 - Anyone who copies these files can impersonate this device – do not put them in backups that leave your hands.
 
+## TUI configuration (init.lua)
+
+`init.lua` and the modules in `lua/` next to `config.toml` configure the TUI ([Keymaps and init.lua](lua.md)). They are code like a shell rc file or Neovim's `init.lua`: full Lua 5.4 with `io` and `os`, run with your permissions, not sandboxed – only a call that runs longer than 5 seconds is stopped. They only run in the TUI you start (never in the background service, never on behalf of another device), and `devcmd tui --clean` starts without them.
+
+devcmd never sends them to paired devices and never accepts them from one. The [dotfiles](dotfiles.md) deny list keeps the rest of the config directory (tokens, keys) out; `init.lua` and `lua/*.lua` are the exception, so you *can* sync them – but only if you add them yourself (`devcmd dotfiles add ~/.config/devcmd/init.lua ~/.config/devcmd/lua`). Then every device you sync dotfiles with can change code that runs in your TUI – the same trust you give them for a synced `.zshrc`.
+
 ## Locking out a lost device
 
 ```sh

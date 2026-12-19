@@ -384,9 +384,19 @@ pub struct TuiConfig {
     /// Single colours on top of the theme, e.g. `accent = "#ff8800"` or `text = "white"`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub colors: BTreeMap<String, String>,
-    /// Extra keys for global actions and tabs, e.g. `quit = "ctrl+q"`, `palette = "ctrl+k"`, `docker = "D"`.
+    /// Extra keys for actions and tools (mode normal), e.g. `quit = "ctrl+q"`,
+    /// `palette = "<C-k>"`, `docker = "<leader>D"`, `"status.stage" = "S"`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub keys: BTreeMap<String, String>,
+    /// Leader key for key sequences (default space; init.lua: `devcmd.g.mapleader`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub leader: String,
+    /// Milliseconds an ambiguous key sequence waits before the shorter mapping runs (default 1000).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeoutlen: Option<u64>,
+    /// Milliseconds before the which-key popup shows the continuations (default 300).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub whichkey_delay: Option<u64>,
 }
 
 impl TuiConfig {

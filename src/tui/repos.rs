@@ -245,6 +245,8 @@ impl App {
         self.focus = Focus::List;
         self.reload_detail(true);
         self.toast(Level::Success, format!("Switched to {}", self.repo_name));
+        let (name, repo) = (self.repo_name.clone(), self.cwd.display().to_string());
+        self.fire("RepoChanged", &name.clone(), vec![("repo", repo), ("name", name)]);
     }
 
     pub(super) fn repos_key(&mut self, key: KeyEvent) {
@@ -434,7 +436,7 @@ mod tests {
         // Only the temporary folder, not the real project folders.
         app.cfg.clean.paths = vec![tmp.clone()];
         let press = |app: &mut App, c: char| app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
-        press(&mut app, '#');
+        app.run_action("tool.open:repos");
         assert_eq!(app.tab, Tab::Repos);
         let t = std::time::Instant::now();
         while !app.repo_list.scanned && t.elapsed() < std::time::Duration::from_secs(20) {
@@ -451,11 +453,11 @@ mod tests {
             let text: String = (0..buf.area.height).flat_map(|y| (0..buf.area.width).map(move |x| (x, y))).map(|(x, y)| buf[(x, y)].symbol().to_string()).collect();
             assert!(text.contains("Repositories") && text.contains("other"), "{w}x{h}");
             // The toolbar shows the open, unpinned tool with its key.
-            assert!(text.contains("# ") && text.contains("Repos"));
+            assert!(text.contains("R ") && text.contains("Repos"));
         }
 
         // Security tab with a filter typed after ctrl+f ('/' is typed, not the launcher).
-        press(&mut app, '@');
+        app.run_action("tool.open:security");
         assert_eq!(app.tab, Tab::Security);
         app.on_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
         press(&mut app, 'q');
@@ -484,7 +486,7 @@ mod tests {
         term.draw(|f| super::super::ui::draw(f, &mut app)).unwrap();
 
         // ⏎ in the Repos tab switches the TUI to that repository.
-        press(&mut app, '#');
+        app.run_action("tool.open:repos");
         app.repo_list.pane.select(other);
         app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         // Compared resolved: on macOS the temporary folder is also /private/var/….

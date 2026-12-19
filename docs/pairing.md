@@ -17,7 +17,7 @@ devcmd pair 483120
 - Device B looks for the device showing the code via mDNS on the local network. If that fails (different subnet, mDNS blocked), give the address: `devcmd pair 483120 --host 192.168.1.20:9420`.
 - The code is valid for **5 minutes** and for **one** device. After **5 wrong attempts** it expires.
 - The code is never sent: both devices check it with **SPAKE2** and pin each other's certificates in the process. Details: [Security](security.md).
-- In the TUI, the Devices tab (`6`) does the same with `p` (show code) and `j` (enter code).
+- In the TUI, the Devices tool (`␣d`) does the same with `p` (show code) and `e` (enter code).
 
 While pairing, each device gives the other its own access token and stores the fingerprint of its certificate.
 

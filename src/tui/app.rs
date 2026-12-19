@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::ListState;
@@ -46,6 +46,11 @@ pub(super) mod form;
 pub(super) mod panels;
 #[path = "t3.rs"]
 pub(super) mod t3;
+// Keymap engine glue and init.lua.
+#[path = "input.rs"]
+mod input;
+#[path = "lua.rs"]
+pub(super) mod lua;
 use extras::{ExtraConfirm, ExtraJob, ExtraPick};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +75,8 @@ pub enum Tab {
     Cache,
     Updates,
     Commands,
+    /// A tool registered in init.lua (`devcmd.tool.register`), by index.
+    Lua(u8),
 }
 
 /// The views of the TUI; title, key, icon and the rest are registered in
@@ -516,8 +523,25 @@ pub struct App {
     pub tui_config_path: Option<PathBuf>,
     /// Notification center (`N`), see notes.rs.
     pub notes: super::notes::Notes,
-    /// `[tui.keys]`, see keys.rs.
-    pub keymap: super::keys::KeyMap,
+    /// Mappings in effect (built-in, `[tui.keys]`, init.lua), see keymap.rs.
+    pub keys: std::rc::Rc<super::keymap::Keymaps>,
+    /// Keys of a pending sequence, since when, and whether which-key shows.
+    pub seq: Vec<super::keymap::Key>,
+    pub seq_since: Instant,
+    pub whichkey_shown: bool,
+    /// `timeoutlen`: an ambiguous sequence runs its shorter mapping after this.
+    pub timeoutlen: Duration,
+    /// The which-key popup shows after this.
+    pub whichkey_delay: Duration,
+    /// init.lua (lua.rs): the Lua state, its directory (None: `--clean`),
+    /// the options, mappings and tools it set, the custom tool's view.
+    pub lua: Option<lua::Runtime>,
+    pub lua_dir: Option<PathBuf>,
+    pub lua_opts: std::collections::BTreeMap<String, lua::OptVal>,
+    pub lua_maps: Vec<lua::MapOp>,
+    pub lua_tools: Vec<lua::LuaTool>,
+    pub lua_view: lua::LuaView,
+    lua_depth: usize,
     /// Git overlays (hunk staging, rebase, conflicts, …) and log search.
     pub gx: super::gitx::State,
     pub help: bool,
@@ -627,7 +651,19 @@ impl App {
             scratch_pane: Pane::default(),
             tui_config_path: None,
             notes: Default::default(),
-            keymap: Default::default(),
+            keys: Default::default(),
+            seq: Vec::new(),
+            seq_since: Instant::now(),
+            whichkey_shown: false,
+            timeoutlen: Duration::from_millis(1000),
+            whichkey_delay: Duration::from_millis(300),
+            lua: None,
+            lua_dir: None,
+            lua_opts: Default::default(),
+            lua_maps: Vec::new(),
+            lua_tools: Vec::new(),
+            lua_view: Default::default(),
+            lua_depth: 0,
             gx: Default::default(),
             help: false,
             toast: None,
@@ -701,7 +737,8 @@ impl App {
         let changed = ids(&conflicts) != ids(&self.conflicts)
             || states.iter().map(|(_, s)| (s.last_sync, s.last_error.clone())).ne(self.vaults.iter().map(|(_, s)| (s.last_sync, s.last_error.clone())));
         if announce && !new.is_empty() {
-            self.toast(Level::Error, format!("Sync conflict: {} – press 7", new.join(", ")));
+            let key = self.action_keys("tool.open:sync").unwrap_or_else(|| "/ Sync".into());
+            self.toast(Level::Error, format!("Sync conflict: {} – {key} opens Sync", new.join(", ")));
         }
         let prev = self.conflicts.get(self.conflict_pane.selected()).map(|(_, c)| c.id.clone());
         self.conflicts = conflicts;
@@ -1229,7 +1266,14 @@ impl App {
     /// Called regularly from the event loop. Returns true if a redraw is needed.
     pub fn tick(&mut self) -> bool {
         let mut dirty = self.notes.poll();
+        dirty |= self.keys_tick(Instant::now());
+        dirty |= self.announce_runs();
         while let Ok((label, result)) = self.rx.try_recv() {
+            match &result {
+                JobResult::Done { msg, .. } => self.fire("JobDone", &label, vec![("label", label.clone()), ("ok", "true".into()), ("message", msg.clone())]),
+                JobResult::Failed(e) => self.fire("JobDone", &label, vec![("label", label.clone()), ("ok", "false".into()), ("message", e.clone())]),
+                _ => {}
+            }
             if let Some(i) = self.jobs.iter().position(|j| *j == label) {
                 self.jobs.remove(i);
             }
@@ -1414,26 +1458,31 @@ impl App {
     }
 
     pub fn needs_fast_tick(&self) -> bool {
-        !self.jobs.is_empty() || self.detail_due.is_some()
+        !self.jobs.is_empty() || self.detail_due.is_some() || !self.seq.is_empty() || (self.lua.is_some() && self.procs.iter().any(|p| !p.announced))
+    }
+
+    /// `RunFinished` for Run entries that ended since the last tick.
+    fn announce_runs(&mut self) -> bool {
+        let mut done = Vec::new();
+        for p in self.procs.iter_mut().filter(|p| !p.announced) {
+            if let Some(code) = p.exit.lock().ok().and_then(|e| *e) {
+                p.announced = true;
+                done.push((p.title.clone(), code));
+            }
+        }
+        let any = !done.is_empty();
+        for (title, code) in done {
+            let ok = code == Some(0);
+            self.fire("RunFinished", &title, vec![("title", title.clone()), ("ok", ok.to_string()), ("code", code.map(|c| c.to_string()).unwrap_or_else(|| "signal".into()))]);
+        }
+        any
     }
 
     // ------------------------------------------------------------ input
 
-    /// A key from the terminal: custom bindings (`[tui.keys]`) apply.
-    pub fn on_user_key(&mut self, key: KeyEvent) {
-        let typing = self.modal.is_some() || self.palette.is_some() || self.launcher.is_some() || self.picker.is_some() || self.help || self.security.filtering;
-        if typing {
-            return self.on_key(key);
-        }
-        if self.tool_capture(key) {
-            return;
-        }
-        match self.keymap.translate(key) {
-            super::keys::Bound::Key(k) => self.on_key(k),
-            super::keys::Bound::Tool(t) => self.open_tool(t),
-        }
-    }
-
+    /// A key as the built-in handlers know it (no keymap): overlays, global
+    /// keys, then the tool. Mouse hints and tests use it; the terminal's keys
+    /// go through `on_user_key` (input.rs).
     pub fn on_key(&mut self, key: KeyEvent) {
         if key.kind == KeyEventKind::Release {
             return;
@@ -1478,13 +1527,7 @@ impl App {
         if self.global_key(key) {
             return;
         }
-        if self.repo.is_none() && self.tab.needs_repo() {
-            if key.code == KeyCode::Char('i') {
-                self.confirm("Initialise repository", &format!("Run git init in {}?", self.cwd.display()), ConfirmAction::GitInit, false);
-            }
-            return;
-        }
-        (super::tools::view(self.tab).key)(self, key)
+        self.tool_raw(key)
     }
 
     /// Keys of the built-in tabs.
@@ -1526,7 +1569,8 @@ impl App {
             super::tools::Kind::View(tab, _) => self.set_tab(*tab),
             super::tools::Kind::Overlay(open) => {
                 self.touch_recent(tool.id);
-                open(self)
+                open(self);
+                self.fire("ToolEnter", tool.id, vec![("tool", tool.id.to_string())]);
             }
         }
     }
@@ -1556,7 +1600,8 @@ impl App {
         }
         self.tab = tab;
         self.focus = Focus::List;
-        (super::tools::view(tab).open)(self)
+        (super::tools::view(tab).open)(self);
+        self.fire("ToolEnter", id, vec![("tool", id.to_string())]);
     }
 
     /// The built-in tabs became active.
@@ -1592,11 +1637,6 @@ impl App {
         match key.code {
             KeyCode::Char('q') => self.quit = true,
             KeyCode::Char('?') => self.help = true,
-            KeyCode::Char(c) if super::tools::for_key(c).is_some() && !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                if let Some(t) = super::tools::for_key(c) {
-                    self.open_tool(t)
-                }
-            }
             KeyCode::Char(']') => self.cycle_toolbar(1),
             KeyCode::Char('[') => self.cycle_toolbar(-1),
             KeyCode::Tab | KeyCode::BackTab => self.focus = if self.focus == Focus::List { Focus::Detail } else { Focus::List },
@@ -1660,7 +1700,7 @@ impl App {
         match key.code {
             KeyCode::Down | KeyCode::Char('j') => self.detail.scroll_by(1),
             KeyCode::Up | KeyCode::Char('k') => self.detail.scroll_by(-1),
-            KeyCode::PageDown | KeyCode::Char(' ') => self.detail.scroll_by(page),
+            KeyCode::PageDown => self.detail.scroll_by(page),
             KeyCode::PageUp => self.detail.scroll_by(-page),
             KeyCode::Char('g') | KeyCode::Home => self.detail.scroll = 0,
             KeyCode::Char('G') | KeyCode::End => self.detail.scroll_by(isize::MAX / 2),
@@ -1713,6 +1753,7 @@ impl App {
             ListId::RepoList => &mut self.repo_list.pane,
             ListId::Storage => &mut self.storage.pane,
             ListId::Jobs => &mut self.scheduled.pane,
+            ListId::Tool(Tab::Lua(_)) => &mut self.lua_view.pane,
             ListId::Tool(t) => match super::tools::view(t).pane {
                 Some(pane) => pane(self),
                 None => &mut self.scratch_pane,
@@ -1808,7 +1849,7 @@ impl App {
             if self.status.files.is_empty() {
                 return self.toast(Level::Info, "Nothing to commit");
             }
-            self.toast(Level::Info, "Nothing staged – press a to stage everything or ␣ for single files");
+            self.toast(Level::Info, "Nothing staged – press a to stage everything or ⏎ for single files");
             return;
         }
         let text = if amend && self.commit_draft.is_empty() {
@@ -2390,16 +2431,19 @@ impl App {
 
     fn add_proc(&mut self, kind: ProcKind, title: String, args: &[String]) {
         match Proc::start(kind, title, &self.run_dir(), args) {
-            Ok(p) => {
-                self.procs.push(p);
-                self.proc_pane.set_len(self.procs.len());
-                self.proc_pane.select(self.procs.len() - 1);
-                self.set_tab(Tab::Run);
-                self.proc_shown = (usize::MAX, 0, false);
-                self.reload_detail(true);
-            }
+            Ok(p) => self.push_proc(p),
             Err(e) => self.toast(Level::Error, e),
         }
+    }
+
+    /// Shows a started process as a Run entry.
+    fn push_proc(&mut self, p: Proc) {
+        self.procs.push(p);
+        self.proc_pane.set_len(self.procs.len());
+        self.proc_pane.select(self.procs.len() - 1);
+        self.set_tab(Tab::Run);
+        self.proc_shown = (usize::MAX, 0, false);
+        self.reload_detail(true);
     }
 
     /// Device picker for build/test/debug.
@@ -3162,7 +3206,7 @@ impl App {
                     return;
                 };
                 match hit {
-                    Hit::Key(code, mods) => self.on_key(KeyEvent { code, modifiers: mods, kind: KeyEventKind::Press, state: KeyEventState::NONE }),
+                    Hit::Key(code, mods) => self.press_hint(code, mods),
                     Hit::Editor => match self.modal.as_mut() {
                         Some(Modal::Commit { editor, .. }) | Some(Modal::Input { editor, .. }) => editor.click(self.editor_area, m.column, m.row),
                         _ => {}
@@ -3232,7 +3276,7 @@ impl App {
             return h;
         }
         if self.repo.is_none() && self.tab.needs_repo() {
-            return vec![hint("i", "git init", KeyCode::Char('i')), hint("6", "devices", KeyCode::Char('6')), hint("/", "tools", KeyCode::Char('/'))];
+            return vec![hint("i", "git init", KeyCode::Char('i')), hint("/", "tools", KeyCode::Char('/'))];
         }
         let mut h = (super::tools::view(self.tab).hints)(self);
         h.extend(super::gitx::tab_hints(self));
@@ -3246,7 +3290,7 @@ impl App {
     pub(super) fn builtin_hints(&self) -> Vec<Hint> {
         match self.tab {
             Tab::Status => vec![
-                hint("␣", "stage/unstage", KeyCode::Char(' ')),
+                hint("⏎", "stage/unstage", KeyCode::Enter),
                 hint("a", "all", KeyCode::Char('a')),
                 hint("c", "commit", KeyCode::Char('c')),
                 hint("A", "amend", KeyCode::Char('A')),

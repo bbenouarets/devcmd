@@ -33,7 +33,7 @@ Full documentation: https://github.com/bbenouarets/devcmd/tree/main/docs
 
 ## Rules for agents
 
-- **Never run bare `devcmd` or `devcmd tui`.** Both open an interactive full-screen TUI. Use the subcommands below instead.
+- **Never run bare `devcmd` or `devcmd tui`.** Both open an interactive full-screen TUI. Use the subcommands below instead. (`devcmd tui --init` is fine: it only writes a starter `init.lua` for the TUI and never overwrites one.)
 - **`devcmd pair` without a code blocks for up to 5 minutes.** It waits for the other device. Start it in the background and read the code from its output. To join, run `devcmd pair <code>` on the other device.
 - **Running `devcmd vault resolve` or `devcmd dotfiles resolve` without a flag is interactive** (so is `dotfiles add|sync` on a terminal when a local file differs). Pass a flag: `devcmd vault resolve <id> --current|--other|--both`, and run `dotfiles add|sync` with stdin not a terminal (`</dev/null`).
 - **The first `devcmd` command on a machine installs a user service** (systemd user unit `devcmd.service` on Linux, LaunchAgent `dev.devcmd` on macOS). That is intended on the user's own machines. In tests and sandboxes, set `DEVCMD_NO_SERVICE=1` to prevent it.
@@ -303,5 +303,5 @@ Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] aut
   - `update.rs`: self-update and `/api/update`
   - `discovery.rs`: mDNS
   - `sync/`: vault sync and the service
-  - `tui/`: the TUI (`tools.rs`: tool registry – a new view is a `Tab` variant, a module and one `TOOLS` entry; `commands.rs` + `form.rs`: every CLI subcommand as a form from clap's command tree; `dotfiles.rs`, `t3.rs`, `backups.rs`, `panels.rs` (build cache, updates): their tools; `launcher.rs`: `/`; `picker.rs`/`theme.rs`: colour schemes and `[tui]` styling; `devtabs.rs`: Docker and Ports)
+  - `tui/`: the TUI (`tools.rs`: tool registry – a new view is a `Tab` variant, a module, one `TOOLS` entry and its actions in `keydefs.rs`; `keymap.rs`: keymap engine – vim-notation sequences, leader, modes, which-key, `[tui.keys]` translation; `input.rs`: keys → actions; `lua.rs`: `~/.config/devcmd/init.lua` (mlua, Lua 5.4) – keymaps, options, user commands, autocmds, custom tools; `commands.rs` + `form.rs`: every CLI subcommand as a form from clap's command tree; `dotfiles.rs`, `t3.rs`, `backups.rs`, `panels.rs` (build cache, updates): their tools; `launcher.rs`: `/`; `picker.rs`/`theme.rs`: colour schemes and `[tui]` styling; `devtabs.rs`: Docker and Ports)
 - **Commit messages:** plain, with no AI attribution trailers.

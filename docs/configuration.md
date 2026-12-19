@@ -5,6 +5,7 @@
 | | Linux | macOS |
 | --- | --- | --- |
 | Configuration (`config.toml`, `peers.gitconfig`, certificate) | `~/.config/devcmd/` | `~/Library/Application Support/devcmd/` |
+| TUI Lua configuration (`init.lua`, modules in `lua/`) | `~/.config/devcmd/` | `~/Library/Application Support/devcmd/` |
 | Data (repositories, vault repositories, mirrors, build workspaces, waiting handoffs) | `~/.local/share/devcmd/` | `~/Library/Application Support/devcmd/` |
 | Docker sockets | `$XDG_RUNTIME_DIR/devcmd/` | `~/.devcmd/run/` |
 | Service logs | `journalctl --user -u devcmd` | `~/Library/Logs/devcmd.log` |
@@ -110,12 +111,18 @@ transparent = true         # false: paint the scheme's background
 density = "comfortable"    # comfortable, compact
 cursorline = true
 toolbar = ["status", "log", "branches", "devices", "run", "ports"]   # pinned tools; the rest open with /
+leader = " "               # leader key of the key sequences (<leader>gs = Status …)
+timeoutlen = 1000          # ms an ambiguous key sequence waits before the shorter mapping runs
+whichkey_delay = 300       # ms before the which-key popup shows what can follow
 [tui.colors]               # single colours on top of the scheme
 accent = "#ff8800"         # #rrggbb or a name (blue, lightred, reset …)
-[tui.keys]                 # extra keys; the built-in keys keep working
+[tui.keys]                 # mappings in mode normal: action = key
 palette = "ctrl+k"
-docker = "D"               # a tool, by its id or title
+docker = "<leader>D"       # a tool, by its id or title
+"status.stage" = "S"       # any action name (see docs/lua.md)
 ```
+
+Keys, options, commands, autocommands and tools of your own can also come from `init.lua` next to `config.toml` – Lua, modelled on Neovim; its settings win over `[tui]`. See [Keymaps and init.lua](lua.md).
 
 Time-limited shares (`devcmd allow … --for-time`) are kept as `[[timed]]` entries (`what`, `peer`, `until` as Unix time) until they end.
 

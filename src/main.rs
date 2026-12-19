@@ -84,6 +84,12 @@ enum Cmd {
     Tui {
         /// Repository to open (defaults to the current directory)
         path: Option<PathBuf>,
+        /// Start without ~/.config/devcmd/init.lua
+        #[arg(long)]
+        clean: bool,
+        /// Write a commented starter ~/.config/devcmd/init.lua (never overwrites) and exit
+        #[arg(long, conflicts_with_all = ["path", "clean"])]
+        init: bool,
     },
     /// Link this device with another one: without a code, show one; with the
     /// code shown on the other device, connect to it
@@ -1301,8 +1307,13 @@ fn real_main() -> Result<()> {
         sync::service::ensure();
     }
     match cli.command {
-        None => tui::run(std::env::current_dir()?),
-        Some(Cmd::Tui { path }) => tui::run(path.map_or_else(std::env::current_dir, Ok)?),
+        None => tui::run(std::env::current_dir()?, false),
+        Some(Cmd::Tui { init: true, .. }) => {
+            let path = tui::write_starter()?;
+            println!("\x1b[32m✓\x1b[0m Wrote {} – edit it, then :reload in the TUI (docs/lua.md).", path.display());
+            Ok(())
+        }
+        Some(Cmd::Tui { path, clean, .. }) => tui::run(path.map_or_else(std::env::current_dir, Ok)?, clean),
         Some(Cmd::Pair { code: Some(code), host }) => {
             println!("Looking for the device showing {}…", peers::format_code(&peers::normalize_code(&code)));
             let p = peers::join(&code, host.as_deref())?;

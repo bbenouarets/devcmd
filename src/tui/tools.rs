@@ -2,8 +2,10 @@
 //! is a [`Tool`] with an id, title, key, icon and description.
 //!
 //! The toolbar shows the pinned tools (`[tui] toolbar`); `/` opens the
-//! launcher with all of them, the command palette lists them too, and
-//! `[tui.keys]` can bind a key to any tool by its id.
+//! launcher with all of them, the command palette lists them too, and every
+//! tool opens with the action `tool.open:<id>` (defaults: leader sequences in
+//! keymap.rs). Tools registered in init.lua (`devcmd.tool.register`) join
+//! the registry at run time ([`register_custom`]).
 //!
 //! Adding a tool (see docs/development.md):
 //! 1. a variant in [`Tab`] (views only),
@@ -52,11 +54,9 @@ pub enum Kind {
 }
 
 pub struct Tool {
-    /// Name in `[tui] toolbar` and `[tui.keys]`.
+    /// Name in `[tui] toolbar`, `tool.open:<id>` and the keymap mode of the tool.
     pub id: &'static str,
     pub title: &'static str,
-    /// Direct key, if it has one.
-    pub key: Option<char>,
     pub icon: Icon,
     /// One line for the launcher.
     pub description: &'static str,
@@ -105,7 +105,6 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "status",
         title: "Status",
-        key: Some('1'),
         icon: icon("\u{f1d3}", "±"),
         description: "Changed files and their diff: stage, commit, discard, stash, blame",
         needs_repo: true,
@@ -115,7 +114,6 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "log",
         title: "Log",
-        key: Some('2'),
         icon: icon("\u{f417}", "≡"),
         description: "Commit graph with details: search, rebase -i, cherry-pick, tags, reflog, pull requests",
         needs_repo: true,
@@ -125,7 +123,6 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "branches",
         title: "Branches",
-        key: Some('3'),
         icon: icon("\u{f418}", "⎇"),
         description: "Local and remote branches: switch, create, merge, rebase, delete",
         needs_repo: true,
@@ -135,7 +132,6 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "worktrees",
         title: "Worktrees",
-        key: Some('4'),
         icon: icon("\u{f1bb}", "⧉"),
         description: "All worktrees with their status: open a shell, add, remove, prune",
         needs_repo: true,
@@ -145,7 +141,6 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "stash",
         title: "Stash",
-        key: Some('5'),
         icon: icon("\u{f187}", "▤"),
         description: "Stashes and their contents: apply, pop, drop",
         needs_repo: true,
@@ -155,17 +150,15 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "devices",
         title: "Devices",
-        key: Some('6'),
         icon: icon("\u{f108}", "⌂"),
         description: "This and paired devices: pair, share, clone, hand off, send files, clipboard, shell",
         needs_repo: false,
         kind: Kind::View(Tab::Server, BUILTIN),
-        help: &[("C", "shared clipboard on/off"), ("m / M", "mirror the device's repos / update mirrors"), ("⏎", "show repos / clone"), ("H", "hand off this repo to the device"), ("O", "pick up a handoff here"), ("", ""), ("Pairing", ""), ("p", "show a code here"), ("j", "enter a code from there"), ("u", "unpair")],
+        help: &[("C", "shared clipboard on/off"), ("m / M", "mirror the device's repos / update mirrors"), ("⏎", "show repos / clone"), ("H", "hand off this repo to the device"), ("O", "pick up a handoff here"), ("", ""), ("Pairing", ""), ("p", "show a code here"), ("e", "enter a code from there"), ("u", "unpair")],
     },
     Tool {
         id: "sync",
         title: "Sync",
-        key: Some('7'),
         icon: icon("\u{f021}", "⇅"),
         description: "Vaults and sync conflicts with word diff; scheduled jobs and mirrors",
         needs_repo: false,
@@ -175,7 +168,6 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "docker",
         title: "Docker",
-        key: Some('8'),
         icon: icon("\u{f308}", "◫"),
         description: "Containers here and on connected engines, compose projects, logs",
         needs_repo: false,
@@ -185,7 +177,6 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "ports",
         title: "Ports",
-        key: Some('9'),
         icon: icon("\u{f1e6}", "⇌"),
         description: "Development servers here and on paired devices: open, forward",
         needs_repo: false,
@@ -195,7 +186,6 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "run",
         title: "Run",
-        key: Some('0'),
         icon: icon("\u{f04b}", "▶"),
         description: "Builds, tests, debug sessions, logs and dev servers on any device, with live output",
         needs_repo: false,
@@ -205,7 +195,6 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "clean",
         title: "Clean",
-        key: Some('-'),
         icon: icon("\u{f1f8}", "⌫"),
         description: "Build output and tool caches with sizes; storage: what fills the disk",
         needs_repo: false,
@@ -215,7 +204,6 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "monitor",
         title: "Monitor",
-        key: Some('!'),
         icon: icon("\u{f080}", "∿"),
         description: "CPU, memory and disk of every device, warnings and top processes",
         needs_repo: false,
@@ -225,7 +213,6 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "security",
         title: "Security",
-        key: Some('@'),
         icon: icon("\u{f132}", "⚷"),
         description: "What paired devices may use here, time-limited shares, audit log",
         needs_repo: false,
@@ -235,7 +222,6 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "repos",
         title: "Repos",
-        key: Some('#'),
         icon: icon("\u{f07c}", "◈"),
         description: "Every repository below your project folders: status, fetch, pull",
         needs_repo: false,
@@ -245,7 +231,6 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "themes",
         title: "Themes",
-        key: None,
         icon: icon("\u{f1fc}", "◐"),
         description: "Colour scheme and style with live preview; ⏎ saves to [tui]",
         needs_repo: false,
@@ -255,7 +240,6 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "dotfiles",
         title: "Dotfiles",
-        key: None,
         icon: icon("\u{f013}", "⚙"),
         description: "Synced dotfiles: versions per OS/device, edit in the built-in editor, add, remove, sync, conflicts",
         needs_repo: false,
@@ -265,17 +249,15 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "t3",
         title: "T3 Code",
-        key: None,
         icon: icon("\u{f0e7}", "✦"),
         description: "T3 Code threads here and on devices: move, pull, projects, link, doctor, restart, HTTPS proxy",
         needs_repo: false,
         kind: Kind::View(Tab::T3, View { draw: t3::draw, key: t3::key, hints: t3::hints, open: t3::open, detail: t3::detail, pane: Some(|a| &mut a.t3.pane), refresh: Some(t3::refresh), capture: None }),
-        help: &[("m / M", "move the thread / its project to a device"), ("p / P", "pull from the device shown"), ("d", "threads of another device"), ("c", "doctor: checks with fixes (⏎ runs one)"), ("l", "link T3 Code with a device"), ("r", "restart T3 Code when idle"), ("x", "proxy: status, on, off, trust, CA")],
+        help: &[("m / M", "move the thread / its project to a device"), ("p / P", "pull from the device shown"), ("d", "threads of another device"), ("c", "doctor: checks with fixes (⏎ runs one)"), ("L", "link T3 Code with a device"), ("r", "restart T3 Code when idle"), ("x", "proxy: status, on, off, trust, CA")],
     },
     Tool {
         id: "backups",
         title: "Backups",
-        key: None,
         icon: icon("\u{f0c7}", "⛁"),
         description: "Mirrors of other devices' repositories with WIP snapshots: update, restore, add, remove",
         needs_repo: false,
@@ -285,7 +267,6 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "cache",
         title: "Build cache",
-        key: None,
         icon: icon("\u{f1c0}", "◎"),
         description: "Shared build cache (sccache, Go, Gradle, Bazel): status, host here, use a device, clear",
         needs_repo: false,
@@ -295,7 +276,6 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "updates",
         title: "Updates",
-        key: None,
         icon: icon("\u{f01b}", "↑"),
         description: "devcmd versions of every device; update here or all devices with the result table",
         needs_repo: false,
@@ -305,25 +285,65 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         id: "commands",
         title: "Commands",
-        key: None,
         icon: icon("\u{f120}", "$"),
         description: "Every devcmd command with its arguments as a form – runs in the Run tab (env, db, image, expose, bench …)",
         needs_repo: false,
         kind: Kind::View(Tab::Commands, View { draw: commands::draw, key: commands::key, hints: commands::hints, open: commands::open, detail: commands::detail, pane: Some(|a| &mut a.commands.pane), refresh: None, capture: Some(commands::capture) }),
         help: &[("⏎", "form: ␣ toggles a flag, ←/→ a choice, ⏎ on a device field picks one"), ("ctrl+s", "run (asks first)"), ("ctrl+t", "in the terminal instead of the Run tab"), ("f", "filter")],
     },
-    Tool { id: "db", title: "Databases", key: None, icon: icon("\u{f1c0}", "▦"), description: "Dump, restore or copy database containers between devices (devcmd db)", needs_repo: false, kind: Kind::Overlay(commands::open_db), help: &[] },
-    Tool { id: "image", title: "Docker images", key: None, icon: icon("\u{f308}", "▣"), description: "Copy Docker images to or from a device without a registry (devcmd image)", needs_repo: false, kind: Kind::Overlay(commands::open_image), help: &[] },
-    Tool { id: "expose", title: "Expose", key: None, icon: icon("\u{f0ac}", "◉"), description: "Make a dev server reachable in the local network with a QR code (devcmd expose)", needs_repo: false, kind: Kind::Overlay(commands::open_expose), help: &[] },
-    Tool { id: "devcontainer", title: "Dev container", key: None, icon: icon("\u{f1b2}", "▢"), description: "Run the project's dev container on another device: up, shell, sync, down", needs_repo: true, kind: Kind::Overlay(commands::open_devcontainer), help: &[] },
-    Tool { id: "bench", title: "Benchmarks", key: None, icon: icon("\u{f0e4}", "◔"), description: "Benchmarks of the project on several devices, compared (devcmd bench)", needs_repo: true, kind: Kind::Overlay(commands::open_bench), help: &[] },
-    Tool { id: "release", title: "Release builds", key: None, icon: icon("\u{f135}", "⇪"), description: "Optimised builds for every platform of the build devices into dist/ (devcmd release)", needs_repo: true, kind: Kind::Overlay(commands::open_release), help: &[] },
-    Tool { id: "profile", title: "Profile", key: None, icon: icon("\u{f201}", "≋"), description: "Profile the project on another device and open the flamegraph (devcmd profile)", needs_repo: true, kind: Kind::Overlay(commands::open_profile), help: &[] },
-    Tool { id: "schedule", title: "Schedule", key: None, icon: icon("\u{f017}", "◷"), description: "Add a devcmd command the service runs on a schedule (jobs: Sync tab, v)", needs_repo: false, kind: Kind::Overlay(commands::open_schedule), help: &[] },
+    Tool { id: "db", title: "Databases", icon: icon("\u{f1c0}", "▦"), description: "Dump, restore or copy database containers between devices (devcmd db)", needs_repo: false, kind: Kind::Overlay(commands::open_db), help: &[] },
+    Tool { id: "image", title: "Docker images", icon: icon("\u{f308}", "▣"), description: "Copy Docker images to or from a device without a registry (devcmd image)", needs_repo: false, kind: Kind::Overlay(commands::open_image), help: &[] },
+    Tool { id: "expose", title: "Expose", icon: icon("\u{f0ac}", "◉"), description: "Make a dev server reachable in the local network with a QR code (devcmd expose)", needs_repo: false, kind: Kind::Overlay(commands::open_expose), help: &[] },
+    Tool { id: "devcontainer", title: "Dev container", icon: icon("\u{f1b2}", "▢"), description: "Run the project's dev container on another device: up, shell, sync, down", needs_repo: true, kind: Kind::Overlay(commands::open_devcontainer), help: &[] },
+    Tool { id: "bench", title: "Benchmarks", icon: icon("\u{f0e4}", "◔"), description: "Benchmarks of the project on several devices, compared (devcmd bench)", needs_repo: true, kind: Kind::Overlay(commands::open_bench), help: &[] },
+    Tool { id: "release", title: "Release builds", icon: icon("\u{f135}", "⇪"), description: "Optimised builds for every platform of the build devices into dist/ (devcmd release)", needs_repo: true, kind: Kind::Overlay(commands::open_release), help: &[] },
+    Tool { id: "profile", title: "Profile", icon: icon("\u{f201}", "≋"), description: "Profile the project on another device and open the flamegraph (devcmd profile)", needs_repo: true, kind: Kind::Overlay(commands::open_profile), help: &[] },
+    Tool { id: "schedule", title: "Schedule", icon: icon("\u{f017}", "◷"), description: "Add a devcmd command the service runs on a schedule (jobs: Sync tab, v)", needs_repo: false, kind: Kind::Overlay(commands::open_schedule), help: &[] },
 ];
+
+thread_local! {
+    /// Tools registered in init.lua (leaked: a handful per reload).
+    static CUSTOM: std::cell::RefCell<Vec<&'static Tool>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+const fn lua_view() -> View {
+    use super::app::lua;
+    View { draw: lua::draw, key: lua::key, hints: lua::hints, open: lua::open, detail: lua::detail, pane: None, refresh: Some(lua::refresh), capture: None }
+}
+
+/// Adds (or replaces) a tool from init.lua.
+pub fn register_custom(id: &str, title: &str, icon: &str, desc: &str, needs_repo: bool) {
+    let leak = |s: &str| -> &'static str { Box::leak(s.to_string().into_boxed_str()) };
+    CUSTOM.with(|c| {
+        let mut c = c.borrow_mut();
+        let i = c.iter().position(|t| t.id == id).unwrap_or(c.len()).min(u8::MAX as usize);
+        let icon = leak(icon);
+        let tool: &'static Tool = Box::leak(Box::new(Tool { id: leak(id), title: leak(title), icon: Icon { nerd: icon, unicode: icon }, description: leak(desc), needs_repo, kind: Kind::View(Tab::Lua(i as u8), lua_view()), help: &[] }));
+        if i < c.len() {
+            c[i] = tool;
+        } else {
+            c.push(tool);
+        }
+    });
+}
+
+/// Forgets the tools of init.lua (before it runs again).
+pub fn clear_custom() {
+    CUSTOM.with(|c| c.borrow_mut().clear());
+}
+
+/// Built-in tools, then the ones from init.lua.
+pub fn all() -> Vec<&'static Tool> {
+    let mut v: Vec<&'static Tool> = TOOLS.iter().collect();
+    CUSTOM.with(|c| v.extend(c.borrow().iter().copied()));
+    v
+}
 
 /// The tool of a view.
 pub fn of(tab: Tab) -> &'static Tool {
+    if let Tab::Lua(i) = tab {
+        return CUSTOM.with(|c| c.borrow().get(i as usize).copied()).unwrap_or(&TOOLS[0]);
+    }
     TOOLS.iter().find(|t| t.tab() == Some(tab)).expect("every Tab is registered in TOOLS")
 }
 
@@ -338,22 +358,12 @@ pub fn view(tab: Tab) -> &'static View {
 /// A tool by id or title (case-insensitive, `_` = `-`).
 pub fn find(name: &str) -> Option<&'static Tool> {
     let n = name.trim().to_lowercase().replace('_', "-");
-    TOOLS.iter().find(|t| t.id == n || t.title.to_lowercase() == n)
-}
-
-/// The tool a typed character opens – shift+2/3 also on a German layout (`"`, `§`).
-pub fn for_key(c: char) -> Option<&'static Tool> {
-    let c = match c {
-        '"' => '@',
-        '§' => '#',
-        c => c,
-    };
-    TOOLS.iter().find(|t| t.key == Some(c))
+    all().into_iter().find(|t| t.id.to_lowercase() == n || t.title.to_lowercase() == n)
 }
 
 /// All view tabs, in registry order.
 pub fn tabs() -> impl Iterator<Item = Tab> {
-    TOOLS.iter().filter_map(|t| t.tab())
+    all().into_iter().filter_map(|t| t.tab())
 }
 
 /// Resolves `[tui] toolbar`; unknown names are reported.
@@ -367,7 +377,7 @@ pub fn toolbar(names: &[String]) -> (Vec<&'static str>, Vec<String>) {
         match find(n) {
             Some(t) if !out.contains(&t.id) => out.push(t.id),
             Some(_) => {}
-            None => warnings.push(format!("[tui] toolbar: unknown tool \"{n}\" (tools: {})", TOOLS.iter().map(|t| t.id).collect::<Vec<_>>().join(", "))),
+            None => warnings.push(format!("[tui] toolbar: unknown tool \"{n}\" (tools: {})", all().iter().map(|t| t.id).collect::<Vec<_>>().join(", "))),
         }
     }
     (out, warnings)
@@ -380,18 +390,19 @@ mod tests {
     #[test]
     fn registry_is_consistent() {
         let mut ids = std::collections::HashSet::new();
-        let mut keys = std::collections::HashSet::new();
         for t in TOOLS {
             assert!(ids.insert(t.id), "duplicate id {}", t.id);
-            if let Some(k) = t.key {
-                assert!(keys.insert(k), "duplicate key {k}");
-            }
             assert_eq!(ratatui::text::Span::raw(t.icon.unicode).width(), 1, "{}", t.id);
             if let Some(tab) = t.tab() {
                 assert_eq!(of(tab).id, t.id);
             }
         }
-        assert_eq!(for_key('§').unwrap().id, "repos");
+        register_custom("hello", "Hello", "h", "a test tool", false);
+        let t = find("hello").unwrap();
+        assert_eq!(t.tab(), Some(Tab::Lua(0)));
+        assert_eq!(of(Tab::Lua(0)).id, "hello");
+        clear_custom();
+        assert!(find("hello").is_none());
         assert_eq!(find("Devices").unwrap().tab(), Some(Tab::Server));
         let (bar, warnings) = toolbar(&["log".into(), "Docker".into(), "nope".into(), "log".into()]);
         assert_eq!(bar, vec!["log", "docker"]);
