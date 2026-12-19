@@ -40,6 +40,7 @@ mod session;
 mod sync;
 mod sysinfo;
 mod t3;
+mod t3client;
 mod t3link;
 mod t3doctor;
 mod t3proxy;
@@ -940,6 +941,28 @@ enum T3Cmd {
         #[arg(long)]
         keep: bool,
     },
+    /// Chat with T3 Code in the TUI: threads by project, a thread's conversation
+    /// live, send, stop, answer approvals and questions
+    Chat {
+        /// Open this thread (id, id prefix or part of its title; default: the thread list)
+        thread: Option<String>,
+        /// T3 Code on a paired device (there: devcmd allow t3)
+        #[arg(long)]
+        on: Option<String>,
+    },
+    /// Send a message to a thread's agent
+    Send {
+        /// Thread id, id prefix or part of its title
+        thread: String,
+        /// The message ("-": read it from stdin)
+        message: String,
+        /// Wait for the agent's answer and print it
+        #[arg(long)]
+        wait: bool,
+        /// T3 Code on a paired device (there: devcmd allow t3)
+        #[arg(long)]
+        on: Option<String>,
+    },
     /// Archives a moved thread once its agent is done (started by `move`)
     #[command(hide = true)]
     ArchiveWhenIdle { thread: String },
@@ -1501,6 +1524,17 @@ fn real_main() -> Result<()> {
         Some(Cmd::T3(T3Cmd::Pull { thread, from, project, env, no_restart, full, keep })) => t3::pull(t3::PullOpts { thread, from, project, env, no_restart, full, keep }),
         Some(Cmd::T3(T3Cmd::Doctor { on, all: _ })) => t3doctor::run(on.as_deref()),
         Some(Cmd::T3(T3Cmd::ArchiveWhenIdle { thread })) => t3::archive_when_idle(&thread),
+        Some(Cmd::T3(T3Cmd::Chat { thread, on })) => tui::run_t3chat(std::env::current_dir()?, thread, on.unwrap_or_default()),
+        Some(Cmd::T3(T3Cmd::Send { thread, message, wait, on })) => {
+            let text = if message == "-" {
+                let mut s = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)?;
+                s
+            } else {
+                message
+            };
+            t3client::send(on.as_deref().unwrap_or_default(), &thread, &text, wait)
+        }
         Some(Cmd::T3(T3Cmd::Link { device, access, restart })) => t3link::link(t3link::LinkOpts { device, access, restart }),
         Some(Cmd::T3(T3Cmd::Restart { when_idle, wait, auto })) => t3::restart(when_idle, wait, auto.map(|a| a == "on")),
         Some(Cmd::Space { on, deep, clean, dry_run, yes }) => space::run(space::Opts { on, deep, clean, yes, dry_run }),

@@ -571,7 +571,7 @@ impl Prepared {
 }
 
 /// The paired device `spec`, with a fresh address if none is known.
-fn paired(spec: &str) -> Result<(Config, Peer)> {
+pub(crate) fn paired(spec: &str) -> Result<(Config, Peer)> {
     let mut cfg = Config::load()?;
     cfg.ensure_device_id()?;
     let peer = cfg.peer(spec).cloned().ok_or_else(|| anyhow!("'{spec}' is not paired – see `devcmd devices`"))?;
@@ -956,7 +956,7 @@ fn pulled(req: &mut Request, cfg: &Config, client: &str) -> (u16, String) {
 // ------------------------------------------------------------------ receiver
 
 /// `GET /api/t3/threads`, `POST /api/t3/import`, `/api/t3/export`,
-/// `/api/t3/pulled` and `/api/t3/link` (paired devices with the `t3` share);
+/// `/api/t3/pulled`, `/api/t3/link` and `/api/t3/ticket` (paired devices with the `t3` share);
 /// `GET /api/t3/ca` for every paired device.
 pub fn serve(mut req: Request, path: &str, own_token: Option<&str>, password: Option<String>, log: &dyn Fn(String)) -> Result<()> {
     let Some(client) = build::requester(own_token, password.as_deref()) else {
@@ -995,6 +995,18 @@ pub fn serve(mut req: Request, path: &str, own_token: Option<&str>, password: Op
                     log(format!("t3: link: {e:#}"));
                     req.respond(Response::from_string(format!("{e:#}\n")).with_status_code(400)).map_err(Into::into)
                 }
+            }
+        }
+        "/api/t3/ticket" => {
+            // A WebSocket ticket for T3 Code here (`devcmd t3 chat --on`); the
+            // socket itself comes through a `t3` tunnel.
+            let res = crate::t3client::local_ticket();
+            match res {
+                Ok(t) => {
+                    crate::audit::record(&client, "t3", "T3 Code session (chat)");
+                    req.respond(Response::from_string(serde_json::to_string(&t)?)).map_err(Into::into)
+                }
+                Err(e) => req.respond(Response::from_string(format!("{e:#}\n")).with_status_code(503)).map_err(Into::into),
             }
         }
         "/api/t3/export" => match export(&mut req, &cfg, &client, log) {
@@ -1484,8 +1496,20 @@ pub(crate) fn link_code(origin: &str, access: &str) -> Result<String> {
     v["credential"].as_str().map(str::to_string).ok_or_else(|| anyhow!("T3 Code sent no pairing code"))
 }
 
+/// A one-time ticket for T3 Code's WebSocket at `origin` (here), with an
+/// owner session the local `t3` command issues.
+pub(crate) fn ws_ticket(origin: &str) -> Result<String> {
+    let token = session_token("devcmd")?;
+    let (status, body) = local_http("POST", &host_of(origin), "/api/auth/websocket-ticket", Some(&token), None)?;
+    if status != 200 {
+        bail!("T3 Code refused the session ({status}): {}", body.trim());
+    }
+    let ticket: Value = serde_json::from_str(&body)?;
+    ticket["ticket"].as_str().map(str::to_string).ok_or_else(|| anyhow!("T3 Code sent no ticket"))
+}
+
 /// The readable part of a failed RPC's cause (`{"_tag":"Fail","error":{"message":…}}`).
-fn cause_message(v: &Value) -> Option<String> {
+pub(crate) fn cause_message(v: &Value) -> Option<String> {
     match v {
         Value::Object(o) => o.get("message").and_then(Value::as_str).map(str::to_string).or_else(|| o.values().find_map(cause_message)),
         Value::Array(a) => a.iter().find_map(cause_message),
@@ -1506,13 +1530,7 @@ impl Rpc {
         if origin.starts_with("https://") {
             bail!("T3 Code serves https here – not supported");
         }
-        let token = session_token("devcmd")?;
-        let (status, body) = local_http("POST", &host, "/api/auth/websocket-ticket", Some(&token), None)?;
-        if status != 200 {
-            bail!("T3 Code refused the session ({status}): {}", body.trim());
-        }
-        let ticket: Value = serde_json::from_str(&body)?;
-        let ticket = ticket["ticket"].as_str().ok_or_else(|| anyhow!("T3 Code sent no ticket"))?;
+        let ticket = ws_ticket(origin)?;
         let stream = std::net::TcpStream::connect(&host)?;
         stream.set_read_timeout(Some(Duration::from_secs(300)))?;
         let url = format!("ws://{host}/ws?orchestrationProtocol=2&wsTicket={ticket}");
@@ -1896,7 +1914,7 @@ pub fn server_port() -> Option<u16> {
 // ------------------------------------------------------------------ restart (certificates)
 
 /// `2026-12-19T10:30:46.673Z` → milliseconds since 1970 (UTC only).
-fn parse_iso_ms(s: &str) -> Option<u64> {
+pub(crate) fn parse_iso_ms(s: &str) -> Option<u64> {
     let (date, time) = s.trim().trim_end_matches('Z').split_once('T')?;
     let mut d = date.split('-').map(|x| x.parse::<i64>().ok());
     let (y, m, day) = (d.next()??, d.next()??, d.next()??);

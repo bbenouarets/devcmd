@@ -55,6 +55,16 @@ pub fn plugin_specs() -> (Vec<crate::plugins::Spec>, Vec<String>) {
 
 /// Starts the TUI; `clean`: without init.lua.
 pub fn run(cwd: PathBuf, clean: bool) -> Result<()> {
+    run_with(cwd, clean, |_| {})
+}
+
+/// `devcmd t3 chat`: the TUI in the T3 chat tool, on `thread` if given.
+pub fn run_t3chat(cwd: PathBuf, thread: Option<String>, on: String) -> Result<()> {
+    run_with(cwd, false, move |app| app::t3chat::start(app, thread, on))
+}
+
+/// The TUI; `setup` runs once the app is ready.
+fn run_with(cwd: PathBuf, clean: bool, setup: impl FnOnce(&mut App)) -> Result<()> {
     let started = std::time::Instant::now();
     let mut terminal = ratatui::init();
     execute!(io::stdout(), EnableMouseCapture)?;
@@ -74,6 +84,7 @@ pub fn run(cwd: PathBuf, clean: bool) -> Result<()> {
     app.plugins_startup();
     // Every installation serves; without background service the TUI does.
     app.ensure_server();
+    setup(&mut app);
     let result = event_loop(&mut terminal, &mut app);
 
     let _ = execute!(io::stdout(), DisableMouseCapture);

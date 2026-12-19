@@ -400,6 +400,10 @@ pub struct TuiConfig {
     /// Show the start screen when the TUI starts (default true).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub startscreen: Option<bool>,
+    /// T3 chat: the key that sends a message – `ctrl-s` (default; Enter adds a
+    /// line) or `enter` (Enter sends, Alt+Enter / Ctrl+J add a line).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub t3_send: String,
 }
 
 impl TuiConfig {

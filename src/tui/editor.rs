@@ -23,6 +23,8 @@ pub struct Editor {
     hscroll: usize,
     /// Rows shown at the last render (page keys).
     height: usize,
+    /// Plain text (chat messages): no subject-line styling.
+    prose: bool,
 }
 
 fn byte_idx(s: &str, col: usize) -> usize {
@@ -41,7 +43,7 @@ impl Editor {
         }
         let row = lines.len() - 1;
         let col = char_len(&lines[row]);
-        Self { lines, row, col, multiline, scroll: 0, placeholder: String::new(), code: false, hscroll: 0, height: 20 }
+        Self { lines, row, col, multiline, scroll: 0, placeholder: String::new(), code: false, hscroll: 0, height: 20, prose: false }
     }
 
     /// A file editor with the cursor at the start.
@@ -52,6 +54,16 @@ impl Editor {
     /// Cursor position (row, column), 0-based.
     pub fn cursor(&self) -> (usize, usize) {
         (self.row, self.col)
+    }
+
+    /// Plain text without the commit subject-line styling.
+    pub fn prose(mut self) -> Self {
+        self.prose = true;
+        self
+    }
+
+    pub fn line_count(&self) -> usize {
+        self.lines.len()
     }
 
     pub fn with_placeholder(mut self, p: &str) -> Self {
@@ -72,7 +84,7 @@ impl Editor {
     }
 
     pub fn set_text(&mut self, text: &str) {
-        *self = Self { placeholder: std::mem::take(&mut self.placeholder), code: self.code, ..Self::new(text, self.multiline) };
+        *self = Self { placeholder: std::mem::take(&mut self.placeholder), code: self.code, prose: self.prose, ..Self::new(text, self.multiline) };
     }
 
     /// Handles editing keys. Returns `false` for keys the editor does not use.
@@ -272,10 +284,10 @@ impl Editor {
                 .take(h)
                 .map(|(i, l)| {
                     // Highlight an overlong subject line in commit messages.
-                    if self.multiline && i == 0 && char_len(l) > 72 {
+                    if self.multiline && !self.prose && i == 0 && char_len(l) > 72 {
                         let b = byte_idx(l, 72);
                         Line::from(vec![Span::styled(l[..b].to_string(), theme::bold(theme::TEXT)), Span::styled(l[b..].to_string(), theme::bold(theme::RED))])
-                    } else if self.multiline && i == 0 {
+                    } else if self.multiline && !self.prose && i == 0 {
                         Line::styled(l.clone(), theme::bold(theme::TEXT))
                     } else {
                         Line::styled(l.clone(), theme::text())

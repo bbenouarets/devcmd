@@ -16,7 +16,7 @@ use ratatui::Frame;
 use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::Rect;
 
-use super::app::{App, Hint, Pane, Tab, backups, commands, dotfiles, gitview, panels, plugins, start, t3};
+use super::app::{App, Hint, Pane, Tab, backups, commands, dotfiles, gitview, panels, plugins, start, t3, t3chat};
 
 /// Nerd Font and Unicode glyph of a tool (`[tui] icons`; ascii shows none).
 #[derive(Debug, Clone, Copy)]
@@ -242,6 +242,15 @@ pub static TOOLS: &[Tool] = &[
         needs_repo: false,
         kind: Kind::View(Tab::T3, View { draw: t3::draw, key: t3::key, hints: t3::hints, open: t3::open, detail: t3::detail, pane: Some(|a| &mut a.t3.pane), refresh: Some(t3::refresh), capture: None }),
         help: &[("m / M", "move the thread / its project to a device"), ("p / P", "pull from the device shown"), ("d", "threads of another device"), ("c", "doctor: checks with fixes (⏎ runs one)"), ("L", "link T3 Code with a device"), ("r", "restart T3 Code when idle"), ("x", "proxy: status, on, off, trust, CA")],
+    },
+    Tool {
+        id: "t3chat",
+        title: "T3 chat",
+        icon: icon("\u{f086}", "✉"),
+        description: "T3 Code from here: threads by project, a conversation live, send, stop, answer approvals",
+        needs_repo: false,
+        kind: Kind::View(Tab::T3Chat, View { draw: t3chat::draw, key: t3chat::key, hints: t3chat::hints, open: t3chat::open, detail: t3chat::detail, pane: Some(|a| if a.t3chat.open.is_some() { &mut a.t3chat.conv } else { &mut a.t3chat.pane }), refresh: Some(t3chat::refresh), capture: Some(t3chat::capture) }),
+        help: &[("", ""), ("Message box", ""), ("ctrl+s", "send"), ("alt+⏎", "new line ([tui] t3_send = \"enter\": ⏎ sends)"), ("esc", "stop writing (keeps the draft)")],
     },
     Tool {
         id: "backups",

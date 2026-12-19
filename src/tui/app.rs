@@ -53,6 +53,8 @@ pub(super) mod gitview;
 pub(super) mod start;
 #[path = "plugins.rs"]
 pub(super) mod plugins;
+#[path = "t3chat.rs"]
+pub(super) mod t3chat;
 // Keymap engine glue and init.lua.
 #[path = "input.rs"]
 mod input;
@@ -78,6 +80,7 @@ pub enum Tab {
     Repos,
     Dotfiles,
     T3,
+    T3Chat,
     Backups,
     Cache,
     Updates,
@@ -516,6 +519,8 @@ pub struct App {
     /// Updates, Commands; `form` is the command form over any of them.
     pub dotfiles: dotfiles::DotState,
     pub t3: t3::T3State,
+    /// T3 chat: T3 Code's threads and a conversation (t3chat.rs).
+    pub t3chat: t3chat::ChatState,
     pub backups: backups::BackupsState,
     pub plugins: plugins::PluginsState,
     pub panels: panels::PanelsState,
@@ -659,6 +664,7 @@ impl App {
             scheduled: Default::default(),
             dotfiles: Default::default(),
             t3: Default::default(),
+            t3chat: Default::default(),
             backups: Default::default(),
             plugins: Default::default(),
             panels: Default::default(),
@@ -1484,7 +1490,7 @@ impl App {
     }
 
     pub fn needs_fast_tick(&self) -> bool {
-        !self.jobs.is_empty() || self.detail_due.is_some() || !self.seq.is_empty() || (self.lua.is_some() && self.procs.iter().any(|p| !p.announced))
+        !self.jobs.is_empty() || self.detail_due.is_some() || !self.seq.is_empty() || self.t3chat.live() || (self.lua.is_some() && self.procs.iter().any(|p| !p.announced))
     }
 
     /// `RunFinished` for Run entries that ended since the last tick.

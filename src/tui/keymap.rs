@@ -154,6 +154,7 @@ pub static GLOBAL_DEFS: &[Def] = &[
     d("<leader>c", "tool.open:clean", "Clean", ""),
     d("<leader>.", "tool.open:dotfiles", "Dotfiles", ""),
     d("<leader>t", "tool.open:t3", "T3 Code", ""),
+    d("<leader>a", "tool.open:t3chat", "T3 chat", ""),
     d("<leader>b", "tool.open:backups", "Backups", ""),
     d("<leader>C", "tool.open:cache", "Build cache", ""),
     d("<leader>u", "tool.open:updates", "Updates", ""),

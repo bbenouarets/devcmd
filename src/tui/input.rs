@@ -46,6 +46,9 @@ impl App {
         if self.tab == Tab::Commands && self.commands.filtering {
             return overlay("filter");
         }
+        if self.tab == Tab::T3Chat && self.t3chat.typing {
+            return overlay("editor");
+        }
         if self.tab == Tab::Dotfiles && self.dotfiles.edit.is_some() {
             return overlay("editor");
         }
