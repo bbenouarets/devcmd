@@ -45,6 +45,9 @@ devcmd dev --on workstation -d           # leave it running in the background
 devcmd dev ls                            # dev servers the background service keeps
 devcmd dev logs [id] [-f]                # their output · devcmd dev attach [id]
 devcmd dev stop [id|all]                 # stop one (default: the one of this folder) or all
+devcmd dev --here                        # on this machine, kept by the service (memory guard, restarts)
+devcmd dev --mem-limit 3G                # restart it above 3 GB (auto, off)
+devcmd dev --turbopack                   # Next.js: next dev with Turbopack (much less memory)
 ```
 
 Which dev server – the first that applies, from the current folder upwards to the repository root:
@@ -74,9 +77,27 @@ When the [background service](installation.md#background-service) runs, `devcmd 
 - `devcmd dev` again in the same folder (same device and command) attaches to the running one instead of starting a second.
 - On resume, changes made in the meantime are sent first, then the dev server starts again there. If the local port it had is taken now, devcmd says so (`localhost:3000 … is taken here – retrying`) and keeps trying instead of moving to another port.
 - A device that is away (asleep, other network) is woken once and then retried until it is back; a dev server that ends by itself is restarted (after 2 s, up to a minute when it keeps failing). `devcmd dev ls` shows the state: `running`, `waiting` (device unreachable), `restarting`, `paused` (service not running).
+- `devcmd dev --here` runs the dev server on this machine the same way (no sync, no forwarding – it is local): kept by the service, back after restarts, with the memory guard. The project's own `node_modules` are used as they are (no install step). Without the service it runs in the foreground.
+- The device that runs a dev server owns it: it runs in its own process group, recorded next to the workspace (`job.json`; `<id>.proc` for `--here`). A service that was killed or updated ends what its predecessor left running when it starts (and before starting a dev server in the same place), so the port is free again – a recorded process whose start time differs (its pid was reused) is left alone. On Linux the dev server also gets SIGTERM when the service dies.
 - Sessions live in `<data>/devcmd/dev/` (`<id>.json`, `<id>.state.json` with the local ports, `<id>.log`). Without the service (`DEVCMD_NO_SERVICE=1`, or not installed) `devcmd dev` runs in the foreground as before and ends with the terminal.
 
 The device needs `devcmd allow builds` and `devcmd allow ports`. Files that git ignores (`node_modules`, `.next`, `.env` – see [handoff](handoff.md) for env files) stay on each side.
+
+### Memory guard (Next.js and others)
+
+`next dev` is known for growing memory. devcmd watches the memory of the dev server's whole process tree (every 3 s, on the device that runs it) and restarts it gracefully when it goes above a limit – the session keeps its ports and forwardings, so the browser's HMR connection simply reconnects. `devcmd dev` (attached), the log and `devcmd dev ls` show it (`restarted npm run dev at 3.2 GB (limit 3.0 GB)`, `MEMORY 1.2 GB / 3.0 GB ↻2`); the first restart of a session also sends a notification.
+
+| Setting | Effect |
+| --- | --- |
+| `--mem-limit 3G` / `512M` | This dev server's limit |
+| `--mem-limit auto` | A quarter of the RAM of the device that runs it, 2–8 GB |
+| `--mem-limit off` | No guard |
+| `[dev] memory_limit = "3G"` in the config | Default for every dev server |
+| nothing | `auto` for Next.js apps (`next` in package.json, dev script `next dev`), no guard otherwise |
+
+With a limit, devcmd also sets `NODE_OPTIONS=--max-old-space-size=…` (¾ of the limit) so V8 collects garbage harder before the guard has to step in – not when you set one yourself (in the environment or the command). After a memory restart, `.next/cache/webpack` is removed when it grew past 1 GB (a pure cache). A dev server that is over its limit twice in a row within a minute of starting needs more than that: the guard pauses for it (`(guard paused)` in `devcmd dev ls`) instead of restarting it in a loop – raise the limit.
+
+Turbopack needs much less memory than webpack: `devcmd dev --turbopack` adds `--turbopack` (Next.js 15+) or `--turbo` (13.4–14) to `next dev` – your dev script is not changed. Without it devcmd only shows a tip; from Next.js 16 on Turbopack is the default anyway.
 
 ## On all devices at once
 

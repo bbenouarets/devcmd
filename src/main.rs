@@ -11,6 +11,7 @@ mod dashboard;
 mod debug;
 mod devserver;
 mod devsession;
+mod procguard;
 mod devcontainer;
 mod discovery;
 mod dotfiles;
@@ -145,6 +146,16 @@ enum Cmd {
         /// Leave it running in the background service instead of attaching
         #[arg(short, long)]
         detach: bool,
+        /// Run it on this machine, kept by the service with the memory guard (no sync, no forwarding)
+        #[arg(long, conflicts_with_all = ["on", "ports"])]
+        here: bool,
+        /// Restart it when its processes use more memory: 3G, 512M, auto (¼ of the RAM, 2–8 GB), off.
+        /// Default: [dev] memory_limit, else auto for Next.js
+        #[arg(long, value_name = "SIZE")]
+        mem_limit: Option<String>,
+        /// Next.js: run next dev with Turbopack (much less memory)
+        #[arg(long)]
+        turbopack: bool,
         /// Device to run on (default: the only one that accepts builds; `auto`: the least busy one)
         #[arg(long)]
         on: Option<String>,
@@ -1361,8 +1372,8 @@ fn real_main() -> Result<()> {
                 devsession::attach(&s.id, true).map(|_| ())
             }
         },
-        Some(Cmd::Dev { cmd: None, on, ports, command, detach }) => {
-            let code = devserver::run(devserver::Opts { on, ports, args: command, detach })?;
+        Some(Cmd::Dev { cmd: None, on, ports, command, detach, here, mem_limit, turbopack }) => {
+            let code = devserver::run(devserver::Opts { on, ports, args: command, detach, here, mem_limit, turbopack })?;
             if code != 0 {
                 std::process::exit(code.clamp(1, 255));
             }
