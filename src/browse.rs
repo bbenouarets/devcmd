@@ -56,7 +56,7 @@ fn guarded(home: &Path) -> Vec<PathBuf> {
 
 /// Never handed out: devcmd's own config (tokens) and data (keys, vault
 /// state), SSH/GPG keys and the macOS keychains.
-fn secret(home: &Path, p: &Path) -> bool {
+pub(crate) fn secret(home: &Path, p: &Path) -> bool {
     let mut never: Vec<PathBuf> = vec![home.join(".ssh"), home.join(".gnupg"), home.join("Library/Keychains"), home.join(".config/devcmd"), home.join(".local/share/devcmd")];
     if let Some(d) = Config::path().parent() {
         never.push(d.to_path_buf());

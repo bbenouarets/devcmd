@@ -69,6 +69,8 @@ Intervals and notifications are under `[sync]` in the [configuration](configurat
 
 ## Settings and dotfiles
 
+For files directly below home (`~/.gitconfig`, `~/.zshrc`, `~/.config/nvim/`) use [`devcmd dotfiles`](dotfiles.md). The presets below sync whole settings folders as vaults.
+
 Ready-made folder syncs for settings – the same vault name on every device, the right folder on each:
 
 ```sh

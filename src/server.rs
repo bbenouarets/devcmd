@@ -456,6 +456,23 @@ fn serve_git(ctx: &Ctx, req: &mut Request, repo: &str, rest: &str, query: &str, 
     if is_push && ctx.opts.read_only {
         return Ok(GitResponse::Plain(403, "this devcmd server is read-only\n".into()));
     }
+    // The dotfiles store: only for this device and those it shares dotfiles with.
+    if crate::dotfiles::is_repo(repo) {
+        let cfg = crate::config::Config::load().unwrap_or_default();
+        let who = crate::build::requester(ctx.opts.token.as_deref(), basic_password(req).as_deref());
+        match who {
+            Some(w) if cfg.allows(crate::config::ShareKind::Dotfiles, &w) => {
+                if rest == "/git-receive-pack" {
+                    crate::audit::record(&w, "dotfiles", "sent dotfile changes");
+                }
+            }
+            _ if ctx.opts.root.join(crate::dotfiles::REPO).exists() => {
+                return Ok(GitResponse::Plain(403, format!("{} does not share dotfiles with this device – run `devcmd allow dotfiles` there\n", cfg.device_name())));
+            }
+            _ => return Ok(GitResponse::Plain(404, format!("repository '{repo}' not found\n"))),
+        }
+    }
+    let repo = if crate::dotfiles::is_repo(repo) { crate::dotfiles::REPO } else { repo };
 
     let repo_dir = ctx.opts.root.join(repo);
     if !repo_dir.exists() {
@@ -624,7 +641,7 @@ pub fn list_repos(root: &Path) -> Vec<RepoInfo> {
             let fname = e.file_name().to_string_lossy().to_string();
             if fname.ends_with(".git") {
                 repos.push(repo_info(&p, format!("{prefix}{fname}")));
-            } else if prefix.is_empty() && fname != "handoff" && fname != "mirrors" {
+            } else if prefix.is_empty() && fname != "handoff" && fname != "mirrors" && fname != "devcmd" {
                 groups.push(p);
             }
         }

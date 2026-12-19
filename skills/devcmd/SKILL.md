@@ -1,6 +1,6 @@
 ---
 name: devcmd
-description: Use devcmd (github.com/bbenouarets/devcmd), a single-binary CLI, to move git repositories between their devices, sync Obsidian vaults or folders, pair devices, build, test or run Go, Rust, C#, Swift/Xcode, Node.js, Python and Java/Kotlin projects on another paired device (remote builds), use the Docker engine of another device (remote Docker, compose), forward its ports, hand off work in progress, open a shell there, send files or the clipboard, wake devices, check their load and mirror their repositories. Use it when the user mentions devcmd, pairing a laptop/MacBook/PC, sharing or cloning a repo to or from another of their machines, vault sync or sync conflicts, building on the Linux box or Mac, remote Docker or docker contexts that point to another device, reaching a service of another device as localhost, sending a file or text to another of their machines, continuing work on another device, or devcmd:// git remotes. Also use it when changing or testing devcmd itself.
+description: Use devcmd (github.com/bbenouarets/devcmd), a single-binary CLI, to move git repositories between their devices, sync Obsidian vaults, folders or dotfiles, pair devices, build, test or run Go, Rust, C#, Swift/Xcode, Node.js, Python and Java/Kotlin projects on another paired device (remote builds), use the Docker engine of another device (remote Docker, compose), forward its ports, hand off work in progress, open a shell there, send files or the clipboard, wake devices, check their load and mirror their repositories. Use it when the user mentions devcmd, pairing a laptop/MacBook/PC, sharing or cloning a repo to or from another of their machines, vault or dotfile sync and sync conflicts, building on the Linux box or Mac, remote Docker or docker contexts that point to another device, reaching a service of another device as localhost, sending a file or text to another of their machines, continuing work on another device, or devcmd:// git remotes. Also use it when changing or testing devcmd itself.
 ---
 
 # devcmd
@@ -35,11 +35,12 @@ Full documentation: https://github.com/bbenouarets/devcmd/tree/main/docs
 
 - **Never run bare `devcmd` or `devcmd tui`.** Both open an interactive full-screen TUI. Use the subcommands below instead.
 - **`devcmd pair` without a code blocks for up to 5 minutes.** It waits for the other device. Start it in the background and read the code from its output. To join, run `devcmd pair <code>` on the other device.
-- **Running `devcmd vault resolve` without a flag is interactive.** Pass a flag: `devcmd vault resolve <id> --current|--other|--both`.
+- **Running `devcmd vault resolve` or `devcmd dotfiles resolve` without a flag is interactive** (so is `dotfiles add|sync` on a terminal when a local file differs). Pass a flag: `devcmd vault resolve <id> --current|--other|--both`, and run `dotfiles add|sync` with stdin not a terminal (`</dev/null`).
 - **The first `devcmd` command on a machine installs a user service** (systemd user unit `devcmd.service` on Linux, LaunchAgent `dev.devcmd` on macOS). That is intended on the user's own machines. In tests and sandboxes, set `DEVCMD_NO_SERVICE=1` to prevent it.
-- **Do not grant access without the user's say-so.** That covers `devcmd allow builds|docker|ports|logs|shell|clipboard|browse`, `devcmd builder on` and `devcmd clip --sync on`. Builds let paired devices run code here. Docker access equals root. Ports expose services that are bound to localhost. A shell can do anything the user can. Prefer `--for <device>` when the user only wants one device to have access, and `--for-time 1h` when it is only needed for a while.
+- **Do not grant access without the user's say-so.** That covers `devcmd allow builds|docker|ports|logs|shell|clipboard|browse|dotfiles`, `devcmd builder on` and `devcmd clip --sync on`. Builds let paired devices run code here. Docker access equals root. Ports expose services that are bound to localhost. A shell can do anything the user can. Prefer `--for <device>` when the user only wants one device to have access, and `--for-time 1h` when it is only needed for a while.
 - **`devcmd shell` without a command is interactive.** Agents should pass a command: `devcmd shell --on <device> -- '<command>'` (or pipe commands in). The remote exit code becomes devcmd's exit code.
 - **`devcmd handoff --env` sends secrets** (ignored `.env` files) to the other device. Only use it when the user asked for it. The same goes for `devcmd env sync on|push|pull` and `devcmd allow env`.
+- **`devcmd dotfiles add` changes the user's real dotfiles on every device that takes part** (a synced `~/.zshrc` runs code there). Only add or sync the paths the user named, and only after they asked. In tests, isolate `HOME` as well.
 - **`devcmd build|test --watch` runs until stopped.** Do not use it in agent runs.
 - **`devcmd update --all` updates other devices too.** Only run it when the user asked to update their devices.
 - **`devcmd forward` and `devcmd docker proxy` run until they are stopped.** Start them in the background and stop them when you are done.
@@ -145,6 +146,22 @@ devcmd vault remove NAME          # stops syncing; files and history stay
 - **Joining an existing vault:** when a paired device already has a vault with the same name, `vault add` joins it. Otherwise this device hosts the vault.
 - **Conflicts:** most are merged automatically. Only real conflicts are listed for a decision.
 
+### Dotfiles
+```sh
+devcmd allow dotfiles                                  # on every device that takes part (both sides are checked)
+devcmd dotfiles add ~/.gitconfig ~/.config/nvim [--os|--host] [--from <device>]   # files/folders below home
+devcmd dotfiles sync                                   # sync now; on another device: join
+devcmd dotfiles list|status                            # paths and per-file state
+devcmd dotfiles diff [path|id]                         # synced vs. local, or a conflict
+devcmd dotfiles conflicts
+devcmd dotfiles resolve <id> --current|--other|--both  # --current: synced version, --other: the other one (first sync: the local file)
+devcmd dotfiles remove <path>                          # stop syncing; the files stay everywhere
+```
+- **Built on vault sync:** an internal vault `<data>/devcmd/dotfiles` (`paths.txt` + `home/`) hosted as `devcmd/dotfiles.git` (unlisted, gated by `allow dotfiles`). The service syncs it like a vault.
+- **First sync on a device never overwrites** a differing local file: it becomes a conflict and the file stays until resolved.
+- **Versions:** `--os` stores `<file>##os.macos|linux`, `--host` `<file>##host.<device>`; the most specific matching one wins, the plain file is the default.
+- **Never synced:** devcmd's config/keys, `~/.ssh` (except `config`), `~/.gnupg`, credential files (`.netrc`, `.npmrc`, `~/.aws` …), histories, private keys by content, symlinks out of home.
+
 ### Remote builds (Go, Rust, C#, Swift/Xcode, Node.js, Python, Java/Kotlin)
 ```sh
 devcmd allow builds                  # on the build device (opt-in; same as: devcmd builder on)
@@ -200,8 +217,8 @@ devcmd rotate [--force]                                         # new certificat
 
 ### Remote Docker, compose and port forwarding
 ```sh
-devcmd allow [builds|docker|ports|logs|shell|files|clipboard|browse|env] [--for <device>] [--project <name>] [--for-time 1h]   # on the device that shares; no argument: show; --for-time: ends by itself
-devcmd deny builds|docker|ports|logs|shell|files|clipboard|browse|env [--for <device>]
+devcmd allow [builds|docker|ports|logs|shell|files|clipboard|browse|env|dotfiles] [--for <device>] [--project <name>] [--for-time 1h]   # on the device that shares; no argument: show; --for-time: ends by itself
+devcmd deny builds|docker|ports|logs|shell|files|clipboard|browse|env|dotfiles [--for <device>]
 devcmd audit [--since 1d] [--device <name>] [--what shell] [--json]   # which paired device used what here, and when
 devcmd docker connect [<device>]     # creates docker context "<device>" -> local socket -> devcmd -> its engine
 docker --context <device> ps         # then use docker as usual (or: docker context use <device>)
@@ -239,7 +256,7 @@ Logs:
 | Config (`config.toml`, mode 0600, contains tokens) | `~/.config/devcmd/` | `~/Library/Application Support/devcmd/` |
 | Data (repos, build workspaces, pairing state) | `~/.local/share/devcmd/` | `~/Library/Application Support/devcmd/` |
 
-Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] auto`, `[build]`/`[docker]`/`[ports]`/`[logs]`/`[shell]`/`[files]`/`[clipboard]`/`[browse]`/`[env]` with `accept` and `devices` (peer ids; empty = all), `[docker] connect`, `[files] dir`, `[clipboard] sync`, `[browse] hidden/guarded`, `[clean] auto/paths/older_than_days/warn_free_gb/caches`, `[cache] host/max_gb/use/token`, `[env] project`, `[sync] ...`, `[[peer]]`, `[[vault]]` and `[[mirror]]` entries.
+Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] auto`, `[build]`/`[docker]`/`[ports]`/`[logs]`/`[shell]`/`[files]`/`[clipboard]`/`[browse]`/`[env]`/`[dotfiles]` with `accept` and `devices` (peer ids; empty = all), `[docker] connect`, `[files] dir`, `[clipboard] sync`, `[browse] hidden/guarded`, `[clean] auto/paths/older_than_days/warn_free_gb/caches`, `[cache] host/max_gb/use/token`, `[env] project`, `[dotfiles] remote`, `[sync] ...`, `[[peer]]`, `[[vault]]` and `[[mirror]]` entries.
 
 ## Troubleshooting
 
@@ -267,6 +284,7 @@ Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] aut
   - `browse.rs`: `ls`, `fetch`, the TUI's file browser (`/api/files/list`, `/api/files/get`)
   - `sysinfo.rs`: stats, interfaces, MAC, Wake-on-LAN
   - `mirror.rs`: repository mirrors (also `mirror push` to all devices, `mirror restore`); `backup.rs`: the source side (branches, stashes, WIP snapshots into `refs/devcmd/`)
+  - `dotfiles.rs`: dotfiles sync (an internal vault mapped to `$HOME`, variants, deny list)
   - `envsync.rs`: `.env` sync; `stash.rs`: stash to/from devices; `presets.rs`: vault presets
   - `mcp.rs`: the MCP server
   - `clean.rs`: `devcmd clean`

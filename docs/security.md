@@ -62,6 +62,7 @@ An active attacker gets at most 5 attempts per code (a 5 in 1,000,000 chance); t
 | `clipboard` | Read and set the clipboard, text and images ([`devcmd clip`](files-clipboard.md)) | `devcmd allow clipboard` |
 | `browse` | List and fetch files of the home directory – no hidden files, no keys or tokens, nothing outside home ([`devcmd ls` / `fetch`](files-clipboard.md#browsing-another-device)) | `devcmd allow browse` |
 | `env` | Read and write the `.env` files of projects here ([`devcmd env`](env-sync.md)) – they hold secrets | `devcmd allow env` |
+| `dotfiles` | Sync dotfiles with this device ([`devcmd dotfiles`](dotfiles.md)) – needed on both sides; a synced shell config runs code as you, keys and tokens are never synced | `devcmd allow dotfiles` |
 | `t3` | Exchange T3 Code threads ([`devcmd t3`](t3.md)): move threads here, list the threads here and take them from here (`devcmd t3 pull` – transcripts, attachments and the repository state with uncommitted changes; the thread is archived here afterwards). `.env` files only come along with a pull if `env` is shared too | `devcmd allow t3` |
 
 `devcmd allow` without an argument shows what is shared; `devcmd deny <share>` takes it back.

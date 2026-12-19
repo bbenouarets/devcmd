@@ -85,6 +85,10 @@ accept = false     # paired devices may read/write .env files of projects (devcm
 path = "/home/me/code/app"
 devices = []       # peer ids; empty = all paired devices
 
+[dotfiles]
+accept = false     # paired devices may sync dotfiles with this device (devcmd allow dotfiles)
+remote = "devcmd://mac/devcmd/dotfiles.git"   # the store this device syncs with (set by devcmd dotfiles add/sync)
+
 [t3]
 accept = true                         # devcmd allow t3: threads may be moved here
 auto_restart = false                  # devcmd t3 restart --auto on: the service restarts T3 Code for new certificates
