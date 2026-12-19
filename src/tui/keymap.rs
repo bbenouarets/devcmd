@@ -133,11 +133,13 @@ pub static GLOBAL_DEFS: &[Def] = &[
     d("<leader><leader>", "launcher", "tool launcher", ""),
     d("<leader>n", "notifications", "notification center", ""),
     d("<leader>?", "keymaps", "all keymaps", ""),
-    d("<leader>gs", "tool.open:status", "Status", ""),
-    d("<leader>gl", "tool.open:log", "Log", ""),
-    d("<leader>gb", "tool.open:branches", "Branches", ""),
-    d("<leader>gw", "tool.open:worktrees", "Worktrees", ""),
-    d("<leader>gz", "tool.open:stash", "Stash", ""),
+    d("<leader>g", "tool.open:git", "Git", ""),
+    d("<leader>gg", "tool.open:git", "Git", ""),
+    d("<leader>gs", "tool.open:status", "Git: files (status)", ""),
+    d("<leader>gl", "tool.open:log", "Git: commits (log)", ""),
+    d("<leader>gb", "tool.open:branches", "Git: branches", ""),
+    d("<leader>gw", "tool.open:worktrees", "Git: worktrees", ""),
+    d("<leader>gz", "tool.open:stash", "Git: stash", ""),
     d("<leader>gf", "git.fetch", "fetch all remotes", ""),
     d("<leader>gp", "git.pull", "pull (fast-forward)", ""),
     d("<leader>gP", "git.push", "push", ""),
@@ -157,6 +159,7 @@ pub static GLOBAL_DEFS: &[Def] = &[
     d("<leader>u", "tool.open:updates", "Updates", ""),
     d("<leader>x", "tool.open:commands", "Commands", ""),
     d("<leader>T", "tool.open:themes", "Themes", ""),
+    d("<leader>h", "tool.open:start", "Start screen", ""),
     d("<leader>ed", "tool.open:db", "Databases", ""),
     d("<leader>ei", "tool.open:image", "Docker images", ""),
     d("<leader>ee", "tool.open:expose", "Expose", ""),
@@ -181,12 +184,13 @@ const GROUPS: [(&str, &str); 3] = [("<leader>", "leader"), ("<leader>g", "+git")
 pub const OVERLAYS: [&str; 15] = ["palette", "launcher", "picker", "prompt", "help", "form", "editor", "filter", "hunks", "rebase", "conflicts", "reflog", "tags", "prs", "text"];
 
 /// Actions implemented by name (not by a key of a tool).
-pub const NAMED: [(&str, &str); 6] = [
+pub const NAMED: [(&str, &str); 7] = [
     ("keymaps", "list every mapping"),
     ("reload", "reload init.lua"),
     ("git.fetch", "git fetch --all --prune"),
     ("git.pull", "git pull --ff-only"),
     ("git.push", "git push"),
+    ("git.force_push", "git push --force-with-lease (asks first)"),
     ("nop", "does nothing (disable a key)"),
 ];
 
@@ -259,6 +263,9 @@ impl Keymaps {
                 k.put(m, "p", "git.pull", "pull (fast-forward)");
             }
             k.put(m, "P", "git.push", "push");
+            if m == "status" || m == "branches" {
+                k.put(m, "F", "git.force_push", "push --force-with-lease (asks)");
+            }
         }
         for (lhs, name) in GROUPS {
             let seq = parse_seq(lhs, &k.leader.clone()).unwrap_or_default();

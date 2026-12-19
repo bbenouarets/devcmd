@@ -9,15 +9,15 @@ The TUI is driven by a keymap engine modelled on Neovim: every action has a stab
 
 ## Leader sequences and which-key
 
-Tools open with `<leader>` sequences (leader = space by default): `␣gs` Status, `␣d` Devices, `␣r` Run … – the toolbar shows each tool's sequence without the leader (`gs`, `d`). After the leader (or any other prefix), the **which-key** popup lists the keys that can follow with their descriptions (`g → +git`) once `whichkey_delay` (300 ms) passed; `esc` cancels. When a key is both a mapping and the start of a longer one (for example `d` and a `dd` of your own), devcmd waits `timeoutlen` (1000 ms) for the next key and then runs the shorter mapping – like vim. A sequence that leads nowhere is dropped with a short notice.
+Tools open with `<leader>` sequences (leader = space by default): `␣g` Git, `␣d` Devices, `␣r` Run … – the toolbar shows each tool's sequence without the leader (`g`, `d`). After the leader (or any other prefix), the **which-key** popup lists the keys that can follow with their descriptions (`g → +git`) once `whichkey_delay` (300 ms) passed; `esc` cancels. When a key is both a mapping and the start of a longer one (for example `d` and a `dd` of your own), devcmd waits `timeoutlen` (1000 ms) for the next key and then runs the shorter mapping – like vim. A sequence that leads nowhere is dropped with a short notice.
 
 | Keys | Tool | | Keys | Tool |
 | --- | --- | --- | --- | --- |
-| `␣gs` | Status | | `␣m` | Monitor |
-| `␣gl` | Log | | `␣s` | Security |
-| `␣gb` | Branches | | `␣R` | Repos |
-| `␣gw` | Worktrees | | `␣c` | Clean |
-| `␣gz` | Stash | | `␣.` | Dotfiles |
+| `␣g` / `␣gg` | Git | | `␣m` | Monitor |
+| `␣gs` / `␣gb` / `␣gl` | Git on Files / Branches / Commits | | `␣s` | Security |
+| `␣gz` / `␣gw` | Git on Stash / Worktrees | | `␣R` | Repos |
+| `␣h` | start screen | | `␣c` | Clean |
+| | | | `␣.` | Dotfiles |
 | `␣gf` / `␣gp` / `␣gP` | git fetch / pull / push (anywhere) | | `␣t` | T3 Code |
 | `␣d` | Devices | | `␣b` | Backups |
 | `␣r` | Run | | `␣C` | Build cache |
@@ -26,7 +26,7 @@ Tools open with `<leader>` sequences (leader = space by default): `␣gs` Status
 | `␣v` | Sync (vaults) | | `␣T` | Themes |
 | `␣e…` | +extra: `d` db, `i` image, `e` expose, `c` devcontainer, `b` bench, `r` release, `p` profile, `s` schedule | | `␣␣` / `␣n` / `␣?` | launcher / notifications / all keymaps |
 
-`/` (launcher), `:` (palette), `[`/`]` (toolbar) and the other single keys stay. Because space is the leader, the tools' former space actions moved: **stage/unstage** in Status is `⏎` (as before also), switching a branch `⏎`, **mark** in Clean, Storage and Repos is `x`. Inside overlays where you type or that have their own keys (dialogs, the palette, the command form, the editor, line staging) space keeps its meaning.
+`/` (launcher), `:` (palette), `[`/`]` (toolbar) and the other single keys stay. Because space is the leader, the tools' former space actions moved: **stage/unstage** in Files is `⏎` (as before also), switching a branch `⏎`, **mark** in Clean, Storage and Repos is `x`. Inside overlays where you type or that have their own keys (dialogs, the palette, the command form, the editor, line staging) space keeps its meaning.
 
 Counts (`3j`) are not supported.
 
@@ -35,12 +35,14 @@ Counts (`3j`) are not supported.
 | Mode | Active when |
 | --- | --- |
 | `normal` | always in a tool (global keys, the leader) |
-| a tool id: `status`, `log`, `branches`, `worktrees`, `stash`, `devices`, `sync`, `docker`, `ports`, `run`, `clean`, `monitor`, `security`, `repos`, `dotfiles`, `t3`, `backups`, `cache`, `updates`, `commands`, or the id of a tool from init.lua | that tool is shown |
+| `git` + a panel: `status` (Files), `branches`, `log` (Commits), `stash`, `worktrees` | the Git tool – the panel's mode first, then `git` (panel switching), then `normal` |
+| `start` | the start screen (its button keys are handled by the screen unless you map them) |
+| a tool id: `devices`, `sync`, `docker`, `ports`, `run`, `clean`, `monitor`, `security`, `repos`, `dotfiles`, `t3`, `backups`, `cache`, `updates`, `commands`, or the id of a tool from init.lua | that tool is shown |
 | `storage`, `jobs` | the Storage view of Clean (`s`), the jobs view of Sync (`v`) – instead of the tool's mode |
 | `hunks`, `rebase`, `conflicts`, `reflog`, `tags`, `prs`, `text` | a git overlay is open (line staging, rebase editor, conflicts, reflog, tags, pull requests, blame/history/commit text, the keymaps list) |
 | `palette`, `launcher`, `picker`, `prompt` (dialogs, the commit message), `help`, `form`, `editor` (dotfiles editor), `filter` (typing a filter) | typing goes to the input; only mappings you add apply |
 
-In a tool, the tool's mode and `normal` both apply: **your mappings beat the built-in ones**, and within the same origin the tool's mode beats `normal`. A key without a mapping goes to the tool as typed, unless it is the built-in key of an action you unmapped or moved. In overlay modes only that mode is consulted, so unmapped keys are typed.
+In a tool, the tool's mode and `normal` both apply (in Git also `git`): **your mappings beat the built-in ones**, and within the same origin the tool's mode beats `normal`. A key without a mapping goes to the tool as typed, unless it is the built-in key of an action you unmapped or moved. In overlay modes only that mode is consulted, so unmapped keys are typed.
 
 Key notation: `a`, `A`, `gg`, `<leader>gs`, `<C-w>l`, `<A-1>`, `<M-x>`, `<S-Tab>`, `<CR>`, `<Esc>`, `<Tab>`, `<BS>`, `<Del>`, `<Space>`, `<Up>`/`<Down>`/`<Left>`/`<Right>`, `<Home>`, `<End>`, `<PageUp>`, `<PageDown>`, `<F1>`–`<F24>`, `<lt>` (`<`), `<Bar>` (`|`), `<Bslash>`. `<S-x>` is `X`.
 
@@ -49,8 +51,8 @@ Key notation: `a`, `A`, `gg`, `<leader>gs`, `<C-w>l`, `<A-1>`, `<M-x>`, `<S-Tab>
 Every built-in action has a name you can map, run from Lua or find in `:Keymaps`:
 
 - tools: `tool.open:<id>` (`tool.open:devices`, also tools from init.lua);
-- global: `quit`, `help`, `palette`, `launcher`, `search`, `notifications`, `keymaps`, `reload`, `refresh`, `toolbar.next`, `toolbar.prev`, `pane.switch`, `pane.list`, `pane.detail`, `pane.back`, `move.down`/`up`/`top`/`bottom`/`page_down`/`page_up`, `detail.down`/`up`/`half_down`/`half_up`, `git.fetch`, `git.pull`, `git.push`, `nop`;
-- tool actions `<mode>.<name>`: `status.stage`, `log.cherry_pick`, `devices.send_files` … see [Default keymaps](#default-keymaps).
+- global: `quit`, `help`, `palette`, `launcher`, `search`, `notifications`, `keymaps`, `reload`, `refresh`, `toolbar.next`, `toolbar.prev`, `pane.switch`, `pane.list`, `pane.detail`, `pane.back`, `move.down`/`up`/`top`/`bottom`/`page_down`/`page_up`, `detail.down`/`up`/`half_down`/`half_up`, `git.fetch`, `git.pull`, `git.push`, `git.force_push` (`--force-with-lease`, asks), `nop`;
+- tool actions `<mode>.<name>`: `status.stage`, `log.cherry_pick`, `devices.send_files` … see [Default keymaps](#default-keymaps). The Git panels keep the names of the former tools (`status.*`, `log.*`, `branches.*`, `stash.*`, `worktrees.*`), and `tool.open:status` … opens Git on that panel.
 
 A tool action run from elsewhere (palette, Lua) switches to its tool first; actions of sub-modes and overlays only run there.
 
@@ -106,7 +108,7 @@ Everything lives in the global `devcmd`.
 | Function | |
 | --- | --- |
 | `devcmd.g.mapleader` | leader key (vim notation, default `" "`) |
-| `devcmd.o.<option>` | `timeoutlen`, `whichkey_delay` (ms), `theme`, `border`, `statusline`, `icons`, `transparent`, `density`, `cursorline`, `toolbar` (list of tool ids), `colors` (table like `[tui.colors]`); the `[tui]` value is the default, init.lua wins; unknown names are an error |
+| `devcmd.o.<option>` | `timeoutlen`, `whichkey_delay` (ms), `theme`, `border`, `statusline`, `icons`, `transparent`, `density`, `cursorline`, `toolbar` (list of tool ids), `startscreen` (boolean), `colors` (table like `[tui.colors]`); the `[tui]` value is the default, init.lua wins; unknown names are an error |
 | `devcmd.keymap.set(mode, lhs, rhs, opts)` | `mode`: a name (`"n"` = `"normal"`) or a list; `rhs`: an action / user command name or a function (gets the context table); `opts.desc` for help and which-key |
 | `devcmd.keymap.del(mode, lhs)` | removes a mapping (also a built-in one) |
 | `devcmd.keymap.group(mode, lhs, name)` | names a prefix in the which-key popup (`"+git"`) |
@@ -127,6 +129,7 @@ Everything lives in the global `devcmd`.
 | `devcmd.ui.select(items, opts, on_choice)` | a list to pick from like `vim.ui.select` (`opts.prompt`, `opts.format_item`); `on_choice(item, index)` – not called when cancelled |
 | `devcmd.ui.input(opts, on_confirm)` | a one-line prompt (`opts.prompt`, `opts.default`); `on_confirm(text)` |
 | `devcmd.tool.register(spec)` | a tool of your own, see below |
+| `devcmd.startscreen.set(spec)` / `.open()` | changes the [start screen](#start-screen) / shows it |
 | `devcmd.version`, `devcmd.config_dir` | |
 
 Lua sees the state of the TUI as it was when the call started; actions, runs, notices and dialogs it requests happen right after it returns, in order.
@@ -136,10 +139,26 @@ Lua sees the state of the TUI as it was when the call started; actions, runs, no
 | Event | Fields of the callback's table |
 | --- | --- |
 | `UIEnter` | after init.lua, when the TUI is up |
-| `ToolEnter` | `tool` (id) – a tool was opened |
+| `ToolEnter` | `tool` (id), in Git also `panel` (`status`, `branches`, `log`, `stash`, `worktrees`) – a tool or Git panel was opened; `pattern = "git"` matches every panel |
 | `RepoChanged` | `repo`, `name` – the Repos tool switched the repository |
 | `RunFinished` | `title`, `ok` (`"true"`/`"false"`), `code` – a Run entry ended (builds, tests, `devcmd.run`, `devcmd.api.shell`) |
 | `JobDone` | `label`, `ok`, `message` – a background job (fetch, push, sync …) finished |
+
+## Start screen
+
+```lua
+devcmd.startscreen.set({
+  header = { "  my machine  ", "──────────────" },       -- string or list of lines; replaces the logo
+  buttons = {                                             -- replace the quick actions
+    { key = "g", icon = "±", desc = "Git", action = "tool.open:git" },
+    { key = "n", desc = "Notes", action = function() devcmd.api.shell("nvim ~/notes.md") end },
+    { key = "q", desc = "Quit", action = "quit" },
+  },
+  footer = function() return "hello " .. os.getenv("USER") end, -- string, list or function
+})
+```
+
+All fields are optional; what you leave out stays the default. `key` is a single key; `action` an action, `tool.open:<id>`, a user command or a function. Built-in actions of the screen: `start.recent` (pick a recent repository), `start.config` (edit init.lua). The footer function runs each time the screen opens. `devcmd.o.startscreen = false` turns the screen off at start; `devcmd.startscreen.open()` shows it.
 
 ## Custom tools
 
@@ -186,15 +205,16 @@ init.lua is code you run, like a shell rc file or Neovim's init.lua: it has the 
 | `<Tab>` `<S-Tab>` | `pane.switch` | | `R` | `refresh` |
 | `h` `<Left>` / `l` `<Right>` | `pane.list` / `pane.detail` | | `<Esc>` | `pane.back` (back to the list, else the tool's esc) |
 
-plus the leader sequences above, and `f` / `p` / `P` = `git.fetch` / `git.pull` / `git.push` in `status`, `log`, `branches`, `worktrees` (no `p`: prune) and `stash`.
+plus the leader sequences above, and `f` / `p` / `P` = `git.fetch` / `git.pull` / `git.push` in `status`, `log`, `branches`, `worktrees` (no `p`: prune) and `stash`; `F` = `git.force_push` in `status` and `branches`.
 
 Tool modes, sub-modes and overlays (action names are `<mode>.<name>`, e.g. `status.stage`):
 
 | Mode | Actions and their default keys |
 | --- | --- |
-| `status` | stage `<CR>` · stage_all `a` · commit `c` · amend `A` · discard `d` · discard_all `D` · stash `s` · edit `e` · stage_lines `v` · blame `b` · history `H` · conflicts `m` |
-| `log` | details `<CR>` · toggle_all `a` · branch_here `b` · checkout `c` · revert `r` · copy_hash `y` · rebase `i` · cherry_pick `C` · tags `t` · reflog `z` · pull_requests `o` · file_history `F` · clear_search – |
-| `branches` | switch `<CR>` · new `n` · worktree `w` · merge `m` · rebase `r` · delete `D` · force_delete `X` |
+| `git` | next_panel `<Tab>` · prev_panel `<S-Tab>` · files `1` · branches `2` · commits `3` · stash `4` · worktrees `5` · main `0` |
+| `status` | stage `<CR>` · stage_all `a` · commit `c` · amend `A` · discard `d` · discard_all `D` · stash `s` · edit `e` · stage_lines `v` · blame `b` · history `H` · conflicts `m` · submodules `U` |
+| `log` | details `<CR>` · toggle_all `a` · branch_here `b` · checkout `c` · revert `r` · copy_hash `y` · rebase `i` · cherry_pick `C` · tags `t` · reflog `z` · pull_requests `o` · file_history `F` · amend_message `A` · fixup `x` · autosquash `X` · mark_range `v` · bisect `B` · clear_search – |
+| `branches` | switch `<CR>` · new `n` · worktree `w` · merge `m` · rebase `r` · delete `D` · force_delete `X` · rename `e` · upstream `u` · tags `t` |
 | `worktrees` | open `<CR>` `o` · new `n` · remove `D` · force_remove `X` · prune `p` · copy_path `y` |
 | `stash` | apply `<CR>` `a` · pop `o` · new `n` `s` · drop `D` |
 | `devices` | pair `p` · enter_code `e` · unpair `u` · rescan `r` · toggle_token `t` · copy_token `y` · open `<CR>` · clone `c` · share `S` · handoff `H` · pickup `O` · send_files `s` · clipboard_from `v` · clipboard_to `V` · clipboard_sync `C` · browse `b` · shell `x` · wake `w` · mirror `m` · update_mirrors `M` · access `a` · login `L` |
@@ -212,9 +232,10 @@ Tool modes, sub-modes and overlays (action names are `<mode>.<name>`, e.g. `stat
 | `cache` | run `<CR>` · status `s` · host `h` · stop_hosting `H` · use_device `u` · clear `c` · env `e` |
 | `updates` | run `<CR>` · check `c` · update_here `u` · update_all `U` |
 | `commands` | form `<CR>` `r` · filter `f` · clear_filter – |
+| `start` | open `<CR>` · recent `r` · config `c` |
 | `storage` | build_output `s` · measure `r` · device `d` · mark `x` · mark_all `a` · free `D` |
 | `jobs` | run `<CR>` `r` · pause `p` · remove `D` · update_mirrors `u` · sync_now `s` · conflicts `v` |
-| `hunks` | stage_hunk `<Space>` · stage_lines `s` `<CR>` · select_range `v` · next_hunk `n` `<PageDown>` · prev_hunk `N` `<PageUp>` · toggle_staged `<Tab>` `<S-Tab>` · down `j` `<Down>` · up `k` `<Up>` · top `g` `<Home>` · bottom `G` `<End>` · close `<Esc>` `q` |
+| `hunks` | stage_hunk `<Space>` · discard `d` · stage_lines `s` `<CR>` · select_range `v` · next_hunk `n` `<PageDown>` · prev_hunk `N` `<PageUp>` · toggle_staged `<Tab>` `<S-Tab>` · down `j` `<Down>` · up `k` `<Up>` · top `g` `<Home>` · bottom `G` `<End>` · close `<Esc>` `q` |
 | `rebase` | pick `p` · reword `r` · edit `e` · squash `s` · fixup `f` · drop `d` · move_down `J` `<C-Down>` · move_up `K` `<C-Up>` · start `<CR>` · cancel `<Esc>` `q` · down `j` `<Down>` · up `k` `<Up>` · page_down `<PageDown>` · page_up `<PageUp>` · top `g` `<Home>` · bottom `G` `<End>` |
 | `conflicts` | take_ours `o` · take_theirs `t` · resolve `a` · edit `e` `<CR>` · continue `C` · abort `X` · scroll_down `J` · scroll_up `K` · close `<Esc>` `q` · down `j` `<Down>` · up `k` `<Up>` · page_down `<PageDown>` · page_up `<PageUp>` · top `g` `<Home>` · bottom `G` `<End>` |
 | `reflog` | undo `<CR>` `u` · hard_reset `U` · checkout `c` · scroll_down `J` · scroll_up `K` · close `<Esc>` `q` · down `j` `<Down>` · up `k` `<Up>` · page_down `<PageDown>` · page_up `<PageUp>` · top `g` `<Home>` · bottom `G` `<End>` |

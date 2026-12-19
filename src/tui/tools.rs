@@ -16,7 +16,7 @@ use ratatui::Frame;
 use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::Rect;
 
-use super::app::{App, Hint, Pane, Tab, backups, commands, dotfiles, panels, t3};
+use super::app::{App, Hint, Pane, Tab, backups, commands, dotfiles, gitview, panels, start, t3};
 
 /// Nerd Font and Unicode glyph of a tool (`[tui] icons`; ascii shows none).
 #[derive(Debug, Clone, Copy)]
@@ -98,54 +98,42 @@ const fn icon(nerd: &'static str, unicode: &'static str) -> Icon {
 }
 
 /// Toolbar without `[tui] toolbar`.
-pub const DEFAULT_TOOLBAR: [&str; 6] = ["status", "log", "branches", "devices", "run", "ports"];
+pub const DEFAULT_TOOLBAR: [&str; 5] = ["git", "devices", "run", "ports", "docker"];
+
+/// The panels of the Git tool: their keymap mode (also an alias of the tool:
+/// `tool.open:log` opens Git on Commits), title and view.
+pub const PANELS: [(&str, &str, Tab); 5] = [("status", "Files", Tab::Status), ("branches", "Branches", Tab::Branches), ("log", "Commits", Tab::Log), ("stash", "Stash", Tab::Stash), ("worktrees", "Worktrees", Tab::Worktrees)];
+
+/// Mode and title of a Git panel.
+pub fn panel(tab: Tab) -> Option<(&'static str, &'static str)> {
+    PANELS.iter().find(|p| p.2 == tab).map(|p| (p.0, p.1))
+}
+
+/// The Git panel of a mode / former tool id (`status`, `log` …).
+pub fn panel_tab(id: &str) -> Option<Tab> {
+    let n = id.trim().to_lowercase();
+    PANELS.iter().find(|p| p.0 == n || p.1.to_lowercase() == n).map(|p| p.2)
+}
 
 /// All tools, in launcher order.
 pub static TOOLS: &[Tool] = &[
     Tool {
-        id: "status",
-        title: "Status",
+        id: "git",
+        title: "Git",
         icon: icon("\u{f1d3}", "±"),
-        description: "Changed files and their diff: stage, commit, discard, stash, blame",
+        description: "Files, branches, commits, stash and worktrees side by side (lazygit-style): stage, commit, rebase, cherry-pick, tags, reflog, bisect, pull requests",
         needs_repo: true,
-        kind: Kind::View(Tab::Status, BUILTIN),
-        help: &[("X", ""), ("D", "discard everything"), ("", ""), ("Commit dialog", ""), ("ctrl+s", "commit"), ("alt+⏎", "commit"), ("ctrl+a", "toggle amend"), ("esc", "close (keeps draft)")],
+        kind: Kind::View(Tab::Status, View { draw: gitview::draw, key: gitview::key, hints: App::builtin_hints, open: gitview::open, detail: App::builtin_detail, pane: None, refresh: None, capture: None }),
+        help: &[("tab / ⇧tab", "next / previous panel"), ("1 … 5", "Files · Branches · Commits · Stash · Worktrees"), ("0 / l", "main pane (diff, details)"), ("", ""), ("Commit dialog", ""), ("ctrl+s", "commit"), ("alt+⏎", "commit"), ("ctrl+a", "toggle amend"), ("esc", "close (keeps draft)")],
     },
     Tool {
-        id: "log",
-        title: "Log",
-        icon: icon("\u{f417}", "≡"),
-        description: "Commit graph with details: search, rebase -i, cherry-pick, tags, reflog, pull requests",
-        needs_repo: true,
-        kind: Kind::View(Tab::Log, BUILTIN),
-        help: &[],
-    },
-    Tool {
-        id: "branches",
-        title: "Branches",
-        icon: icon("\u{f418}", "⎇"),
-        description: "Local and remote branches: switch, create, merge, rebase, delete",
-        needs_repo: true,
-        kind: Kind::View(Tab::Branches, BUILTIN),
-        help: &[("X", "force delete")],
-    },
-    Tool {
-        id: "worktrees",
-        title: "Worktrees",
-        icon: icon("\u{f1bb}", "⧉"),
-        description: "All worktrees with their status: open a shell, add, remove, prune",
-        needs_repo: true,
-        kind: Kind::View(Tab::Worktrees, BUILTIN),
-        help: &[("X", "force remove"), ("", ""), ("exit", "leave shell → back here")],
-    },
-    Tool {
-        id: "stash",
-        title: "Stash",
-        icon: icon("\u{f187}", "▤"),
-        description: "Stashes and their contents: apply, pop, drop",
-        needs_repo: true,
-        kind: Kind::View(Tab::Stash, BUILTIN),
-        help: &[],
+        id: "start",
+        title: "Start",
+        icon: icon("\u{f015}", "⌘"),
+        description: "Start screen: quick actions, recent repositories, devices at a glance",
+        needs_repo: false,
+        kind: Kind::View(Tab::Start, View { draw: start::draw, key: start::key, hints: start::hints, open: start::open, detail: start::detail, pane: Some(|a| &mut a.start.pane), refresh: None, capture: Some(start::capture) }),
+        help: &[("⏎", "run the selected entry"), ("1 … 9", "open a recent repository")],
     },
     Tool {
         id: "devices",
@@ -344,6 +332,7 @@ pub fn of(tab: Tab) -> &'static Tool {
     if let Tab::Lua(i) = tab {
         return CUSTOM.with(|c| c.borrow().get(i as usize).copied()).unwrap_or(&TOOLS[0]);
     }
+    let tab = if panel(tab).is_some() { Tab::Status } else { tab };
     TOOLS.iter().find(|t| t.tab() == Some(tab)).expect("every Tab is registered in TOOLS")
 }
 
@@ -355,15 +344,19 @@ pub fn view(tab: Tab) -> &'static View {
     }
 }
 
-/// A tool by id or title (case-insensitive, `_` = `-`).
+/// A tool by id or title (case-insensitive, `_` = `-`); the former git tools
+/// (`status`, `log`, `branches`, `worktrees`, `stash`) find the Git tool.
 pub fn find(name: &str) -> Option<&'static Tool> {
     let n = name.trim().to_lowercase().replace('_', "-");
+    if panel_tab(&n).is_some() {
+        return Some(of(Tab::Status));
+    }
     all().into_iter().find(|t| t.id.to_lowercase() == n || t.title.to_lowercase() == n)
 }
 
-/// All view tabs, in registry order.
+/// All views in registry order; Git as its panels.
 pub fn tabs() -> impl Iterator<Item = Tab> {
-    all().into_iter().filter_map(|t| t.tab())
+    all().into_iter().filter_map(|t| t.tab()).flat_map(|t| if t == Tab::Status { PANELS.iter().map(|p| p.2).collect() } else { vec![t] })
 }
 
 /// Resolves `[tui] toolbar`; unknown names are reported.
@@ -404,8 +397,15 @@ mod tests {
         clear_custom();
         assert!(find("hello").is_none());
         assert_eq!(find("Devices").unwrap().tab(), Some(Tab::Server));
-        let (bar, warnings) = toolbar(&["log".into(), "Docker".into(), "nope".into(), "log".into()]);
-        assert_eq!(bar, vec!["log", "docker"]);
+        // The former git tools are panels of Git.
+        for (id, _, tab) in PANELS {
+            assert_eq!(find(id).unwrap().id, "git");
+            assert_eq!(of(tab).id, "git");
+            assert_eq!(panel_tab(id), Some(tab));
+        }
+        assert_eq!(tabs().filter(|t| panel(*t).is_some()).count(), 5);
+        let (bar, warnings) = toolbar(&["log".into(), "Docker".into(), "nope".into(), "status".into()]);
+        assert_eq!(bar, vec!["git", "docker"]);
         assert_eq!(warnings.len(), 1);
         assert_eq!(toolbar(&[]).0, DEFAULT_TOOLBAR.to_vec());
     }

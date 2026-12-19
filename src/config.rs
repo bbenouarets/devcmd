@@ -377,7 +377,7 @@ pub struct TuiConfig {
     /// Highlight the whole selected row (default true).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cursorline: Option<bool>,
-    /// Tools on the toolbar, by id (default: status, log, branches, devices, run, ports).
+    /// Tools on the toolbar, by id (default: git, devices, run, ports, docker).
     /// The others open with `/` (or their key) in a temporary slot.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub toolbar: Vec<String>,
@@ -397,6 +397,9 @@ pub struct TuiConfig {
     /// Milliseconds before the which-key popup shows the continuations (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub whichkey_delay: Option<u64>,
+    /// Show the start screen when the TUI starts (default true).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub startscreen: Option<bool>,
 }
 
 impl TuiConfig {

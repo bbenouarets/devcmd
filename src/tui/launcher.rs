@@ -236,11 +236,11 @@ mod tests {
     fn ranking() {
         let mut l = Launcher::new(&[]);
         assert_eq!(l.matches.len(), tools::all().len());
-        assert_eq!(l.chosen().unwrap().id, "status");
+        assert_eq!(l.chosen().unwrap().id, "git");
         // Recently used first.
-        l.filter(&["docker", "log"]);
+        l.filter(&["docker", "devices"]);
         assert_eq!(l.matches[0].id, "docker");
-        assert_eq!(l.matches[1].id, "log");
+        assert_eq!(l.matches[1].id, "devices");
         // Fuzzy on titles, then descriptions.
         l.editor.set_text("dock");
         l.filter(&[]);

@@ -10,7 +10,6 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap};
 
 use super::app::*;
-use super::highlight;
 use super::theme::{self, *};
 use crate::git::Section;
 
@@ -112,11 +111,6 @@ fn draw_whichkey(f: &mut Frame, title: &str, next: &[super::keymap::Next]) {
 pub(super) fn draw_builtin(f: &mut Frame, app: &mut App, body: Rect) {
     {
         match app.tab {
-            Tab::Status => draw_status(f, app, body),
-            Tab::Log => draw_log(f, app, body),
-            Tab::Branches => draw_branches(f, app, body),
-            Tab::Worktrees => draw_worktrees(f, app, body),
-            Tab::Stash => draw_stash(f, app, body),
             Tab::Server => draw_server(f, app, body),
             Tab::Sync => draw_sync(f, app, body),
             Tab::Docker => draw_docker(f, app, body),
@@ -236,13 +230,11 @@ fn draw_toolbar(f: &mut Frame, app: &mut App, area: Rect) {
         let tab = tool.tab();
         let badge = match tab {
             Some(Tab::Status) if !app.status.files.is_empty() => format!(" {}", app.status.files.len()),
-            Some(Tab::Stash) if !app.stashes.is_empty() => format!(" {}", app.stashes.len()),
             Some(Tab::Sync) if !app.conflicts.is_empty() => format!(" {}", app.conflicts.len()),
-            Some(Tab::Worktrees) if app.worktrees.len() > 1 => format!(" {}", app.worktrees.len()),
             Some(Tab::Run) if app.procs.iter().any(|p| p.running()) => format!(" {}", app.procs.iter().filter(|p| p.running()).count()),
             _ => String::new(),
         };
-        let active = tab == Some(app.tab);
+        let active = tool.id == app.tab.tool().id;
         let temporary = i >= pinned;
         let title = if keys_only && !active { tool.glyph().to_string() } else { label(tool) };
         let key = &seqs[i];
@@ -449,13 +441,6 @@ pub(super) fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
     app.hits.push((inner, Hit::Detail));
 }
 
-fn path_spans(path: &str) -> Vec<Span<'static>> {
-    match path.rsplit_once('/') {
-        Some((dir, name)) => vec![Span::styled(format!("{dir}/"), subtle()), Span::styled(name.to_string(), theme::text())],
-        None => vec![Span::styled(path.to_string(), theme::text())],
-    }
-}
-
 // ---------------------------------------------------------------- tabs
 
 fn draw_no_repo(f: &mut Frame, app: &mut App, area: Rect) {
@@ -470,162 +455,6 @@ fn draw_no_repo(f: &mut Frame, app: &mut App, area: Rect) {
     ];
     let block = pane_block(title_line(app.tab.title(), None, true), false);
     f.render_widget(Paragraph::new(lines).alignment(Alignment::Center).block(block), area);
-}
-
-fn draw_status(f: &mut Frame, app: &mut App, area: Rect) {
-    let (list_area, detail_area) = split(area, 36);
-    let focused = app.focus == Focus::List;
-    let items: Vec<ListItem> = app
-        .status_rows
-        .iter()
-        .map(|row| match row {
-            StatusRow::Header(section, n) => {
-                let color = match section {
-                    Section::Conflicted => PEACH,
-                    Section::Staged => GREEN,
-                    Section::Unstaged => YELLOW,
-                    Section::Untracked => TEAL,
-                };
-                ListItem::new(Line::from(vec![Span::styled(section.title().to_uppercase(), bold(color)), Span::styled(format!("  {n}"), Style::new().fg(OVERLAY))]))
-            }
-            StatusRow::Spacer => ListItem::new(Line::raw("")),
-            StatusRow::File(i) => {
-                let file = &app.status.files[*i];
-                let mut spans = vec![Span::styled(format!("{} ", file.code), bold(status_color(file.code)))];
-                if let Some(orig) = &file.orig_path {
-                    spans.push(Span::styled(format!("{orig} → "), subtle()));
-                }
-                spans.extend(path_spans(&file.path));
-                ListItem::new(Line::from(spans))
-            }
-        })
-        .collect();
-    let staged = app.status.files.iter().filter(|f| f.section == Section::Staged).count();
-    let extra = Some(format!("{} files · {staged} staged", app.status.files.len()));
-    let block = pane_block(title_line("Changes", extra, focused), focused);
-    render_list(f, app, ListId::Status, list_area, block, items, focused, "✓ Working tree clean");
-    draw_detail(f, app, detail_area);
-}
-
-fn draw_log(f: &mut Frame, app: &mut App, area: Rect) {
-    let (list_area, detail_area) = split(area, 55);
-    let focused = app.focus == Focus::List;
-    let items: Vec<ListItem> = app
-        .log
-        .iter()
-        .map(|l| {
-            let mut spans = highlight::graph_spans(&l.graph);
-            if let Some(c) = &l.commit {
-                spans.push(Span::styled(format!("{} ", c.hash), Style::new().fg(YELLOW)));
-                if !c.refs.is_empty() {
-                    for r in c.refs.split(", ") {
-                        spans.extend(highlight::ref_chip(r));
-                        spans.push(Span::raw(" "));
-                    }
-                }
-                spans.push(Span::styled(c.subject.clone(), theme::text()));
-                spans.push(Span::styled(format!("  {} · {}", c.author, c.date), subtle()));
-            }
-            ListItem::new(Line::from(spans))
-        })
-        .collect();
-    let mut extra = if app.log_all { "all branches".to_string() } else { app.status.branch.clone() };
-    if !app.gx.log_filter.is_empty() {
-        extra = format!("{extra} · /{}", app.gx.log_filter);
-    }
-    let block = pane_block(title_line("History", Some(extra), focused), focused);
-    render_list(f, app, ListId::Log, list_area, block, items, focused, "No commits yet");
-    draw_detail(f, app, detail_area);
-}
-
-fn draw_branches(f: &mut Frame, app: &mut App, area: Rect) {
-    let (list_area, detail_area) = split(area, 45);
-    let focused = app.focus == Focus::List;
-    let mut items = Vec::new();
-    for b in &app.branches {
-        let mut spans = Vec::new();
-        if b.current {
-            spans.push(Span::styled("● ", bold(GREEN)));
-            spans.push(Span::styled(b.name.clone(), bold(GREEN)));
-        } else if b.remote {
-            spans.push(Span::styled("  ", subtle()));
-            spans.push(Span::styled(b.name.clone(), Style::new().fg(MAUVE)));
-        } else {
-            spans.push(Span::raw("  "));
-            spans.push(Span::styled(b.name.clone(), theme::text()));
-        }
-        if !b.track.is_empty() {
-            let t = b.track.trim_matches(['[', ']']).replace("ahead ", "↑").replace("behind ", "↓").replace(", ", " ");
-            spans.push(Span::styled(format!(" {t}"), Style::new().fg(if t == "gone" { RED } else { YELLOW })));
-        }
-        if b.worktree.is_some() && !b.current {
-            spans.push(Span::styled(" ⌂ worktree", Style::new().fg(TEAL)));
-        }
-        spans.push(Span::styled(format!("  {}", b.date), subtle()));
-        spans.push(Span::styled(format!("  {}", b.subject), Style::new().fg(OVERLAY)));
-        items.push(ListItem::new(Line::from(spans)));
-    }
-    let local = app.branches.iter().filter(|b| !b.remote).count();
-    let extra = Some(format!("{local} local · {} remote", app.branches.len() - local));
-    let block = pane_block(title_line("Branches", extra, focused), focused);
-    render_list(f, app, ListId::Branches, list_area, block, items, focused, "No branches yet");
-    draw_detail(f, app, detail_area);
-}
-
-fn draw_worktrees(f: &mut Frame, app: &mut App, area: Rect) {
-    let (list_area, detail_area) = split(area, 50);
-    let focused = app.focus == Focus::List;
-    let home = dirs::home_dir().map(|h| h.to_string_lossy().to_string());
-    let items: Vec<ListItem> = app
-        .worktrees
-        .iter()
-        .map(|w| {
-            let branch = w.branch.clone().unwrap_or_else(|| if w.bare { "(bare)".into() } else { format!("detached @ {}", w.head) });
-            let path = match &home {
-                Some(h) if w.path.starts_with(h.as_str()) => format!("~{}", &w.path[h.len()..]),
-                _ => w.path.clone(),
-            };
-            let current = app.repo.as_ref().is_some_and(|r| r.to_string_lossy() == w.path);
-            let mut spans = vec![
-                Span::styled(if current { "● " } else { "  " }, bold(GREEN)),
-                Span::styled(format!("{branch:<20}"), if current { bold(GREEN) } else { bold(TEXT) }),
-                Span::styled(format!(" {} ", w.head), Style::new().fg(YELLOW)),
-                Span::styled(path, subtle()),
-            ];
-            if w.main {
-                spans.push(Span::styled(" main", Style::new().fg(ACCENT)));
-            }
-            if w.locked {
-                spans.push(Span::styled(" locked", Style::new().fg(PEACH)));
-            }
-            if w.prunable {
-                spans.push(Span::styled(" missing", Style::new().fg(RED)));
-            }
-            ListItem::new(Line::from(spans))
-        })
-        .collect();
-    let block = pane_block(title_line("Worktrees", Some(format!("{}", app.worktrees.len())), focused), focused);
-    render_list(f, app, ListId::Worktrees, list_area, block, items, focused, "No worktrees");
-    draw_detail(f, app, detail_area);
-}
-
-fn draw_stash(f: &mut Frame, app: &mut App, area: Rect) {
-    let (list_area, detail_area) = split(area, 40);
-    let focused = app.focus == Focus::List;
-    let items: Vec<ListItem> = app
-        .stashes
-        .iter()
-        .map(|s| {
-            ListItem::new(Line::from(vec![
-                Span::styled(format!("{}  ", s.reference), Style::new().fg(YELLOW)),
-                Span::styled(s.message.clone(), theme::text()),
-                Span::styled(format!("  {}", s.date), subtle()),
-            ]))
-        })
-        .collect();
-    let block = pane_block(title_line("Stashes", None, focused), focused);
-    render_list(f, app, ListId::Stash, list_area, block, items, focused, "No stashes – press n to stash your changes");
-    draw_detail(f, app, detail_area);
 }
 
 pub(super) fn ago(ts: u64) -> String {
@@ -985,7 +814,7 @@ fn draw_sync(f: &mut Frame, app: &mut App, area: Rect) {
         .iter()
         .map(|(v, c)| {
             let mut spans = vec![Span::styled("▲ ", bold(PEACH))];
-            spans.extend(path_spans(&c.path));
+            spans.extend(super::app::gitview::path_spans(&c.path));
             spans.push(Span::styled(format!("  {} · {} ↔ {}", v.name, c.current_device, c.other_device), subtle()));
             ListItem::new(Line::from(spans))
         })

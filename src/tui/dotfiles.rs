@@ -38,6 +38,8 @@ pub enum Target {
     Home,
     /// A version in the store (`None`: the plain one).
     Store(Option<String>),
+    /// Any file (init.lua from the start screen); esc returns to that tool.
+    File(PathBuf, Tab),
 }
 
 pub struct Edit {
@@ -60,6 +62,7 @@ impl Edit {
             Target::Home => format!("~/{}", self.rel),
             Target::Store(None) => format!("~/{} · synced version (store)", self.rel),
             Target::Store(Some(v)) => format!("~/{} · version {v} (store)", self.rel),
+            Target::File(p, _) => p.display().to_string(),
         }
     }
 
@@ -68,6 +71,7 @@ impl Edit {
         let text = self.editor.text();
         match &self.target {
             Target::Home => dots::write_home(&self.home, &self.rel, text.as_bytes())?,
+            Target::File(p, _) => std::fs::write(p, text.as_bytes())?,
             Target::Store(v) => {
                 let ctx = dots::Ctx { home: self.home.clone(), store: self.store.clone(), device: cfg.device_name(), dev: dots::Device::this(cfg), vault: None };
                 dots::write_store(&ctx, &self.rel, v.as_deref(), text.as_bytes())?
@@ -328,11 +332,32 @@ impl App {
         }
     }
 
+    /// Opens any text file in the built-in editor (^s saves, esc returns).
+    pub(in crate::tui) fn edit_file(&mut self, path: PathBuf) {
+        let back = self.tab;
+        let text = read_text(&path);
+        let rel = path.display().to_string();
+        // Straight to the editor: the dotfiles overview is not needed for it.
+        self.tab = Tab::Dotfiles;
+        self.focus = Focus::List;
+        self.dot_open(rel, Target::File(path, back), text, dots::store_dir());
+    }
+
     fn dot_save(&mut self) {
         let cfg = self.cfg.clone();
         let Some(e) = self.dotfiles.edit.as_mut() else { return };
         let r = e.save(&cfg);
-        let home = e.target == Target::Home;
+        let target = e.target.clone();
+        if let (Ok(()), Target::File(p, _)) = (&r, &target) {
+            // init.lua applies at once.
+            let init = self.lua_dir.as_ref().is_some_and(|d| d.join("init.lua") == *p);
+            self.toast(Level::Success, format!("Saved {}", p.display()));
+            if init {
+                self.lua_reload();
+            }
+            return;
+        }
+        let home = target == Target::Home;
         match r {
             Ok(()) => self.toast(Level::Success, if home { "Saved – the dotfiles service sends it with its next round (s: sync now)" } else { "Saved to the store – applied with the next round (s: sync now)" }),
             Err(e) => self.toast(Level::Error, format!("Not saved: {e:#}")),
@@ -347,7 +372,17 @@ pub fn capture(app: &mut App, key: KeyEvent) -> bool {
     match key.code {
         KeyCode::Char('s') if ctrl => app.dot_save(),
         KeyCode::Esc | KeyCode::Char('q') if ctrl || key.code == KeyCode::Esc => {
-            if e.dirty() {
+            if let Target::File(_, back) = e.target.clone() {
+                let close = move |app: &mut App| {
+                    app.dotfiles.edit = None;
+                    app.tab = back;
+                };
+                if e.dirty() {
+                    app.ask_yes("Discard changes", "Close the file without saving your changes?", true, close);
+                } else {
+                    close(app);
+                }
+            } else if e.dirty() {
                 app.ask_yes("Discard changes", "Close the file without saving your changes?", true, |app| {
                     app.dotfiles.edit = None;
                     app.dot_reload();

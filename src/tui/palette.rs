@@ -164,8 +164,8 @@ pub fn actions(app: &mut App) -> Vec<PaletteAction> {
                 _ => h.key.to_string(),
             };
             out.push(PaletteAction::new(
-                format!("{}: {}", t.title(), h.label),
-                format!("{} · {key}", t.title()),
+                format!("{}: {}", t.label(), h.label),
+                format!("{} · {key}", t.label()),
                 Run::Key(Some(t), h.code, h.mods),
             ));
         }

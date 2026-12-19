@@ -30,6 +30,16 @@ const fn a(mode: &'static str, action: &'static str, desc: &'static str, key: &'
 }
 
 pub static TOOL_DEFS: &[Def] = &[
+    // ---- git: the Git tool; its panels keep the modes (and action names) of
+    // the former tools: status (Files), branches, log (Commits), stash, worktrees.
+    d("git", "<Tab>", "git.next_panel", "next panel"),
+    d("git", "<S-Tab>", "git.prev_panel", "previous panel"),
+    d("git", "1", "git.files", "Files panel"),
+    d("git", "2", "git.branches", "Branches panel"),
+    d("git", "3", "git.commits", "Commits panel"),
+    d("git", "4", "git.stash", "Stash panel"),
+    d("git", "5", "git.worktrees", "Worktrees panel"),
+    d("git", "0", "git.main", "main pane (diff, details)"),
     // ---- status
     d("status", "<CR>", "status.stage", "stage/unstage"),
     d("status", "a", "status.stage_all", "stage/unstage all"),
@@ -43,6 +53,7 @@ pub static TOOL_DEFS: &[Def] = &[
     d("status", "b", "status.blame", "blame"),
     d("status", "H", "status.history", "file history"),
     d("status", "m", "status.conflicts", "merge conflicts"),
+    d("status", "U", "status.submodules", "submodule update --init --recursive"),
     // ---- log
     d("log", "<CR>", "log.details", "details"),
     d("log", "a", "log.toggle_all", "all branches / current branch"),
@@ -56,6 +67,11 @@ pub static TOOL_DEFS: &[Def] = &[
     d("log", "z", "log.reflog", "reflog/undo"),
     d("log", "o", "log.pull_requests", "pull requests"),
     d("log", "F", "log.file_history", "file history"),
+    d("log", "A", "log.amend_message", "amend the last commit (message)"),
+    d("log", "x", "log.fixup", "fixup! commit for this one (staged changes)"),
+    d("log", "X", "log.autosquash", "squash fixup! commits (rebase --autosquash)"),
+    d("log", "v", "log.mark_range", "mark a range start (then C cherry-picks the range)"),
+    d("log", "B", "log.bisect", "bisect: start / good / bad / skip / reset"),
     a("log", "log.clear_search", "clear the search", "<Esc>"),
     // ---- branches
     d("branches", "<CR>", "branches.switch", "switch"),
@@ -63,8 +79,11 @@ pub static TOOL_DEFS: &[Def] = &[
     d("branches", "w", "branches.worktree", "as worktree"),
     d("branches", "m", "branches.merge", "merge"),
     d("branches", "r", "branches.rebase", "rebase"),
-    d("branches", "D", "branches.delete", "delete"),
+    d("branches", "D", "branches.delete", "delete (a remote branch: on the remote)"),
     d("branches", "X", "branches.force_delete", "force delete"),
+    d("branches", "e", "branches.rename", "rename (also on the remote)"),
+    d("branches", "u", "branches.upstream", "set upstream"),
+    d("branches", "t", "branches.tags", "tags"),
     // ---- worktrees
     d("worktrees", "<CR>", "worktrees.open", "open shell"),
     k("worktrees", "o", "worktrees.open", "open shell", "<CR>"),
@@ -220,6 +239,10 @@ pub static TOOL_DEFS: &[Def] = &[
     k("commands", "r", "commands.form", "fill in + run", "<CR>"),
     d("commands", "f", "commands.filter", "filter"),
     a("commands", "commands.clear_filter", "clear filter", "<Esc>"),
+    // ---- start (its buttons are handled by the screen itself)
+    d("start", "<CR>", "start.open", "run the selected entry"),
+    d("start", "r", "start.recent", "recent repositories"),
+    d("start", "c", "start.config", "edit init.lua"),
     // ---- storage
     d("storage", "s", "storage.build_output", "build output"),
     d("storage", "r", "storage.measure", "measure"),
@@ -237,6 +260,7 @@ pub static TOOL_DEFS: &[Def] = &[
     d("jobs", "v", "jobs.conflicts", "conflicts"),
     // ---- hunks
     d("hunks", "<Space>", "hunks.stage_hunk", "stage/unstage hunk"),
+    d("hunks", "d", "hunks.discard", "discard the hunk (asks first)"),
     d("hunks", "s", "hunks.stage_lines", "stage/unstage line(s)"),
     k("hunks", "<CR>", "hunks.stage_lines", "stage/unstage line(s)", "s"),
     d("hunks", "v", "hunks.select_range", "select range / end range"),

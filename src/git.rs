@@ -60,6 +60,16 @@ pub fn apply_cached(dir: &Path, patch: &str, reverse: bool) -> Result<String> {
     run_stdin(dir, &args, patch)
 }
 
+/// Applies a patch to the working tree (`reverse`: takes it out).
+pub fn apply_worktree(dir: &Path, patch: &str, reverse: bool) -> Result<String> {
+    let mut args = vec!["apply", "--recount", "--whitespace=nowarn"];
+    if reverse {
+        args.push("--reverse");
+    }
+    args.push("-");
+    run_stdin(dir, &args, patch)
+}
+
 pub fn repo_root(dir: &Path) -> Result<PathBuf> {
     Ok(PathBuf::from(run(dir, &["rev-parse", "--show-toplevel"])?.trim()))
 }

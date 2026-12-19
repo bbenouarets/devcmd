@@ -30,7 +30,7 @@ use crate::tui::ui;
 pub const EVENTS: [&str; 5] = ["UIEnter", "ToolEnter", "RepoChanged", "RunFinished", "JobDone"];
 
 /// Options of `devcmd.o` (the `[tui]` keys plus timeouts).
-pub const OPTIONS: [&str; 11] = ["timeoutlen", "whichkey_delay", "theme", "border", "statusline", "icons", "transparent", "density", "cursorline", "toolbar", "colors"];
+pub const OPTIONS: [&str; 12] = ["timeoutlen", "whichkey_delay", "theme", "border", "statusline", "icons", "transparent", "density", "cursorline", "toolbar", "colors", "startscreen"];
 
 /// Longest a single call into Lua may run.
 const CALL_LIMIT: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(5) };
@@ -102,6 +102,8 @@ pub struct Shared {
     pub commands: BTreeMap<String, UserCmd>,
     pub autocmds: Vec<Autocmd>,
     pub tools: Vec<LuaTool>,
+    /// `devcmd.startscreen.set` (applied after the call).
+    pub startscreen: Option<super::start::Custom>,
     pub ctx: Ctx,
     /// The keymaps in effect (for `devcmd.keymap.list`).
     pub keymaps: Rc<keymap::Keymaps>,
@@ -234,6 +236,7 @@ impl Runtime {
         let km = lua.create_table()?;
         let ui_t = lua.create_table()?;
         let tool = lua.create_table()?;
+        let startscreen = lua.create_table()?;
         let r = lua.create_table()?;
         let gvars = lua.create_table()?;
         gvars.set("mapleader", leader)?;
@@ -498,7 +501,7 @@ impl Runtime {
                 if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
                     return Err(rt_err(format!("tool.register: invalid id \"{id}\" (letters, digits, - and _)")));
                 }
-                if crate::tui::tools::TOOLS.iter().any(|t| t.id == id) || keymap::OVERLAYS.contains(&id.as_str()) || id == "normal" {
+                if crate::tui::tools::TOOLS.iter().any(|t| t.id == id) || crate::tui::tools::panel_tab(&id).is_some() || keymap::OVERLAYS.contains(&id.as_str()) || id == "normal" {
                     return Err(rt_err(format!("tool.register: \"{id}\" is a built-in name")));
                 }
                 let render: Function = spec.get::<Option<Function>>("render")?.ok_or_else(|| rt_err("tool.register: render function missing"))?;
@@ -535,6 +538,52 @@ impl Runtime {
             })?,
         )?;
 
+        // startscreen.set / open
+        let s = sh.clone();
+        startscreen.set(
+            "set",
+            lua.create_function(move |lua, spec: Table| {
+                let leader = leader_of(lua)?;
+                let mut c = s.borrow().startscreen.clone().unwrap_or_default();
+                match spec.get::<Value>("header")? {
+                    Value::Nil => {}
+                    v => c.header = Some(lines_of(v).ok_or_else(|| rt_err("startscreen.set: header must be a string or a list of strings"))?),
+                }
+                if let Some(list) = spec.get::<Option<Table>>("buttons")? {
+                    let mut out = Vec::new();
+                    for b in list.sequence_values::<Table>() {
+                        let b = b?;
+                        let key: String = b.get::<Option<String>>("key")?.ok_or_else(|| rt_err("startscreen.set: a button needs a key"))?;
+                        let seq = keymap::parse_seq(&key, &leader).map_err(rt_err)?;
+                        let [k] = seq[..] else { return Err(rt_err(format!("startscreen.set: button key \"{key}\" must be a single key"))) };
+                        let desc = b.get::<Option<String>>("desc")?.unwrap_or_default();
+                        let act = match b.get::<Value>("action")? {
+                            Value::String(a) => super::start::Act::Action(a.to_string_lossy()),
+                            Value::Function(f) => super::start::Act::Lua(Rc::new(lua.create_registry_value(f)?)),
+                            _ => return Err(rt_err(format!("startscreen.set: button {key}: action must be an action name or a function"))),
+                        };
+                        out.push(super::start::Button { key: k, icon: b.get::<Option<String>>("icon")?.unwrap_or_default(), desc, act });
+                    }
+                    c.buttons = Some(out);
+                }
+                match spec.get::<Value>("footer")? {
+                    Value::Nil => {}
+                    Value::Function(f) => c.footer = Some(super::start::Footer::Lua(Rc::new(lua.create_registry_value(f)?))),
+                    v => c.footer = Some(super::start::Footer::Lines(lines_of(v).ok_or_else(|| rt_err("startscreen.set: footer must be a string, a list or a function"))?)),
+                }
+                s.borrow_mut().startscreen = Some(c);
+                Ok(())
+            })?,
+        )?;
+        let s = sh.clone();
+        startscreen.set(
+            "open",
+            lua.create_function(move |_, ()| {
+                s.borrow_mut().reqs.push(Req::Action("tool.open:start".into()));
+                Ok(())
+            })?,
+        )?;
+        devcmd.set("startscreen", startscreen)?;
         devcmd.set("keymap", km)?;
         devcmd.set("api", api)?;
         devcmd.set("ui", ui_t)?;
@@ -634,7 +683,7 @@ fn ctx_table(lua: &Lua, c: &Ctx) -> mlua::Result<Table> {
 /// the API, and every default mapping as a line to copy.
 pub fn starter() -> String {
     let mut out = String::from(STARTER);
-    out.push_str("\n-- Default mappings (built in; uncomment and change a line to remap, or\n-- use devcmd.keymap.del to remove one). Modes: \"normal\" (everywhere), a tool id\n-- (status, log, devices …), sub-modes storage/jobs, git overlays (hunks, rebase …).\n");
+    out.push_str("\n-- Default mappings (built in; uncomment and change a line to remap, or\n-- use devcmd.keymap.del to remove one). Modes: \"normal\" (everywhere), a tool id\n-- (devices, run …), \"git\" and its panels (status, branches, log, stash, worktrees),\n-- sub-modes storage/jobs, git overlays (hunks, rebase …).\n");
     let km = keymap::Keymaps::builtin(" ");
     let mut last = String::new();
     for (mode, lhs, m) in km.list() {
@@ -652,7 +701,7 @@ const STARTER: &str = r##"-- devcmd TUI configuration (Lua 5.4). Runs when `devc
 -- It runs with your permissions like any program you start – see docs/lua.md.
 -- Modules: require("x") loads ~/.config/devcmd/lua/x.lua.
 
--- Leader key for the default sequences (<leader>gs = Status …). Set it first:
+-- Leader key for the default sequences (<leader>g = Git …). Set it first:
 -- mappings use the leader in effect when they are defined.
 devcmd.g.mapleader = " "
 
@@ -666,7 +715,18 @@ devcmd.g.mapleader = " "
 -- devcmd.o.transparent = true
 -- devcmd.o.density = "compact"
 -- devcmd.o.cursorline = true
--- devcmd.o.toolbar = { "status", "log", "branches", "devices", "run", "ports" }
+-- devcmd.o.toolbar = { "git", "devices", "run", "ports", "docker" }
+-- devcmd.o.startscreen = true     -- the start screen when the TUI starts
+
+-- Start screen (header, buttons, footer; :Start or <leader>h shows it again):
+-- devcmd.startscreen.set({
+--   header = { "my machines" },
+--   buttons = {
+--     { key = "g", icon = "±", desc = "Git", action = "tool.open:git" },
+--     { key = "b", desc = "Build on the Mac", action = function() devcmd.run({ "build", "--on", "mac" }) end },
+--   },
+--   footer = function() return "have a nice day" end,
+-- })
 
 -- Mappings: an action name or a Lua function.
 -- devcmd.keymap.set("normal", "<C-s>", "git.push", { desc = "push" })
@@ -812,6 +872,7 @@ impl App {
         self.lua_opts.clear();
         self.lua_maps.clear();
         self.lua_tools.clear();
+        self.start.custom = Default::default();
         self.lua = Some(rt);
         if let Some(rt) = &self.lua {
             rt.sh.borrow_mut().ctx = self.lua_snapshot();
@@ -855,6 +916,7 @@ impl App {
         }
         v.extend(t.transparent.map(|b| ("transparent", OptVal::Bool(b))));
         v.extend(t.cursorline.map(|b| ("cursorline", OptVal::Bool(b))));
+        v.extend(t.startscreen.map(|b| ("startscreen", OptVal::Bool(b))));
         if !t.toolbar.is_empty() {
             v.push(("toolbar", OptVal::List(t.toolbar.clone())));
         }
@@ -873,6 +935,9 @@ impl App {
         let mut changed_tools = false;
         {
             let mut sh = rt.sh.borrow_mut();
+            if let Some(c) = sh.startscreen.take() {
+                self.start.custom = c;
+            }
             for t in std::mem::take(&mut sh.tools) {
                 crate::tui::tools::register_custom(&t.id, &t.title, &t.icon, &t.desc, t.needs_repo);
                 self.lua_tools.retain(|x| x.id != t.id);
@@ -923,6 +988,7 @@ impl App {
                 ("density", OptVal::Str(s)) => t.density = s.clone(),
                 ("transparent", OptVal::Bool(b)) => t.transparent = Some(*b),
                 ("cursorline", OptVal::Bool(b)) => t.cursorline = Some(*b),
+                ("startscreen", OptVal::Bool(b)) => t.startscreen = Some(*b),
                 ("toolbar", OptVal::List(l)) => t.toolbar = l.clone(),
                 ("colors", OptVal::Map(m)) => t.colors.extend(m.clone()),
                 ("timeoutlen", OptVal::Int(n)) => t.timeoutlen = Some((*n).max(0) as u64),
@@ -976,7 +1042,7 @@ impl App {
     }
 
     /// The snapshot `devcmd.api.current()` returns.
-    fn lua_snapshot(&self) -> Ctx {
+    pub(in crate::tui) fn lua_snapshot(&self) -> Ctx {
         let (chain, _) = self.key_chain();
         let mut sel: Vec<(&'static str, String)> = Vec::new();
         match self.tab {
@@ -1097,7 +1163,9 @@ impl App {
     /// Runs the autocommands of `event` (`pattern` matches `target`, e.g. a tool id).
     pub fn fire(&mut self, event: &str, target: &str, data: Vec<(&'static str, String)>) {
         let Some(rt) = &self.lua else { return };
-        let fns: Vec<Rc<RegistryKey>> = rt.sh.borrow().autocmds.iter().filter(|a| a.event == event && a.pattern.as_ref().is_none_or(|p| p == "*" || p == target)).map(|a| a.func.clone()).collect();
+        // ToolEnter of a Git panel (target "log"): pattern "git" matches too.
+        let git = event == "ToolEnter" && crate::tui::tools::panel_tab(target).is_some();
+        let fns: Vec<Rc<RegistryKey>> = rt.sh.borrow().autocmds.iter().filter(|a| a.event == event && a.pattern.as_ref().is_none_or(|p| p == "*" || p == target || (git && p == "git"))).map(|a| a.func.clone()).collect();
         for f in fns {
             let data = data.clone();
             let event = event.to_string();
@@ -1289,7 +1357,7 @@ devcmd.keymap.set("normal", "<leader>gs", "tool.open:log", { desc = "log instead
 devcmd.keymap.set("status", "dd", function(ctx) devcmd.notify("dd on " .. (ctx.selection.path or "?")) end, { desc = "double d" })
 devcmd.keymap.del("normal", "q")
 devcmd.api.create_user_command("Hello", function(ctx) devcmd.notify("hello " .. ctx.tool) end, { desc = "greets" })
-devcmd.api.create_autocmd("ToolEnter", { pattern = "log", callback = function(ev) devcmd.notify("entered " .. ev.tool) end })
+devcmd.api.create_autocmd("ToolEnter", { pattern = "log", callback = function(ev) devcmd.notify("entered " .. ev.panel) end })
 devcmd.tool.register({ id = "todo", title = "TODO", icon = "T", desc = "test tool",
   render = function(ctx) return { title = "Todos", items = { { text = "one", detail = "first item" }, "two" } } end,
   keys = { ["<CR>"] = { function(ctx) devcmd.notify("picked " .. ctx.item.text) end, desc = "pick" } } })
@@ -1346,7 +1414,7 @@ m.setup()
         assert!(app.palette.as_ref().unwrap().items.iter().any(|a| a.label == "Hello" && a.detail.contains("greets")));
         app.palette = None;
         app.run_action("Hello");
-        assert_eq!(last_toast(&app), "hello status");
+        assert_eq!(last_toast(&app), "hello git");
 
         // The custom tool: launcher, render, detail, its key gets the item.
         key(&mut app, ',', t1);
@@ -1425,7 +1493,7 @@ m.setup()
             local c = devcmd.api.current()
             devcmd.notify(c.tool .. " " .. c.selection.path .. " " .. c.repo_name .. " " .. #devcmd.keymap.list("status"))
         "#);
-        assert!(last_toast(&app).starts_with("status a.txt repo "), "{}", last_toast(&app));
+        assert!(last_toast(&app).starts_with("git a.txt repo "), "{}", last_toast(&app));
         // ui.select: a pick dialog; the callback gets the item and its index.
         app.lua_exec(r#"devcmd.ui.select({ "red", { text = "green" } }, { prompt = "Colour" }, function(item, i) devcmd.notify("chose " .. i .. " " .. (type(item) == "table" and item.text or item)) end)"#);
         assert!(matches!(&app.modal, Some(Modal::Pick { title, items, .. }) if title == "Colour" && items.len() == 2));
