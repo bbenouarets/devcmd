@@ -147,8 +147,6 @@ enum Cmd {
     Test(BuildArgs),
     /// Run the project on a paired device (arguments after -- go to the program)
     Run(BuildArgs),
-    /// Run any command in the project on a paired device:
-    /// devcmd remote --on <device> -- <command>
     /// Run the project's dev server (next dev, vite …) on another device with
     /// hot reload: changes here reach it at once, its ports are forwarded to
     /// the same localhost ports – devcmd dev --on workstation [-- command].
@@ -181,6 +179,8 @@ enum Cmd {
         #[arg(last = true)]
         command: Vec<String>,
     },
+    /// Run any command in the project on a paired device:
+    /// devcmd remote --on <device> -- <command>
     Remote {
         /// Device to run on (default: the only device that accepts builds; `all`: every one; `auto`: the least busy one, not on battery)
         #[arg(long)]
@@ -285,7 +285,6 @@ enum Cmd {
         #[arg(long)]
         web: bool,
     },
-    /// The processes that use the most CPU – here or on another device
     /// What fills the disk: tool and app caches, simulators, Xcode archives,
     /// Docker, AI models, VMs, toolchain versions and the largest folders.
     /// --clean deletes what is safe to delete (rebuilt or downloaded when needed)
@@ -311,6 +310,7 @@ enum Cmd {
     /// in T3 Code there and continues with its context
     #[command(subcommand)]
     T3(T3Cmd),
+    /// The processes that use the most CPU – here or on another device
     Top {
         /// Device to look at (default: this one)
         #[arg(long)]
