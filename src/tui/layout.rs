@@ -1,0 +1,567 @@
+//! Shared layout of the tools: how a tool's panes share the body.
+//!
+//! Tools declare their structure while drawing – [`split`] (a list and a
+//! detail), [`columns`] (a column of panels next to a main pane, like Git),
+//! or nothing (one full view) – and the layout
+//! adapts it to the terminal and to the user:
+//!
+//! - **breakpoints:** below `narrow` columns the panes stack; when they would
+//!   get too low the focused pane takes the body and a strip shows the other
+//!   (tabs); from `aside_min` columns an extra column lists the tool's keys;
+//! - **focus:** the focused pane grows by `focus_grow` percent points;
+//! - **window keys:** `<C-w><` / `<C-w>>` resize (kept per tool in the state
+//!   directory), `<C-w>=` resets, `<C-w>o` maximises the focused pane,
+//!   `<C-w>z` hides the bars (zen), `<C-w>h/j/k/l/w` move the focus.
+//!
+//! The options come from `[tui.layout]` and `devcmd.o.layout` ([`Opts`]); the
+//! per-frame context (tool, focus, preferences) is set by [`begin`] like the
+//! theme's look, so draw functions only pass their default list share.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use ratatui::layout::{Constraint, Layout, Rect};
+use serde::{Deserialize, Serialize};
+
+/// Narrow terminals: stacked panes, or one pane at a time with a strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stack {
+    /// Tabs when the stacked panes would be lower than `tabs_below` rows.
+    Auto,
+    /// Always stacked.
+    Split,
+    /// Always one pane at a time.
+    Tabs,
+}
+
+/// Options of one tool (`[tui.layout.tools.<id>]`, `devcmd.o.layout.tools.<id>`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ToolOpts {
+    /// Share of the list (or the panel column) in percent.
+    pub ratio: Option<u16>,
+    /// Show the keys column on very wide terminals.
+    pub aside: Option<bool>,
+}
+
+/// `[tui.layout]` / `devcmd.o.layout`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Opts {
+    /// Percent points the focused pane grows by (0: fixed).
+    pub focus_grow: u16,
+    /// Below this many columns panes stack.
+    pub narrow: u16,
+    pub stack: Stack,
+    /// `stack = "auto"`: tabs when the body has fewer rows than this.
+    pub tabs_below: u16,
+    /// The keys column from `aside_min` columns.
+    pub aside: bool,
+    pub aside_min: u16,
+    pub tools: BTreeMap<String, ToolOpts>,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Opts { focus_grow: 10, narrow: 100, stack: Stack::Auto, tabs_below: 24, aside: true, aside_min: 190, tools: BTreeMap::new() }
+    }
+}
+
+impl Opts {
+    /// Reads flattened options (`ratio`, `tools.git.ratio` …); unknown keys
+    /// and bad values are reported and left at their default.
+    pub fn parse(map: &BTreeMap<String, String>) -> (Opts, Vec<String>) {
+        let mut o = Opts::default();
+        let mut warnings = Vec::new();
+        let num = |k: &str, v: &str, lo: u16, hi: u16, w: &mut Vec<String>| -> Option<u16> {
+            match v.trim().parse::<u16>() {
+                Ok(n) if (lo..=hi).contains(&n) => Some(n),
+                _ => {
+                    w.push(format!("layout.{k} = \"{v}\" (a number {lo}–{hi})"));
+                    None
+                }
+            }
+        };
+        let flag = |k: &str, v: &str, w: &mut Vec<String>| -> Option<bool> {
+            match v.trim() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => {
+                    w.push(format!("layout.{k} = \"{v}\" (true or false)"));
+                    None
+                }
+            }
+        };
+        for (k, v) in map {
+            match k.as_str() {
+                "focus_grow" => o.focus_grow = num(k, v, 0, 40, &mut warnings).unwrap_or(o.focus_grow),
+                "narrow" => o.narrow = num(k, v, 0, 1000, &mut warnings).unwrap_or(o.narrow),
+                "tabs_below" => o.tabs_below = num(k, v, 0, 1000, &mut warnings).unwrap_or(o.tabs_below),
+                "aside" => o.aside = flag(k, v, &mut warnings).unwrap_or(o.aside),
+                "aside_min" => o.aside_min = num(k, v, 0, 2000, &mut warnings).unwrap_or(o.aside_min),
+                "stack" => match v.trim() {
+                    "auto" => o.stack = Stack::Auto,
+                    "split" => o.stack = Stack::Split,
+                    "tabs" => o.stack = Stack::Tabs,
+                    _ => warnings.push(format!("layout.stack = \"{v}\" (auto, split, tabs)")),
+                },
+                _ => {
+                    let Some((tool, opt)) = k.strip_prefix("tools.").and_then(|r| r.split_once('.')) else {
+                        warnings.push(format!("unknown layout option \"{k}\" (focus_grow, narrow, stack, tabs_below, aside, aside_min, tools.<id>.ratio, tools.<id>.aside)"));
+                        continue;
+                    };
+                    let t = o.tools.entry(tool.to_string()).or_default();
+                    match opt {
+                        "ratio" => t.ratio = num(k, v, 10, 90, &mut warnings).or(t.ratio),
+                        "aside" => t.aside = flag(k, v, &mut warnings).or(t.aside),
+                        _ => warnings.push(format!("unknown layout option \"{k}\" (tools.<id>.ratio, tools.<id>.aside)")),
+                    }
+                }
+            }
+        }
+        (o, warnings)
+    }
+}
+
+/// Flattens nested tables into dotted keys (`tools.git.ratio = "40"`).
+pub fn flatten_toml(table: &BTreeMap<String, toml::Value>) -> BTreeMap<String, String> {
+    fn walk(prefix: &str, v: &toml::Value, out: &mut BTreeMap<String, String>) {
+        match v {
+            toml::Value::Table(t) => {
+                for (k, v) in t {
+                    walk(&format!("{prefix}{k}."), v, out);
+                }
+            }
+            toml::Value::String(s) => {
+                out.insert(prefix.trim_end_matches('.').to_string(), s.clone());
+            }
+            other => {
+                out.insert(prefix.trim_end_matches('.').to_string(), other.to_string());
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    for (k, v) in table {
+        walk(&format!("{k}."), v, &mut out);
+    }
+    out
+}
+
+/// What the user changed for one tool with the window keys.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Prefs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ratio: Option<u16>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub maximized: bool,
+}
+
+/// Window state of the TUI: options, per-tool preferences, zen.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct State {
+    pub tools: BTreeMap<String, Prefs>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub zen: bool,
+    #[serde(skip)]
+    pub opts: Opts,
+    /// Where the preferences are kept (None: nowhere, tests).
+    #[serde(skip)]
+    pub file: Option<PathBuf>,
+}
+
+impl State {
+    /// The preferences kept in `file` (missing or broken: none).
+    pub fn load(file: Option<PathBuf>) -> State {
+        let mut s: State = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        s.file = file;
+        s
+    }
+
+    /// Takes the window preferences kept in `file` (and keeps them there).
+    pub fn load_prefs(&mut self, file: Option<PathBuf>) {
+        let kept = State::load(file);
+        self.tools = kept.tools;
+        self.zen = kept.zen;
+        self.file = kept.file;
+    }
+
+    fn save(&self) {
+        if let Some(f) = &self.file
+            && let Ok(text) = serde_json::to_string_pretty(self)
+        {
+            let _ = std::fs::create_dir_all(f.parent().unwrap_or(std::path::Path::new("."))).and_then(|_| std::fs::write(f, text));
+        }
+    }
+
+    pub fn prefs(&self, tool: &str) -> Prefs {
+        self.tools.get(tool).cloned().unwrap_or_default()
+    }
+
+    fn update(&mut self, tool: &str, f: impl FnOnce(&mut Prefs)) {
+        let p = self.tools.entry(tool.to_string()).or_default();
+        f(p);
+        if *p == Prefs::default() {
+            self.tools.remove(tool);
+        }
+        self.save();
+    }
+}
+
+/// `~/.local/state/devcmd/layout.json` (macOS: Application Support).
+pub fn state_file() -> Option<PathBuf> {
+    Some(dirs::state_dir().or_else(dirs::data_dir)?.join("devcmd").join("layout.json"))
+}
+
+// ---------------------------------------------------------------- frame
+
+/// How the panes of the current tool are arranged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Side by side.
+    Side,
+    /// Above each other.
+    Stacked,
+    /// One pane, a strip names the other (narrow and low terminals).
+    Tabs,
+    /// The focused pane alone (`<C-w>o`).
+    Maximized,
+}
+
+/// What a frame needs to know, set by [`begin`].
+#[derive(Debug, Clone, Default)]
+struct Ctx {
+    tool: &'static str,
+    detail: bool,
+    prefs: Prefs,
+    opts: Opts,
+    /// Strip for tabs mode, drawn by the frame after the body.
+    strip: Option<Rect>,
+    /// The default list share of the last split (what `<C-w>=` returns to)
+    /// and how it was arranged.
+    used: Option<u16>,
+    arranged: Option<Mode>,
+}
+
+thread_local! {
+    static CTX: RefCell<Ctx> = RefCell::new(Ctx::default());
+}
+
+/// Sets the context of the next frame: the tool, which pane has the focus,
+/// the user's preferences and the options.
+pub fn begin(tool: &'static str, detail_focused: bool, state: &State) {
+    CTX.with(|c| {
+        *c.borrow_mut() = Ctx { tool, detail: detail_focused, prefs: state.prefs(tool), opts: state.opts.clone(), strip: None, used: None, arranged: None };
+    });
+}
+
+/// The default list share of the split drawn last, if the tool has panes.
+pub fn last_split() -> Option<u16> {
+    CTX.with(|c| c.borrow().used)
+}
+
+/// How the last split of the tool was arranged.
+pub fn last_mode() -> Option<Mode> {
+    CTX.with(|c| c.borrow().arranged)
+}
+
+/// The strip a tabs-mode split asked for in this frame (drawn once).
+pub fn take_strip() -> Option<Rect> {
+    CTX.with(|c| c.borrow_mut().strip.take())
+}
+
+/// The list share in percent: the user's (`<C-w><`/`>`), the option's, or
+/// the tool's default.
+pub fn ratio(default: u16) -> u16 {
+    CTX.with(|c| {
+        let c = c.borrow();
+        c.prefs.ratio.or(c.opts.tools.get(c.tool).and_then(|t| t.ratio)).unwrap_or(default).clamp(10, 90)
+    })
+}
+
+/// Arrangement of a split of `area`.
+pub fn mode(area: Rect) -> Mode {
+    CTX.with(|c| {
+        let c = c.borrow();
+        if c.prefs.maximized {
+            return Mode::Maximized;
+        }
+        if area.width >= c.opts.narrow {
+            return Mode::Side;
+        }
+        match c.opts.stack {
+            Stack::Split => Mode::Stacked,
+            Stack::Tabs => Mode::Tabs,
+            Stack::Auto if area.height < c.opts.tabs_below => Mode::Tabs,
+            Stack::Auto => Mode::Stacked,
+        }
+    })
+}
+
+fn focus_detail() -> bool {
+    CTX.with(|c| c.borrow().detail)
+}
+
+fn grow() -> u16 {
+    CTX.with(|c| c.borrow().opts.focus_grow)
+}
+
+/// An empty area at the corner of `area`: a pane that is not shown.
+fn hidden(area: Rect) -> Rect {
+    Rect::new(area.x, area.y, 0, 0)
+}
+
+/// A list and its detail: side by side on wide terminals (the list gets
+/// `default_pct`, adjusted by the user and the focus), stacked or as tabs on
+/// narrow ones, or only the focused pane when maximised.
+pub fn split(area: Rect, default_pct: u16) -> (Rect, Rect) {
+    let detail = focus_detail();
+    let m = mode(area);
+    CTX.with(|c| {
+        let mut c = c.borrow_mut();
+        c.used = Some(default_pct);
+        c.arranged = Some(m);
+    });
+    match m {
+        Mode::Maximized => {
+            if detail {
+                (hidden(area), area)
+            } else {
+                (area, hidden(area))
+            }
+        }
+        Mode::Tabs => {
+            let [strip, rest] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
+            CTX.with(|c| c.borrow_mut().strip = Some(strip));
+            if detail { (hidden(rest), rest) } else { (rest, hidden(rest)) }
+        }
+        Mode::Stacked => {
+            // The list keeps its share of the height, the focus moves it.
+            let base = ratio(default_pct).clamp(25, 60);
+            let pct = shift(base, detail);
+            let [a, b] = Layout::vertical([Constraint::Percentage(pct), Constraint::Percentage(100 - pct)]).spacing(1).areas(area);
+            (a, b)
+        }
+        Mode::Side => {
+            let pct = shift(ratio(default_pct), detail);
+            let [a, b] = Layout::horizontal([Constraint::Percentage(pct), Constraint::Percentage(100 - pct)]).spacing(1).areas(area);
+            (a, b)
+        }
+    }
+}
+
+/// The list share with the focus taken into account.
+fn shift(pct: u16, detail_focused: bool) -> u16 {
+    let g = grow();
+    if detail_focused { pct.saturating_sub(g).max(10) } else { (pct + g / 2).min(90) }
+}
+
+/// A column of panels and a main pane (Git): like [`split`] side by side;
+/// `None` on narrow terminals, where the tool shows one panel instead.
+pub fn columns(area: Rect, default_pct: u16) -> Option<(Rect, Rect)> {
+    match mode(area) {
+        Mode::Side | Mode::Maximized => Some(split(area, default_pct)),
+        Mode::Stacked | Mode::Tabs => None,
+    }
+}
+
+/// Width of the keys column on very wide terminals.
+pub const ASIDE_W: u16 = 34;
+
+/// The body without the keys column, and the column if it shows.
+pub fn aside(body: Rect) -> (Rect, Option<Rect>) {
+    let show = CTX.with(|c| {
+        let c = c.borrow();
+        let on = c.opts.tools.get(c.tool).and_then(|t| t.aside).unwrap_or(c.opts.aside);
+        on && !c.prefs.maximized && c.tool != "start" && body.width >= c.opts.aside_min.max(ASIDE_W * 3)
+    });
+    if !show {
+        return (body, None);
+    }
+    let [main, side] = Layout::horizontal([Constraint::Min(1), Constraint::Length(ASIDE_W)]).spacing(1).areas(body);
+    (main, Some(side))
+}
+
+// ---------------------------------------------------------------- window keys
+
+/// What a window key does; see the module docs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Win {
+    Left,
+    Down,
+    Up,
+    Right,
+    Next,
+    Grow,
+    Shrink,
+    Equal,
+    Only,
+    Zen,
+}
+
+impl Win {
+    /// From an action name (`win.left` …).
+    pub fn from_action(name: &str) -> Option<Win> {
+        Some(match name.strip_prefix("win.")? {
+            "left" => Win::Left,
+            "down" => Win::Down,
+            "up" => Win::Up,
+            "right" => Win::Right,
+            "next" => Win::Next,
+            "grow" => Win::Grow,
+            "shrink" => Win::Shrink,
+            "equal" => Win::Equal,
+            "only" => Win::Only,
+            "zen" => Win::Zen,
+            _ => return None,
+        })
+    }
+}
+
+/// Step of `<C-w><` / `<C-w>>` in percent points.
+pub const STEP: u16 = 5;
+
+/// Applies a size key for `tool` whose list has `default` percent; returns a
+/// line for a notice.
+pub fn resize(state: &mut State, tool: &str, default: u16, detail_focused: bool, w: Win) -> String {
+    let opt = state.opts.tools.get(tool).and_then(|t| t.ratio);
+    match w {
+        Win::Grow | Win::Shrink => {
+            let cur = state.prefs(tool).ratio.or(opt).unwrap_or(default);
+            // The focused pane grows: the list share rises with the list focused.
+            let up = (w == Win::Grow) != detail_focused;
+            let new = if up { cur + STEP } else { cur.saturating_sub(STEP) }.clamp(15, 85);
+            state.update(tool, |p| p.ratio = Some(new));
+            format!("list {new}% · detail {}%", 100 - new)
+        }
+        Win::Equal => {
+            state.update(tool, |p| *p = Prefs::default());
+            "layout reset".into()
+        }
+        Win::Only => {
+            let mut on = false;
+            state.update(tool, |p| {
+                p.maximized = !p.maximized;
+                on = p.maximized;
+            });
+            if on { "pane maximised – <C-w>o restores".into() } else { "panes restored".into() }
+        }
+        Win::Zen => {
+            state.zen = !state.zen;
+            state.save();
+            if state.zen { "zen – <C-w>z shows the bars".into() } else { "bars shown".into() }
+        }
+        _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctx(detail: bool, prefs: Prefs, opts: Opts) {
+        let mut st = State { opts, ..Default::default() };
+        if prefs != Prefs::default() {
+            st.tools.insert("t".into(), prefs);
+        }
+        begin("t", detail, &st);
+    }
+
+    #[test]
+    fn breakpoints_and_focus() {
+        ctx(false, Prefs::default(), Opts::default());
+        let wide = Rect::new(0, 0, 200, 40);
+        let (l, d) = split(wide, 40);
+        assert_eq!(mode(wide), Mode::Side);
+        assert!(l.width < d.width && l.height == 40 && d.x > l.x, "{l:?} {d:?}");
+        // The focused detail grows.
+        let lw = l.width;
+        ctx(true, Prefs::default(), Opts::default());
+        let (l2, _) = split(wide, 40);
+        assert!(l2.width < lw, "{} < {lw}", l2.width);
+        // Narrow and tall: stacked; narrow and low: tabs with a strip.
+        let tall = Rect::new(0, 0, 80, 40);
+        assert_eq!(mode(tall), Mode::Stacked);
+        let (l, d) = split(tall, 40);
+        assert!(l.y < d.y && l.width == 80);
+        let low = Rect::new(0, 0, 80, 18);
+        assert_eq!(mode(low), Mode::Tabs);
+        let (l, d) = split(low, 40);
+        assert_eq!((l.height, d.height), (0, 17));
+        assert_eq!(take_strip(), Some(Rect::new(0, 0, 80, 1)));
+        assert_eq!(take_strip(), None);
+        // Maximised: the focused pane alone.
+        ctx(false, Prefs { maximized: true, ..Default::default() }, Opts::default());
+        let (l, d) = split(wide, 40);
+        assert_eq!((l, d.area()), (wide, 0));
+        ctx(false, Prefs::default(), Opts::default());
+        assert!(columns(Rect::new(0, 0, 80, 40), 40).is_none());
+    }
+
+    #[test]
+    fn ratio_sources() {
+        let mut opts = Opts::default();
+        opts.tools.insert("t".into(), ToolOpts { ratio: Some(30), aside: None });
+        ctx(false, Prefs::default(), opts.clone());
+        assert_eq!(ratio(50), 30);
+        ctx(false, Prefs { ratio: Some(70), maximized: false }, opts);
+        assert_eq!(ratio(50), 70);
+        ctx(false, Prefs::default(), Opts::default());
+        assert_eq!(ratio(50), 50);
+    }
+
+    #[test]
+    fn window_keys() {
+        let mut st = State::default();
+        assert_eq!(resize(&mut st, "git", 40, false, Win::Grow), "list 45% · detail 55%");
+        // With the detail focused, growing it shrinks the list.
+        resize(&mut st, "git", 40, true, Win::Grow);
+        resize(&mut st, "git", 40, true, Win::Grow);
+        assert_eq!(st.prefs("git").ratio, Some(35));
+        for _ in 0..20 {
+            resize(&mut st, "git", 40, false, Win::Shrink);
+        }
+        assert_eq!(st.prefs("git").ratio, Some(15));
+        resize(&mut st, "git", 40, false, Win::Only);
+        assert!(st.prefs("git").maximized);
+        resize(&mut st, "git", 40, false, Win::Equal);
+        assert_eq!(st.prefs("git"), Prefs::default());
+        assert!(st.tools.is_empty());
+        resize(&mut st, "git", 40, false, Win::Zen);
+        assert!(st.zen);
+        assert_eq!(Win::from_action("win.only"), Some(Win::Only));
+        assert_eq!(Win::from_action("move.down"), None);
+    }
+
+    #[test]
+    fn preferences_are_kept() {
+        let dir = std::env::temp_dir().join(format!("devcmd-layout-{}", std::process::id()));
+        let file = dir.join("layout.json");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut st = State::load(Some(file.clone()));
+        resize(&mut st, "docker", 55, false, Win::Grow);
+        resize(&mut st, "run", 36, false, Win::Only);
+        let back = State::load(Some(file));
+        assert_eq!(back.prefs("docker").ratio, Some(60));
+        assert!(back.prefs("run").maximized && !back.zen);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn options() {
+        let mut m = BTreeMap::new();
+        for (k, v) in [("focus_grow", "0"), ("stack", "tabs"), ("aside", "false"), ("tools.git.ratio", "45"), ("tools.run.aside", "true"), ("narrow", "x"), ("bogus", "1"), ("tools.git.size", "1")] {
+            m.insert(k.to_string(), v.to_string());
+        }
+        let (o, w) = Opts::parse(&m);
+        assert_eq!((o.focus_grow, o.stack, o.aside, o.narrow), (0, Stack::Tabs, false, 100));
+        assert_eq!(o.tools["git"].ratio, Some(45));
+        assert_eq!(o.tools["run"].aside, Some(true));
+        assert_eq!(w.len(), 3, "{w:?}");
+        let t: BTreeMap<String, toml::Value> = toml::from_str("ratio = 3\n[tools.git]\nratio = 40\naside = false\n").unwrap();
+        let flat = flatten_toml(&t);
+        assert_eq!(flat["tools.git.ratio"], "40");
+        assert_eq!(flat["tools.git.aside"], "false");
+        assert_eq!(flat["ratio"], "3");
+    }
+}

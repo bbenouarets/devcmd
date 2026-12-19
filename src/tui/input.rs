@@ -183,6 +183,10 @@ impl App {
             "reload" => self.lua_reload(),
             "nop" => {}
             "git.fetch" | "git.pull" | "git.push" | "git.force_push" => self.git_remote(name),
+            w if w.starts_with("win.") => {
+                let w = crate::tui::layout::Win::from_action(w).ok_or_else(|| format!("unknown action \"{name}\" (see :Keymaps)"))?;
+                self.window(w);
+            }
             "pane.back" => {
                 if self.focus == Focus::Detail {
                     self.focus = Focus::List;

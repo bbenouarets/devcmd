@@ -4,10 +4,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
-use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap};
+use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Padding, Paragraph, ScrollbarState, Wrap};
 
 use super::app::*;
 use super::theme::{self, *};
@@ -18,31 +18,35 @@ pub(super) const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴"
 pub fn draw(f: &mut Frame, app: &mut App) {
     app.hits.clear();
     app.list_areas.clear();
-    // Comfortable: blank rows around the toolbar and above the footer.
-    let gap = if theme::look().compact() { 0 } else { 1 };
-    let [header, _gap0, tabs, _rule, _gap, body, _gap2, footer] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(gap),
-        Constraint::Length(1),
-        Constraint::Length(1),
-        Constraint::Length(gap),
-        Constraint::Min(3),
-        Constraint::Length(gap),
-        Constraint::Length(1),
-    ])
-    .areas(f.area());
-
-    draw_header(f, app, header);
-    draw_toolbar(f, app, tabs);
-    let body = body.inner(ratatui::layout::Margin { horizontal: gap, vertical: 0 });
+    super::layout::begin(app.tab.tool().id, app.focus == Focus::Detail, &app.layout);
+    let screen = f.area();
+    let body = if app.layout.zen {
+        // Zen: the tool alone, no bars.
+        screen
+    } else {
+        // Comfortable: blank rows around the body.
+        let gap = if theme::look().compact() { 0 } else { 1 };
+        let [tabline, _rule, _gap, body, _gap2, status, hints] =
+            Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Length(gap), Constraint::Min(3), Constraint::Length(gap), Constraint::Length(1), Constraint::Length(1)]).areas(screen);
+        draw_tabline(f, app, tabline);
+        draw_statusline(f, app, status);
+        draw_hints(f, app, hints);
+        body.inner(ratatui::layout::Margin { horizontal: gap, vertical: 0 })
+    };
+    let (body, aside) = super::layout::aside(body);
     if app.repo.is_none() && app.tab.needs_repo() {
         draw_no_repo(f, app, body);
     } else {
         (super::tools::view(app.tab).draw)(f, app, body);
     }
+    if let Some(strip) = super::layout::take_strip() {
+        draw_pane_strip(f, app, strip);
+    }
+    if let Some(aside) = aside {
+        draw_aside(f, app, aside);
+    }
     super::gitx::draw(f, app, body);
     super::app::form::draw(f, app);
-    draw_footer(f, app, footer);
     draw_toast(f, app, body);
 
     if app.modal.is_some() || app.help {
@@ -72,6 +76,60 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         draw_whichkey(f, &title, &next);
     }
     theme::apply(f.buffer_mut());
+}
+
+/// Narrow, low terminals show one pane at a time: this strip names both and
+/// switches on click (`tab`, `<C-w>w` too).
+fn draw_pane_strip(f: &mut Frame, app: &mut App, area: Rect) {
+    let detail = app.focus == Focus::Detail;
+    let mut spans = Vec::new();
+    let mut x = area.x;
+    for (i, (label, on)) in [("list", !detail), ("detail", detail)].into_iter().enumerate() {
+        let text = format!(" {label} ");
+        let w = text.chars().count() as u16;
+        spans.push(Span::styled(text, if on { pill(ACCENT) } else { Style::new().fg(SUBTLE) }));
+        spans.push(Span::raw(" "));
+        app.hits.push((Rect::new(x, area.y, w, 1), Hit::Pane(i == 1)));
+        x += w + 1;
+    }
+    spans.push(Span::styled("tab switches · <C-w>o maximises", Style::new().fg(OVERLAY)));
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// Very wide terminals: the tool's keys next to it (`[tui.layout] aside`).
+fn draw_aside(f: &mut Frame, app: &mut App, area: Rect) {
+    let block = pane_block(title_line("Keys", Some(app.tab.title().to_string()), false), false);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let mut y = inner.y;
+    let key_w = 9usize;
+    for h in app.hints() {
+        if y >= inner.bottom() {
+            break;
+        }
+        let Some(key) = app.hint_key(&h) else { continue };
+        let line = Line::from(vec![
+            Span::styled(theme::fit_right(&key, key_w), bold(ACCENT)),
+            Span::raw("  "),
+            Span::styled(theme::fit(h.label, (inner.width as usize).saturating_sub(key_w + 2)), theme::text()),
+        ]);
+        let row = Rect::new(inner.x, y, inner.width, 1);
+        f.render_widget(Paragraph::new(line), row);
+        app.hits.push((row, Hit::Key(h.code, h.mods)));
+        y += 1;
+    }
+    // The window keys, always.
+    let win = [("^w < >", "pane size"), ("^w =", "reset layout"), ("^w o", "maximise pane"), ("^w z", "zen"), ("^w hjkl", "move focus")];
+    if y + 2 + win.len() as u16 <= inner.bottom() {
+        y += 1;
+        f.render_widget(Paragraph::new(theme::section("window", None, MAUVE)), Rect::new(inner.x, y, inner.width, 1));
+        y += 1;
+        for (k, label) in win {
+            let line = Line::from(vec![Span::styled(theme::fit_right(k, key_w), bold(ACCENT)), Span::raw("  "), Span::styled(label, subtle())]);
+            f.render_widget(Paragraph::new(line), Rect::new(inner.x, y, inner.width, 1));
+            y += 1;
+        }
+    }
 }
 
 /// The which-key popup above the footer: the continuations of the typed keys.
@@ -127,72 +185,138 @@ pub(super) fn draw_builtin(f: &mut Frame, app: &mut App, body: Rect) {
 
 // ---------------------------------------------------------------- chrome
 
-fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
+/// The top bar: the devcmd segment, then the toolbar (like a tabline).
+fn draw_tabline(f: &mut Frame, app: &mut App, area: Rect) {
+    f.buffer_mut().set_style(area, Style::new().bg(MANTLE));
+    let logo = theme::bar_segments(&[(format!("{}devcmd", icon("\u{f489} ", "◆ ", "")), ACCENT)], false);
+    let w: u16 = logo.iter().map(|s| s.width() as u16).sum();
+    f.render_widget(Paragraph::new(Line::from(logo)), area);
+    let rest = Rect { x: area.x + w, width: area.width.saturating_sub(w), ..area };
+    draw_toolbar(f, app, rest);
+}
+
+/// The mode word of the statusline (like Neovim's NORMAL / INSERT) and its colour.
+fn mode_word(app: &App) -> (&'static str, ratatui::style::Color) {
+    let (chain, overlay) = app.key_chain();
+    match chain.first().map(String::as_str) {
+        _ if !app.seq.is_empty() => ("PENDING", YELLOW),
+        Some("palette" | "launcher") if overlay => ("COMMAND", PEACH),
+        Some("help") if overlay => ("HELP", MAUVE),
+        Some("picker") if overlay => ("THEMES", MAUVE),
+        Some("prompt" | "form" | "editor" | "filter" | "text") if overlay => ("INSERT", GREEN),
+        Some(_) if overlay => ("GIT", TEAL),
+        _ => ("NORMAL", ACCENT),
+    }
+}
+
+/// The statusline (lualine-like): mode and tool on the left, repository and
+/// branch, background jobs; conflicts, the server, the device, notifications
+/// and the time on the right. Honours `[tui] statusline`.
+fn draw_statusline(f: &mut Frame, app: &mut App, area: Rect) {
     f.buffer_mut().set_style(area, Style::new().bg(MANTLE));
     let look = theme::look();
-    let logo = format!("{}devcmd", icon("\u{f489} ", "◆ ", ""));
-    // Blocks keep the repository name as plain text; powerline makes it a segment.
-    let mut parts = vec![(logo, ACCENT)];
-    if app.repo.is_some() && look.statusline == theme::Statusline::Powerline {
-        parts.push((app.repo_name.clone(), BORDER));
+    let (word, color) = mode_word(app);
+    let mut place = app.tab.label().to_uppercase();
+    if app.focus == Focus::Detail && !matches!(app.tab, Tab::Start) {
+        place.push_str(&format!(" {} DETAIL", icon("\u{e0b1}", "›", ">")));
+    }
+    if app.layout.prefs(app.tab.tool().id).maximized {
+        place.push_str(&format!(" {}", icon("\u{f065}", "⤢", "[max]")));
+    }
+    let glyph = app.tab.tool().glyph();
+    let tool = if glyph.is_empty() { place } else { format!("{glyph} {place}") };
+    let mut parts = vec![(word.to_string(), color), (tool, BORDER)];
+    // Repository and branch: a segment of their own with powerline, text otherwise.
+    let repo = app.repo.is_some().then(|| {
+        let branch = if app.status.branch.is_empty() { "…".to_string() } else { app.status.branch.clone() };
+        (app.repo_name.clone(), branch)
+    });
+    if let (Some((name, branch)), theme::Statusline::Powerline) = (&repo, look.statusline) {
+        parts.push((format!("{name} {}{branch}", icon("\u{e0a0} ", "⎇ ", "@")), SELECTION));
     }
     let mut left = theme::bar_segments(&parts, false);
-    if let (Some(seg), true) = (left.iter_mut().rev().find(|s| s.content.contains(app.repo_name.as_str())), parts.len() > 1) {
-        seg.style = Style::new().bg(BORDER).fg(TEXT).add_modifier(Modifier::BOLD);
-    }
-    left.push(Span::raw(if look.statusline == theme::Statusline::Plain { " " } else { "  " }));
-    if app.repo.is_some() {
-        if parts.len() == 1 {
-            left.push(Span::styled(app.repo_name.clone(), bold(TEXT)));
-            left.push(Span::styled("  ", subtle()));
+    // The tool segment reads as text on the bar colour, not as a pill.
+    for s in left.iter_mut().filter(|s| s.style.bg == Some(BORDER) || s.style.bg == Some(SELECTION)) {
+        if s.content.trim().is_empty() || s.content.chars().all(|c| ('\u{e0b0}'..='\u{e0b3}').contains(&c)) {
+            continue;
         }
-        let branch = if app.status.branch.is_empty() { "…".to_string() } else { app.status.branch.clone() };
-        left.push(Span::styled(format!("{}{branch}", icon("\u{e0a0} ", "⎇ ", "")), bold(MAUVE)));
-        match &app.status.upstream {
-            Some(u) => {
-                left.push(Span::styled(format!("  {} {u}", icon("→", "→", "->")), subtle()));
-                if app.status.ahead > 0 {
-                    left.push(Span::styled(format!(" {}{}", icon("↑", "↑", "+"), app.status.ahead), bold(GREEN)));
-                }
-                if app.status.behind > 0 {
-                    left.push(Span::styled(format!(" {}{}", icon("↓", "↓", "-"), app.status.behind), bold(RED)));
-                }
-                if app.status.ahead == 0 && app.status.behind == 0 {
-                    left.push(Span::styled(format!(" {}", icon("\u{f00c}", "✓", "ok")), Style::new().fg(GREEN)));
-                }
+        s.style = s.style.fg(TEXT);
+    }
+    left.push(Span::raw(" "));
+    match &repo {
+        Some((name, branch)) => {
+            if look.statusline != theme::Statusline::Powerline {
+                left.push(Span::styled(format!("{name} "), bold(TEXT)));
+                left.push(Span::styled(format!("{}{branch}", icon("\u{e0a0} ", "⎇ ", "@")), bold(MAUVE)));
             }
-            None => left.push(Span::styled("  no upstream", subtle())),
+            match &app.status.upstream {
+                Some(_) if app.status.ahead == 0 && app.status.behind == 0 => left.push(Span::styled(format!(" {}", icon("\u{f00c}", "✓", "=")), Style::new().fg(GREEN))),
+                Some(_) => {
+                    if app.status.ahead > 0 {
+                        left.push(Span::styled(format!(" {}{}", icon("↑", "↑", "+"), app.status.ahead), bold(GREEN)));
+                    }
+                    if app.status.behind > 0 {
+                        left.push(Span::styled(format!(" {}{}", icon("↓", "↓", "-"), app.status.behind), bold(RED)));
+                    }
+                }
+                None => left.push(Span::styled(" no upstream", subtle())),
+            }
+            let changed = app.status.files.len();
+            if changed > 0 {
+                left.push(Span::styled(format!("  {} {changed}", icon("\u{f044}", "✎", "~")), Style::new().fg(YELLOW)));
+            }
         }
-    } else {
-        left.push(Span::styled(app.cwd.display().to_string(), subtle()));
+        None => left.push(Span::styled(crate::tui::ui::truncate(&app.cwd.display().to_string(), 40), subtle())),
     }
-    f.render_widget(Paragraph::new(Line::from(left)), area);
+    if !app.seq.is_empty() {
+        let typed: String = app.seq.iter().map(|k| super::keymap::pretty(*k)).collect();
+        left.push(Span::styled(format!("  {typed}"), bold(YELLOW)));
+    }
+    if !app.jobs.is_empty() {
+        left.push(Span::styled(format!("  {} {}", SPINNER[app.spinner % SPINNER.len()], app.jobs.join(", ")), Style::new().fg(YELLOW)));
+    }
 
-    let mut segs = Vec::new();
+    // Right: (text, colour, click) segments.
+    let mut segs: Vec<(String, ratatui::style::Color, Option<Hit>)> = Vec::new();
     if !app.conflicts.is_empty() {
         let n = app.conflicts.len();
-        segs.push((format!("{} {n} sync conflict{}", icon("\u{f071}", "▲", "!"), if n == 1 { "" } else { "s" }), PEACH));
+        segs.push((format!("{} {n} conflict{}", theme::State::Warn.glyph(), if n == 1 { "" } else { "s" }), PEACH, Some(Hit::Tab(Tab::Sync))));
     }
     if let Some(s) = &app.server {
-        segs.push((format!("{} serving :{}", icon("\u{f233}", "●", "*"), s.options.port), GREEN));
+        segs.push((format!("{} :{}", icon("\u{f233}", "●", "*"), s.options.port), GREEN, None));
     }
-    let mut right = Vec::new();
-    if !app.jobs.is_empty() {
-        right.push(Span::styled(format!("{} {} ", SPINNER[app.spinner % SPINNER.len()], app.jobs.join(", ")), Style::new().fg(YELLOW)));
+    if app.notes.unread > 0 {
+        segs.push((format!("{} {}", icon("\u{f0f3}", "●", "!"), app.notes.unread), PEACH, Some(Hit::Key(KeyCode::Char('N'), KeyModifiers::NONE))));
     }
-    let bar = theme::bar_segments(&segs, true);
-    // Width of the conflict segment (with its leading arrow) for the click area.
-    let conflict_w: u16 = if app.conflicts.is_empty() { 0 } else { bar.iter().take(if look.statusline == theme::Statusline::Powerline { 2 } else { 1 }).map(|s| s.width() as u16).sum() };
-    right.extend(bar);
-    right.push(Span::raw(" "));
-    if right.len() > 1 {
-        let total: u16 = right.iter().map(|s| s.width() as u16).sum();
-        if conflict_w > 0 {
-            let jobs_w: u16 = if app.jobs.is_empty() { 0 } else { right[0].width() as u16 };
-            app.hits.push((Rect::new(area.right().saturating_sub(total) + jobs_w, area.y, conflict_w, 1), Hit::Tab(Tab::Sync)));
+    segs.push((format!("{}{}", icon("\u{f108} ", "", ""), app.cfg.device_name()), SELECTION, None));
+    segs.push((clock(), ACCENT, None));
+    let pairs: Vec<(String, ratatui::style::Color)> = segs.iter().map(|(t, c, _)| (t.clone(), *c)).collect();
+    let mut right = theme::bar_segments(&pairs, true);
+    for s in right.iter_mut().filter(|s| s.style.bg == Some(SELECTION)) {
+        if !s.content.chars().all(|c| ('\u{e0b0}'..='\u{e0b3}').contains(&c)) {
+            s.style = s.style.fg(TEXT);
         }
-        f.render_widget(Paragraph::new(Line::from(right)).alignment(Alignment::Right), area);
     }
+    let right_w: u16 = right.iter().map(|s| s.width() as u16).sum::<u16>() + 1;
+    // Click areas: each segment's width as bar_segments lays it out.
+    let w_of = |n: usize| -> u16 { theme::bar_segments(&pairs[..n], true).iter().map(|s| s.width() as u16).sum() };
+    let x0 = area.right().saturating_sub(right_w);
+    for (i, (_, _, hit)) in segs.iter().enumerate() {
+        if let Some(h) = hit {
+            let (a, b) = (w_of(i), w_of(i + 1));
+            app.hits.push((Rect::new(x0 + a, area.y, b - a, 1), *h));
+        }
+    }
+    right.push(Span::raw(" "));
+    let left_area = Rect { width: area.width.saturating_sub(right_w + 1), ..area };
+    f.render_widget(Paragraph::new(Line::from(theme::fit_spans(left, left_area.width as usize))), left_area);
+    f.render_widget(Paragraph::new(Line::from(right)).alignment(Alignment::Right), area);
+}
+
+/// Local time `HH:MM` for the statusline.
+fn clock() -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    crate::util::local_datetime(now).1
 }
 
 /// The toolbar: pinned tools, then the open tool that is not pinned (a
@@ -222,6 +346,9 @@ fn draw_toolbar(f: &mut Frame, app: &mut App, area: Rect) {
     let mut x = area.x + 1;
     let mut spans = vec![Span::raw(" ")];
     for (i, tool) in tools.iter().enumerate() {
+        if x >= area.right() {
+            break;
+        }
         if i == pinned {
             spans.push(Span::styled("│", Style::new().fg(BORDER)));
             x += 1;
@@ -260,7 +387,7 @@ fn draw_toolbar(f: &mut Frame, app: &mut App, area: Rect) {
         app.hits.push((mr, Hit::Key(KeyCode::Char('/'), KeyModifiers::NONE)));
     }
     // Rule separating the toolbar from the content, accented below the active tool.
-    let rule = Rect::new(area.x, area.y + 1, area.width, 1).intersection(f.area());
+    let rule = Rect::new(f.area().x, area.y + 1, f.area().width, 1).intersection(f.area());
     f.render_widget(Paragraph::new(Line::styled("─".repeat(rule.width as usize), Style::new().fg(BORDER))), rule);
     let active = app.tab.tool().id;
     if let Some((r, _)) = app.hits.iter().find(|(_, h)| matches!(h, Hit::Tool(id) if *id == active)) {
@@ -269,20 +396,18 @@ fn draw_toolbar(f: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
-fn draw_footer(f: &mut Frame, app: &mut App, area: Rect) {
-    f.buffer_mut().set_style(area, Style::new().bg(MANTLE));
+/// The bottom row (like Neovim's command line): the keys of the tool, help
+/// and quit on the right.
+fn draw_hints(f: &mut Frame, app: &mut App, area: Rect) {
     let key_style = theme::key_style();
     let mut spans = vec![Span::raw(" ")];
     let mut x = area.x + 1;
-    let unread = app.notes.unread;
-    let badge = if unread > 0 { format!(" ● {unread} ") } else { String::new() };
-    let badge_w = badge.chars().count() as u16 + if unread > 0 { 1 } else { 0 };
     // Help and quit as they are mapped now.
     let lhs = |a: &str| app.keys.lhs_of(a, &["normal"]).map(|k| app.keys.pretty(&k));
     let (help_k, quit_k) = (lhs("help"), lhs("quit"));
     let help_w = help_k.as_ref().map_or(0, |k| k.chars().count() as u16 + 8);
     let quit_w = quit_k.as_ref().map_or(0, |k| k.chars().count() as u16 + 8);
-    let right_w = help_w + quit_w + badge_w;
+    let right_w = help_w + quit_w;
     for h in app.hints() {
         // The key the hint's action is mapped to now; unmapped actions are left out.
         let Some(key) = app.hint_key(&h) else { continue };
@@ -298,10 +423,6 @@ fn draw_footer(f: &mut Frame, app: &mut App, area: Rect) {
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
     let mut right = vec![];
-    if unread > 0 {
-        right.push(Span::styled(badge, if theme::look().statusline == theme::Statusline::Plain { bold(PEACH) } else { pill(PEACH) }));
-        right.push(Span::raw(" "));
-    }
     if let Some(k) = &help_k {
         right.extend([Span::styled(format!(" {k} "), key_style), Span::styled(" help  ", subtle())]);
     }
@@ -310,14 +431,11 @@ fn draw_footer(f: &mut Frame, app: &mut App, area: Rect) {
     }
     let r = Rect::new(area.right().saturating_sub(right_w), area.y, right_w, 1);
     f.render_widget(Paragraph::new(Line::from(right)).alignment(Alignment::Right), r);
-    if unread > 0 {
-        app.hits.push((Rect::new(r.x, r.y, badge_w, 1), Hit::Key(KeyCode::Char('N'), KeyModifiers::NONE)));
-    }
     if help_k.is_some() {
-        app.hits.push((Rect::new(r.x + badge_w, r.y, help_w, 1), Hit::Key(KeyCode::Char('?'), KeyModifiers::NONE)));
+        app.hits.push((Rect::new(r.x, r.y, help_w, 1), Hit::Key(KeyCode::Char('?'), KeyModifiers::NONE)));
     }
     if quit_k.is_some() {
-        app.hits.push((Rect::new(r.x + badge_w + help_w, r.y, quit_w, 1), Hit::Key(KeyCode::Char('q'), KeyModifiers::NONE)));
+        app.hits.push((Rect::new(r.x + help_w, r.y, quit_w, 1), Hit::Key(KeyCode::Char('q'), KeyModifiers::NONE)));
     }
 }
 
@@ -339,32 +457,78 @@ fn draw_toast(f: &mut Frame, app: &App, body: Rect) {
     f.render_widget(p, area);
 }
 
-pub(super) fn pane_block(title: impl Into<Line<'static>>, focused: bool) -> Block<'static> {
-    theme::pane_frame().border_style(theme::border(focused)).title(title.into()).padding(theme::pane_padding())
+/// A pane title: the name on the left, counts or state on the right.
+pub(super) struct Title {
+    pub left: Line<'static>,
+    pub right: Option<Line<'static>>,
 }
 
-pub(super) fn title_line(text: &str, extra: Option<String>, focused: bool) -> Line<'static> {
-    let mut spans = vec![Span::styled(format!(" {text} "), theme::title(focused))];
-    if let Some(e) = extra {
-        spans.push(Span::styled(format!("· {e} "), Style::new().fg(OVERLAY)));
+impl Title {
+    /// The title for a pane `width` columns wide: the right part is cut
+    /// (`…`) so it never covers the name, and dropped when too little room is left.
+    pub fn fit(mut self, width: u16) -> Title {
+        let room = (width as usize).saturating_sub(self.left.width() + 4);
+        if let Some(r) = self.right.take() {
+            if r.width() <= room {
+                self.right = Some(r);
+            } else if room >= 8 {
+                let style = r.style;
+                let mut spans = theme::fit_spans(r.spans, room - 1);
+                spans.push(Span::raw(" "));
+                self.right = Some(Line::from(spans).style(style));
+            }
+        }
+        self
     }
-    Line::from(spans)
 }
 
-/// Splits the body into list and detail panes, side by side on wide screens.
+impl From<Line<'static>> for Title {
+    fn from(left: Line<'static>) -> Title {
+        Title { left, right: None }
+    }
+}
+
+impl From<&str> for Title {
+    fn from(s: &str) -> Title {
+        Title { left: Line::raw(s.to_string()), right: None }
+    }
+}
+
+/// The frame of every pane: `[tui] border`, the accent colour when focused,
+/// the title on the left and its counts on the right.
+pub(super) fn pane_block(title: impl Into<Title>, focused: bool) -> Block<'static> {
+    let t = title.into();
+    let mut b = theme::pane_frame().border_style(theme::border(focused)).title(t.left).padding(theme::pane_padding());
+    if let Some(r) = t.right {
+        b = b.title(r.right_aligned());
+    }
+    b
+}
+
+/// `text` as a pane title (bold accent when focused) with `extra` – counts,
+/// state, a hint – right-aligned in quiet colours.
+pub(super) fn title_line(text: &str, extra: Option<String>, focused: bool) -> Title {
+    let mark = if focused { icon("\u{f054} ", "▸ ", "> ") } else { "" };
+    let left = Line::from(vec![Span::styled(format!(" {mark}{text} "), theme::title(focused))]);
+    let right = extra.filter(|e| !e.is_empty()).map(|e| Line::from(Span::styled(format!(" {e} "), Style::new().fg(if focused { SUBTLE } else { OVERLAY }))));
+    Title { left, right }
+}
+
+/// Splits the body into list and detail panes (`list_pct` = the list's
+/// share): the shared layout decides side by side, stacked, tabs or
+/// maximised, and applies the focus and the user's size (layout.rs).
 pub(super) fn split(area: Rect, list_pct: u16) -> (Rect, Rect) {
-    let dir = if area.width >= 100 { Direction::Horizontal } else { Direction::Vertical };
-    let pct = if dir == Direction::Vertical { 40 } else { list_pct };
-    let [a, b] = Layout::default().direction(dir).spacing(1).constraints([Constraint::Percentage(pct), Constraint::Percentage(100 - pct)]).areas(area);
-    (a, b)
+    super::layout::split(area, list_pct)
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_list(f: &mut Frame, app: &mut App, id: ListId, area: Rect, block: Block<'static>, items: Vec<ListItem<'static>>, focused: bool, empty: &str) {
     let inner = block.inner(area);
     if items.is_empty() {
-        let msg = vec![Line::raw(""), Line::styled(empty.to_string(), subtle())];
-        f.render_widget(Paragraph::new(msg).alignment(Alignment::Center).wrap(Wrap { trim: true }).block(block), area);
+        let msg = empty_state(empty, app.spinner);
+        let pad = (inner.height as usize).saturating_sub(msg.len()) / 3;
+        let lines: Vec<Line> = std::iter::repeat_n(Line::raw(""), pad).chain(msg).collect();
+        f.render_widget(Paragraph::new(lines).alignment(Alignment::Center).wrap(Wrap { trim: true }).block(block), area);
         app.hits.push((inner, Hit::List(id)));
         return;
     }
@@ -380,13 +544,69 @@ pub(super) fn render_list(f: &mut Frame, app: &mut App, id: ListId, area: Rect, 
     if len > inner.height as usize {
         let mut sb = ScrollbarState::new(len.saturating_sub(inner.height as usize)).position(offset);
         f.render_stateful_widget(
-            Scrollbar::new(ScrollbarOrientation::VerticalRight).begin_symbol(None).end_symbol(None).thumb_style(Style::new().fg(SUBTLE)).track_style(Style::new().fg(BORDER)),
+            theme::scrollbar(focused),
             area.inner(ratatui::layout::Margin { horizontal: 0, vertical: 1 }),
             &mut sb,
         );
     }
     app.hits.push((inner, Hit::List(id)));
     app.list_areas.push((id, inner));
+}
+
+/// What an empty list says, in one visual language: a loading line with a
+/// spinner (text ending in `…`), an error (`✗ …`), a success (`✓ …`) or a
+/// message; further lines (or the part after ` – `) are hints, where
+/// `k label · k label` shows the keys like the footer does.
+pub(super) fn empty_state(text: &str, spinner: usize) -> Vec<Line<'static>> {
+    let mut lines = text.lines();
+    let first = lines.next().unwrap_or("").trim();
+    let (first, inline_hint) = match first.split_once(" – ") {
+        Some((a, b)) => (a, Some(b)),
+        None => (first, None),
+    };
+    let mut out = Vec::new();
+    if let Some(rest) = first.strip_prefix("✗ ") {
+        out.push(Line::from(theme::State::Err.label(rest)));
+    } else if let Some(rest) = first.strip_prefix("✓ ") {
+        out.push(Line::from(theme::State::Ok.label(rest)));
+    } else if first.ends_with('…') {
+        out.push(Line::from(vec![Span::styled(format!("{} ", SPINNER[spinner % SPINNER.len()]), bold(YELLOW)), Span::styled(first.to_string(), subtle())]));
+    } else if is_key_list(first) {
+        out.push(Line::styled("Nothing here yet", bold(SUBTLE)));
+        out.push(Line::raw(""));
+        out.push(key_line(first));
+    } else {
+        out.push(Line::styled(first.to_string(), bold(SUBTLE)));
+    }
+    let hints: Vec<&str> = inline_hint.into_iter().chain(lines).collect();
+    if !hints.is_empty() {
+        out.push(Line::raw(""));
+    }
+    for h in hints {
+        out.push(if is_key_list(h) { key_line(h) } else { Line::styled(h.trim().to_string(), Style::new().fg(OVERLAY)) });
+    }
+    out
+}
+
+/// `b build · t test`: every part starts with a short key.
+fn is_key_list(s: &str) -> bool {
+    let parts: Vec<&str> = s.split(" · ").collect();
+    let key = |k: &str| k.chars().count() == 1 || k.contains('+') || k.starts_with('^') || k.starts_with('<') || ["esc", "tab", "enter", "space"].contains(&k);
+    parts.iter().all(|p| p.trim().split_once(' ').is_some_and(|(k, rest)| !rest.is_empty() && key(k)))
+}
+
+/// Keys and labels styled like the footer.
+fn key_line(s: &str) -> Line<'static> {
+    let mut spans = Vec::new();
+    for (i, p) in s.split(" · ").enumerate() {
+        if i > 0 {
+            spans.push(Span::raw("   "));
+        }
+        let (k, label) = p.trim().split_once(' ').unwrap_or((p, ""));
+        spans.push(Span::styled(format!(" {k} "), theme::key_style()));
+        spans.push(Span::styled(format!(" {label}"), subtle()));
+    }
+    Line::from(spans)
 }
 
 /// The rows of a long list that fit into `height`: moves the pane's scroll
@@ -433,7 +653,7 @@ pub(super) fn render_window(f: &mut Frame, app: &mut App, id: ListId, area: Rect
     if total > inner.height as usize {
         let mut sb = ScrollbarState::new(total.saturating_sub(inner.height as usize)).position(window.start);
         f.render_stateful_widget(
-            Scrollbar::new(ScrollbarOrientation::VerticalRight).begin_symbol(None).end_symbol(None).thumb_style(Style::new().fg(SUBTLE)).track_style(Style::new().fg(BORDER)),
+            theme::scrollbar(false),
             area.inner(ratatui::layout::Margin { horizontal: 0, vertical: 1 }),
             &mut sb,
         );
@@ -447,8 +667,7 @@ pub(super) fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
     let total = app.detail.lines.len();
     let mut title = title_line(&app.detail.title, None, focused);
     if let Some(st) = app.detail.stats {
-        title.spans.push(Span::styled(format!("+{}", st.added), bold(GREEN)));
-        title.spans.push(Span::styled(format!(" −{} ", st.removed), bold(RED)));
+        title.right = Some(Line::from(vec![Span::styled(format!(" +{}", st.added), bold(GREEN)), Span::styled(format!(" −{} ", st.removed), bold(RED))]));
     }
     let block = pane_block(title, focused).padding(Padding::new(1, 1, 0, 0));
     let block = if total > 0 && !app.detail.wrap {
@@ -458,6 +677,14 @@ pub(super) fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
     };
     let inner = block.inner(area);
     app.detail.height = inner.height as usize;
+    if total == 0 {
+        let msg = empty_state("Nothing selected – pick an entry in the list", app.spinner);
+        let pad = (inner.height as usize).saturating_sub(msg.len()) / 3;
+        let lines: Vec<Line> = std::iter::repeat_n(Line::raw(""), pad).chain(msg).collect();
+        f.render_widget(Paragraph::new(lines).alignment(Alignment::Center).wrap(Wrap { trim: true }).block(block), area);
+        app.hits.push((inner, Hit::Detail));
+        return;
+    }
     let total = if app.detail.wrap {
         // Rows after wrapping, so scrolling reaches the end of long paragraphs.
         let w = inner.width.max(1) as usize;
@@ -485,7 +712,7 @@ pub(super) fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
     if total > inner.height as usize {
         let mut sb = ScrollbarState::new(total.saturating_sub(inner.height as usize)).position(start);
         f.render_stateful_widget(
-            Scrollbar::new(ScrollbarOrientation::VerticalRight).begin_symbol(None).end_symbol(None).thumb_style(Style::new().fg(if focused { ACCENT } else { SUBTLE })).track_style(Style::new().fg(BORDER)),
+            theme::scrollbar(focused),
             area.inner(ratatui::layout::Margin { horizontal: 0, vertical: 1 }),
             &mut sb,
         );
@@ -527,11 +754,11 @@ fn draw_server(f: &mut Frame, app: &mut App, area: Rect) {
     let running = app.server_running();
     let addr = crate::util::primary_ip().map(|ip| format!("{ip}:{}", app.cfg.server.port)).unwrap_or_else(|| format!("port {}", app.cfg.server.port));
     let state = if app.server_external {
-        Span::styled(" ● ONLINE · background service ", pill(GREEN))
+        theme::badge(&format!("{} ONLINE · background service", theme::State::Running.glyph()), GREEN)
     } else if app.server.is_some() {
-        Span::styled(" ● ONLINE · while the TUI is open ", pill(YELLOW))
+        theme::badge(&format!("{} ONLINE · while the TUI is open", theme::State::Running.glyph()), YELLOW)
     } else {
-        Span::styled(" ○ OFFLINE ", Style::new().bg(SELECTION).fg(SUBTLE).add_modifier(Modifier::BOLD))
+        theme::badge(&format!("{} OFFLINE", theme::State::Off.glyph()), SUBTLE)
     };
     let paired = app.cfg.peers.len();
     let key = |k: &str| Span::styled(format!(" {k} "), Style::new().bg(SELECTION).fg(ACCENT).add_modifier(Modifier::BOLD));
@@ -557,20 +784,22 @@ fn draw_server(f: &mut Frame, app: &mut App, area: Rect) {
         .servers
         .iter()
         .map(|s| {
+            let nearby = icon("\u{f1eb} ", "◆ ", "? ");
             let (dot, note) = if s.local {
-                (if running { Span::styled("● ", bold(GREEN)) } else { Span::styled("○ ", subtle()) }, Span::styled("  this device", Style::new().fg(ACCENT)))
+                ((if running { theme::State::Running } else { theme::State::Off }).span(), Span::styled("this device", Style::new().fg(ACCENT)))
             } else if s.paired() {
                 if s.online {
-                    (Span::styled("● ", bold(GREEN)), Span::styled("  paired · online", Style::new().fg(GREEN)))
+                    (theme::State::Running.span(), Span::styled("paired · online", Style::new().fg(GREEN)))
                 } else {
-                    (Span::styled("○ ", subtle()), Span::styled("  paired · not seen", subtle()))
+                    (theme::State::Off.span(), Span::styled("paired · not seen", subtle()))
                 }
             } else if s.id.is_empty() {
-                (Span::styled("◆ ", Style::new().fg(MAUVE)), Span::styled("  manual login", subtle()))
+                (Span::styled(nearby, bold(MAUVE)), Span::styled("manual login", subtle()))
             } else {
-                (Span::styled("◆ ", Style::new().fg(PEACH)), Span::styled("  nearby · not paired", Style::new().fg(PEACH)))
+                (Span::styled(nearby, bold(PEACH)), Span::styled("nearby · not paired", Style::new().fg(PEACH)))
             };
-            ListItem::new(Line::from(vec![dot, Span::styled(s.name.clone(), bold(TEXT)), note]))
+            let name_w = (servers_area.width as usize).saturating_sub(4 + 2 + 20 + 2).clamp(8, 24);
+            ListItem::new(Line::from(vec![dot, Span::styled(format!("{} ", theme::fit(&s.name, name_w)), bold(TEXT)), note]))
         })
         .collect();
     let scanning = app.jobs.iter().any(|j| j == "scan");
@@ -603,22 +832,23 @@ fn draw_server(f: &mut Frame, app: &mut App, area: Rect) {
         (None, _) if app.selected_server().is_some_and(|s| !s.local && !s.paired() && !s.id.is_empty()) => "Not paired yet – press p here and enter the code there (or j for a code shown there)".to_string(),
         (None, _) => "No repositories yet – press S to share the current one".to_string(),
     };
-    let mut title = app.selected_server().map(|s| format!("Repositories · {}", s.name)).unwrap_or_else(|| "Repositories".into());
+    let title = app.selected_server().map(|s| format!("Repositories · {}", s.name)).unwrap_or_else(|| "Repositories".into());
+    let mut stats = String::new();
     if let Some(st) = &app.remote_stats {
         use crate::sysinfo::human_bytes;
-        title.push_str(&format!(
-            "  ·  CPU {:.0}%  ·  RAM {} / {}  ·  {} free  ·  up {}",
+        stats.push_str(&format!(
+            "CPU {:.0}% · RAM {} / {} · {} free · up {}",
             st.cpu_share() * 100.0,
             human_bytes(st.mem_used()),
             human_bytes(st.mem_total),
             human_bytes(st.disk_free),
             crate::sysinfo::human_uptime(st.uptime)
         ));
-        if !app.remote_history.is_empty() {
-            title.push_str(&format!("  ·  CPU 1 h {}", crate::health::sparkline(&app.remote_history, 30)));
+        if !app.remote_history.is_empty() && repos_area.width > 110 {
+            stats.push_str(&format!(" · 1 h {}", crate::health::sparkline(&app.remote_history, 20)));
         }
     }
-    let block = pane_block(title_line(&title, Some("⏎/c clone".into()), rfocused), rfocused);
+    let block = pane_block(title_line(&title, Some(stats), rfocused).fit(repos_area.width), rfocused);
     render_list(f, app, ListId::Repos, repos_area, block, items, rfocused, &empty);
 
     // Activity log.
@@ -665,16 +895,16 @@ fn draw_ports(f: &mut Frame, app: &mut App, area: Rect) {
         .iter()
         .map(|r| {
             let mut spans = vec![
-                Span::styled(format!("{:<12} ", truncate(&r.device, 12)), Style::new().fg(if r.slug.is_some() { MAUVE } else { SUBTLE })),
-                Span::styled(format!("{:>5}  ", r.l.port), bold(ACCENT)),
-                Span::styled(format!("{:<18}", truncate(&r.what(), 18)), if r.l.dev { bold(TEXT) } else { Style::new().fg(TEXT) }),
+                Span::styled(format!("{} ", theme::fit(&r.device, 12)), Style::new().fg(if r.slug.is_some() { MAUVE } else { SUBTLE })),
+                Span::styled(format!("{}  ", theme::fit_right(&r.l.port.to_string(), 5)), bold(ACCENT)),
+                Span::styled(theme::fit(&r.what(), 18), if r.l.dev { bold(TEXT) } else { Style::new().fg(TEXT) }),
             ];
             if let Some(d) = &r.l.dir {
                 let short = std::path::Path::new(d).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 spans.push(Span::styled(format!(" {short}"), subtle()));
             }
             match app.forwarded(r) {
-                Some(local) => spans.push(Span::styled(format!("  ⇄ localhost:{local}"), bold(GREEN))),
+                Some(local) => spans.push(Span::styled(format!("  {} localhost:{local}", icon("\u{f0c1}", "⇄", "<>")), bold(GREEN))),
                 None if r.slug.is_some() && r.l.local_only => spans.push(Span::styled("  localhost only", subtle())),
                 None => {}
             }
@@ -692,23 +922,25 @@ fn draw_run(f: &mut Frame, app: &mut App, area: Rect) {
     let (list_area, detail_area) = split(area, 36);
     let focused = app.focus == Focus::List;
     let spin = SPINNER[app.spinner % SPINNER.len()];
+    // State · kind · title · duration (right-aligned), in the list's width.
+    let title_w = (list_area.width as usize).saturating_sub(4 + 2 + 7 + 8 + 2).max(8);
     let items: Vec<ListItem> = app
         .procs
         .iter()
         .map(|p| {
-            let (icon, color) = match p.exit_code() {
-                None => (spin, YELLOW),
-                Some(Some(0)) => ("✓", GREEN),
-                Some(None) => ("■", SUBTLE),
-                Some(Some(_)) => ("✗", RED),
+            let state = match p.exit_code() {
+                None => Span::styled(format!("{spin} "), bold(YELLOW)),
+                Some(Some(0)) => theme::State::Ok.span(),
+                Some(None) => theme::State::Stopped.span(),
+                Some(Some(_)) => theme::State::Err.span(),
             };
             let secs = p.elapsed().as_secs();
             let time = if secs >= 60 { format!("{}m{:02}s", secs / 60, secs % 60) } else { format!("{secs}s") };
             ListItem::new(Line::from(vec![
-                Span::styled(format!("{icon} "), bold(color)),
-                Span::styled(format!("{:<6}", p.kind.label()), Style::new().fg(ACCENT)),
-                Span::styled(truncate(&p.title, 30), bold(TEXT)),
-                Span::styled(format!("  {time}"), subtle()),
+                state,
+                Span::styled(theme::fit(p.kind.label(), 7), Style::new().fg(ACCENT)),
+                Span::styled(theme::fit(&p.title, title_w), bold(TEXT)),
+                Span::styled(theme::fit_right(&time, 8), subtle()),
             ]))
         })
         .collect();
@@ -721,7 +953,7 @@ fn draw_run(f: &mut Frame, app: &mut App, area: Rect) {
         (n, Some(p)) => Some(format!("{n} running · {p}")),
     };
     let block = pane_block(title_line("Runs", extra, focused), focused);
-    render_list(f, app, ListId::Procs, list_area, block, items, focused, "b build · t test · d debug · L logs · u up");
+    render_list(f, app, ListId::Procs, list_area, block, items, focused, "No runs yet\nb build · t test · d debug · L logs · u up");
     draw_detail(f, app, detail_area);
 }
 
@@ -737,10 +969,10 @@ fn draw_clean(f: &mut Frame, app: &mut App, area: Rect) {
         .map(|(marked, label, kind, size, age)| {
             let size_color = if *size >= 1_000_000_000 { RED } else if *size >= 100_000_000 { PEACH } else { TEXT };
             ListItem::new(Line::from(vec![
-                Span::styled(if *marked { "◉ " } else { "○ " }, bold(if *marked { PEACH } else { OVERLAY })),
-                Span::styled(format!("{:>9} ", crate::sysinfo::human_bytes(*size)), bold(size_color)),
-                Span::styled(format!("{:>5} ", age.map(|a| format!("{a}d")).unwrap_or_default()), subtle()),
-                Span::styled(format!("{:<10} ", truncate(kind, 10)), Style::new().fg(if kind == "cache" { TEAL } else { ACCENT })),
+                if *marked { theme::State::Marked.span() } else { Span::styled(format!("{} ", theme::State::Off.glyph()), Style::new().fg(OVERLAY)) },
+                Span::styled(format!("{} ", theme::fit_right(&crate::sysinfo::human_bytes(*size), 9)), bold(size_color)),
+                Span::styled(format!("{} ", theme::fit_right(&age.map(|a| format!("{a}d")).unwrap_or_default(), 5)), subtle()),
+                Span::styled(format!("{} ", theme::fit(kind, 10)), Style::new().fg(if kind == "cache" { TEAL } else { ACCENT })),
                 Span::styled(label.clone(), theme::text()),
             ]))
         })
@@ -766,20 +998,20 @@ fn draw_sync(f: &mut Frame, app: &mut App, area: Rect) {
     }
     for (v, st) in &app.vaults {
         let open = app.conflicts.iter().filter(|(cv, _)| cv.path == v.path).count();
-        let (icon, color) = match (&st.last_error, open) {
-            (Some(_), _) => ("✗", RED),
-            (None, n) if n > 0 => ("▲", PEACH),
-            (None, _) if st.last_sync.is_some() => ("●", GREEN),
-            _ => ("○", SUBTLE),
+        let state = match (&st.last_error, open) {
+            (Some(_), _) => theme::State::Err,
+            (None, n) if n > 0 => theme::State::Warn,
+            (None, _) if st.last_sync.is_some() => theme::State::Ok,
+            _ => theme::State::Off,
         };
         let last = st.last_sync.map(|t| {
             let (d, h) = crate::util::local_datetime(t);
             format!("synced {d} {h}")
         });
         let mut spans = vec![
-            Span::styled(format!("{icon} "), bold(color)),
-            Span::styled(format!("{:<16}", v.name), bold(TEXT)),
-            Span::styled(format!("⇄ {:<20}", vault_server(app, &v.remote)), Style::new().fg(ACCENT)),
+            state.span(),
+            Span::styled(theme::fit(&v.name, 16), bold(TEXT)),
+            Span::styled(format!("{} {}", icon("\u{f021}", "⇄", "<>"), theme::fit(&vault_server(app, &v.remote), 20)), Style::new().fg(ACCENT)),
             Span::styled(format!(" {}", last.unwrap_or_else(|| "never synced".into())), subtle()),
         ];
         if open > 0 {
@@ -804,7 +1036,7 @@ fn draw_sync(f: &mut Frame, app: &mut App, area: Rect) {
         .conflicts
         .iter()
         .map(|(v, c)| {
-            let mut spans = vec![Span::styled("▲ ", bold(PEACH))];
+            let mut spans = vec![theme::State::Warn.span()];
             spans.extend(super::app::gitview::path_spans(&c.path));
             spans.push(Span::styled(format!("  {} · {} ↔ {}", v.name, c.current_device, c.other_device), subtle()));
             ListItem::new(Line::from(spans))
@@ -990,7 +1222,7 @@ fn draw_modal(f: &mut Frame, app: &mut App) {
                 .map(|i| {
                     let mut spans = Vec::new();
                     if let Some(on) = i.on {
-                        spans.push(Span::styled(if on { "● " } else { "○ " }, bold(if on { GREEN } else { SUBTLE })));
+                        spans.push((if on { theme::State::Running } else { theme::State::Off }).span());
                     }
                     spans.push(Span::styled(format!("{:<label_w$}", truncate(&i.label, 40)), bold(TEXT)));
                     if !i.detail.is_empty() {
@@ -1056,5 +1288,19 @@ fn draw_help(f: &mut Frame, app: &mut App) {
     columns[0].extend([Line::raw(""), head("Mouse"), row("click", "select · toolbar · hints", ""), row("double", "activate (like ⏎)", "")]);
     for (lines, area) in columns.into_iter().zip(cols) {
         f.render_widget(Paragraph::new(lines), area);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_never_cover_the_name() {
+        let t = || title_line("Repositories", Some("CPU 61% · RAM 20 GB / 30 GB".into()), false);
+        assert_eq!(t().fit(80).right.unwrap().width(), 29);
+        let cut = t().fit(40).right.unwrap();
+        assert!(cut.width() <= 40 - 4 - 14 && cut.to_string().contains('…'));
+        assert!(t().fit(24).right.is_none());
     }
 }

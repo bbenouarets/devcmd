@@ -129,6 +129,20 @@ pub static GLOBAL_DEFS: &[Def] = &[
     d("<End>", "move.bottom", "bottom", "G"),
     d("<PageDown>", "move.page_down", "page down", "<PageDown>"),
     d("<PageUp>", "move.page_up", "page up", "<PageUp>"),
+    // Windows (layout.rs): focus, size, maximise, zen.
+    d("<C-w>h", "win.left", "focus the left / upper pane", ""),
+    d("<C-w>l", "win.right", "focus the right / lower pane", ""),
+    d("<C-w>j", "win.down", "pane below (Git: next panel)", ""),
+    d("<C-w>k", "win.up", "pane above (Git: previous panel)", ""),
+    d("<C-w>w", "win.next", "next pane", ""),
+    d("<C-w><C-w>", "win.next", "next pane", ""),
+    d("<C-w>>", "win.grow", "grow the focused pane", ""),
+    d("<C-w>+", "win.grow", "grow the focused pane", ""),
+    d("<C-w><lt>", "win.shrink", "shrink the focused pane", ""),
+    d("<C-w>-", "win.shrink", "shrink the focused pane", ""),
+    d("<C-w>=", "win.equal", "reset the layout of this tool", ""),
+    d("<C-w>o", "win.only", "maximise / restore the focused pane", ""),
+    d("<C-w>z", "win.zen", "zen: hide the bars", ""),
     // Leader: tools and git.
     d("<leader><leader>", "launcher", "tool launcher", ""),
     d("<leader>n", "notifications", "notification center", ""),
@@ -180,7 +194,7 @@ const fn d(lhs: &'static str, action: &'static str, desc: &'static str, key: &'s
 const GIT_MODES: [&str; 5] = ["status", "log", "branches", "worktrees", "stash"];
 
 /// Names of key groups for the which-key popup.
-const GROUPS: [(&str, &str); 3] = [("<leader>", "leader"), ("<leader>g", "+git"), ("<leader>e", "+extra commands")];
+const GROUPS: [(&str, &str); 4] = [("<leader>", "leader"), ("<leader>g", "+git"), ("<leader>e", "+extra commands"), ("<C-w>", "+window")];
 
 /// Overlay modes: typing goes to the input, only explicit mappings apply.
 pub const OVERLAYS: [&str; 15] = ["palette", "launcher", "picker", "prompt", "help", "form", "editor", "filter", "hunks", "rebase", "conflicts", "reflog", "tags", "prs", "text"];

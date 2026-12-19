@@ -84,6 +84,13 @@ pub fn switch(app: &mut App, tab: Tab) {
     app.set_tab(tab);
 }
 
+/// The next (`1`) or previous (`-1`) panel (`<C-w>j` / `<C-w>k`).
+pub fn cycle(app: &mut App, by: isize) {
+    let n = PANELS.len() as isize;
+    let i = PANELS.iter().position(|p| p.2 == app.tab).unwrap_or(0) as isize;
+    switch(app, PANELS[((i + by) % n + n) as usize % n as usize].2);
+}
+
 /// The panel of a list (mouse).
 pub fn panel_of(id: ListId) -> Option<Tab> {
     Some(match id {
@@ -411,8 +418,9 @@ fn list_len(app: &App, tab: Tab) -> usize {
     }
 }
 
-/// Rows of the commit log in `window`.
-fn log_rows(app: &App, window: std::ops::Range<usize>) -> Vec<ListItem<'static>> {
+/// Rows of the commit log in `window`, `width` columns wide: graph, hash,
+/// refs and subject on the left, author and age aligned on the right.
+fn log_rows(app: &App, window: std::ops::Range<usize>, width: usize) -> Vec<ListItem<'static>> {
     app.log[window]
         .iter()
         .map(|l| {
@@ -426,12 +434,41 @@ fn log_rows(app: &App, window: std::ops::Range<usize>) -> Vec<ListItem<'static>>
                         spans.push(Span::raw(" "));
                     }
                 }
-                spans.push(Span::styled(c.subject.clone(), th::text()));
-                spans.push(Span::styled(format!("  {} · {}", c.author, c.date), th::subtle()));
+                let used: usize = spans.iter().map(|s| s.width()).sum();
+                let meta = format!("{} · {}", th::fit(&c.author, 12).trim_end(), short_age(&c.date));
+                let meta_w = th::width(&meta);
+                // The subject fills the row; the meta column shows when it fits.
+                if width >= used + meta_w + 12 {
+                    let room = width - used - meta_w - 2;
+                    spans.push(Span::styled(th::fit(&c.subject, room), th::text()));
+                    spans.push(Span::styled(format!("  {meta}"), th::subtle()));
+                } else {
+                    spans.push(Span::styled(c.subject.clone(), th::text()));
+                }
             }
             ListItem::new(Line::from(spans))
         })
         .collect()
+}
+
+/// `3 hours ago` → `3h`, `6 years ago` → `6y`: compact relative ages.
+pub(crate) fn short_age(s: &str) -> String {
+    let mut it = s.split_whitespace();
+    let (Some(n), Some(unit)) = (it.next(), it.next()) else { return s.to_string() };
+    if n.parse::<u64>().is_err() {
+        return s.to_string();
+    }
+    let u = match unit.trim_end_matches(',') {
+        "second" | "seconds" => "s",
+        "minute" | "minutes" => "m",
+        "hour" | "hours" => "h",
+        "day" | "days" => "d",
+        "week" | "weeks" => "w",
+        "month" | "months" => "mo",
+        "year" | "years" => "y",
+        _ => return s.to_string(),
+    };
+    format!("{n}{u}")
 }
 
 /// Draws a panel's list; the log only builds its visible rows.
@@ -440,8 +477,10 @@ fn panel_list(f: &mut Frame, app: &mut App, tab: Tab, area: Rect, block: ratatui
     if tab != Tab::Log {
         return ui::render_list(f, app, list_id(tab), area, block, items, focused, empty);
     }
-    let window = ui::list_window(app, ListId::Log, block.inner(area).height, app.log.len());
-    let rows = log_rows(app, window.clone());
+    let inner = block.inner(area);
+    let window = ui::list_window(app, ListId::Log, inner.height, app.log.len());
+    // Minus the selection marker and the scrollbar.
+    let rows = log_rows(app, window.clone(), (inner.width as usize).saturating_sub(3));
     ui::render_window(f, app, ListId::Log, area, block, rows, window, focused, empty);
 }
 
@@ -481,11 +520,14 @@ pub fn heights(h: u16, chrome: u16, lens: &[usize; 5], focused: usize) -> [u16; 
 
 pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
     let focus = PANELS.iter().position(|p| p.2 == app.tab).unwrap_or(0);
-    if area.width < 100 {
-        return draw_narrow(f, app, area, focus);
-    }
+    // Commits need room for the graph; the layout adds the focus and the user's size.
     let pct = if app.tab == Tab::Log { 52 } else { 36 };
-    let [left, right] = Layout::horizontal([Constraint::Percentage(pct), Constraint::Percentage(100 - pct)]).spacing(1).areas(area);
+    let Some((left, right)) = crate::tui::layout::columns(area, pct) else {
+        return draw_narrow(f, app, area, focus);
+    };
+    if left.is_empty() {
+        return ui::draw_detail(f, app, right);
+    }
     let probe = ui::pane_block("", false).inner(Rect::new(0, 0, 20, 20));
     let chrome = 20 - probe.height;
     let lens: [usize; 5] = std::array::from_fn(|i| list_len(app, PANELS[i].2));
@@ -494,7 +536,9 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
     for (i, (_, title, tab)) in PANELS.iter().enumerate() {
         draw_panel(f, app, areas[i], i, title, *tab);
     }
-    ui::draw_detail(f, app, right);
+    if !right.is_empty() {
+        ui::draw_detail(f, app, right);
+    }
 }
 
 fn draw_panel(f: &mut Frame, app: &mut App, area: Rect, i: usize, title: &str, tab: Tab) {
@@ -504,9 +548,9 @@ fn draw_panel(f: &mut Frame, app: &mut App, area: Rect, i: usize, title: &str, t
     let active = app.tab == tab;
     let focused = active && app.focus == Focus::List;
     let (items, extra, empty) = items(app, tab);
-    let mut line = Line::from(vec![Span::styled(format!(" {} ", i + 1), if active { th::pill(ACCENT) } else { Style::new().fg(OVERLAY) }), Span::styled(format!(" {title} "), th::title(active))]);
-    line.spans.push(Span::styled(format!("· {extra} "), Style::new().fg(OVERLAY)));
-    let block = ui::pane_block(line, focused || active);
+    let line = Line::from(vec![Span::styled(format!(" {} ", i + 1), if active { th::pill(ACCENT) } else { Style::new().fg(OVERLAY) }), Span::styled(format!(" {title} "), th::title(active))]);
+    let right = Line::from(Span::styled(format!(" {extra} "), Style::new().fg(if active { th::SUBTLE } else { OVERLAY })));
+    let block = ui::pane_block(ui::Title { left: line, right: Some(right) }.fit(area.width), focused || active);
     // The title switches to the panel (also when the list is empty).
     app.hits.push((Rect::new(area.x, area.y, area.width, 1), Hit::Key(KeyCode::Char((b'1' + i as u8) as char), KeyModifiers::NONE)));
     if area.height <= 2 && block.inner(area).height == 0 {
@@ -536,13 +580,25 @@ fn draw_narrow(f: &mut Frame, app: &mut App, area: Rect, focus: usize) {
     let focused = app.focus == Focus::List;
     let (items, extra, empty) = items(app, tab);
     let block = ui::pane_block(ui::title_line(title, Some(extra), focused), focused);
-    panel_list(f, app, tab, list, block, items, focused, empty);
-    ui::draw_detail(f, app, detail);
+    if !list.is_empty() {
+        panel_list(f, app, tab, list, block, items, focused, empty);
+    }
+    if !detail.is_empty() {
+        ui::draw_detail(f, app, detail);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_ages() {
+        assert_eq!(short_age("3 hours ago"), "3h");
+        assert_eq!(short_age("2 years, 3 months ago"), "2y");
+        assert_eq!(short_age("11 months ago"), "11mo");
+        assert_eq!(short_age("in the future"), "in the future");
+    }
 
     /// The log builds only its visible rows; scrolling, the selection and
     /// clicks (the pane's offset) behave like a full list.

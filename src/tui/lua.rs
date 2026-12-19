@@ -30,7 +30,7 @@ use crate::tui::ui;
 pub const EVENTS: [&str; 5] = ["UIEnter", "ToolEnter", "RepoChanged", "RunFinished", "JobDone"];
 
 /// Options of `devcmd.o` (the `[tui]` keys plus timeouts).
-pub const OPTIONS: [&str; 13] = ["timeoutlen", "whichkey_delay", "theme", "border", "statusline", "icons", "transparent", "density", "cursorline", "toolbar", "colors", "startscreen", "plugins_autocheck"];
+pub const OPTIONS: [&str; 14] = ["timeoutlen", "whichkey_delay", "theme", "border", "statusline", "icons", "transparent", "density", "cursorline", "toolbar", "colors", "startscreen", "plugins_autocheck", "layout"];
 
 /// Longest a single call into Lua may run.
 const CALL_LIMIT: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(5) };
@@ -72,6 +72,8 @@ pub struct LuaTool {
     pub needs_repo: bool,
     pub render: Rc<RegistryKey>,
     pub plugin: Option<String>,
+    /// `layout = { ratio = 40 }`: the list's share next to the detail.
+    pub ratio: Option<u16>,
 }
 
 /// What Lua asked the app to do.
@@ -523,6 +525,10 @@ impl Runtime {
                 let icon = spec.get::<Option<String>>("icon")?.unwrap_or_else(|| "•".into());
                 let desc = spec.get::<Option<String>>("desc")?.unwrap_or_default();
                 let needs_repo = spec.get::<Option<bool>>("needs_repo")?.unwrap_or(false);
+                let ratio = match spec.get::<Option<Table>>("layout")? {
+                    Some(l) => l.get::<Option<u16>>("ratio")?.map(|r| r.clamp(10, 90)),
+                    None => None,
+                };
                 let leader = leader_of(lua)?;
                 let mut sh = s.borrow_mut();
                 if let Some(keys) = spec.get::<Option<Table>>("keys")? {
@@ -549,7 +555,7 @@ impl Runtime {
                 let render = Rc::new(lua.create_registry_value(render)?);
                 sh.tools.retain(|t| t.id != id);
                 let plugin = sh.plugins.owner.clone();
-                sh.tools.push(LuaTool { id, title, icon, desc, needs_repo, render, plugin });
+                sh.tools.push(LuaTool { id, title, icon, desc, needs_repo, render, plugin, ratio });
                 Ok(())
             })?,
         )?;
@@ -837,13 +843,40 @@ pub fn tool_id(tab: Tab) -> Option<String> {
     }
 }
 
+/// A Lua table as dotted keys (`{ tools = { git = { ratio = 40 } } }` →
+/// `tools.git.ratio = "40"`): `devcmd.o.layout`.
+fn flatten_table(t: &Table) -> std::collections::BTreeMap<String, String> {
+    fn walk(prefix: &str, t: &Table, out: &mut std::collections::BTreeMap<String, String>, depth: usize) {
+        for (k, v) in t.pairs::<Value, Value>().filter_map(Result::ok) {
+            let key = match k {
+                Value::String(s) => s.to_string_lossy(),
+                Value::Integer(i) => i.to_string(),
+                _ => continue,
+            };
+            let key = format!("{prefix}{key}");
+            match v {
+                Value::Table(t) if depth < 4 => walk(&format!("{key}."), &t, out, depth + 1),
+                Value::Boolean(b) => drop(out.insert(key, b.to_string())),
+                Value::Integer(i) => drop(out.insert(key, i.to_string())),
+                Value::Number(n) => drop(out.insert(key, (n as i64).to_string())),
+                Value::String(s) => drop(out.insert(key, s.to_string_lossy())),
+                _ => {}
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk("", t, &mut out, 0);
+    out
+}
+
 pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
     app.lua_render_if_stale();
     let v = &app.lua_view;
     let focused = app.focus == Focus::List;
     let items: Vec<ListItem> = v.rows.iter().map(|(t, c)| ListItem::new(Line::from(Span::styled(t.clone(), c.map(|c| Style::new().fg(c)).unwrap_or_else(th::text))))).collect();
     let has_detail = v.detail.is_some() || v.details.iter().any(Option::is_some);
-    let (list_area, detail_area) = if has_detail { ui::split(area, 50) } else { (area, Rect::default()) };
+    let ratio = app.lua_tools.iter().find(|t| t.id == v.tool).and_then(|t| t.ratio).unwrap_or(50);
+    let (list_area, detail_area) = if has_detail { ui::split(area, ratio) } else { (area, Rect::default()) };
     let block = ui::pane_block(ui::title_line(&v.title, Some(v.rows.len().to_string()), focused), focused);
     let empty = if v.empty.is_empty() { "Nothing to show".to_string() } else { v.empty.clone() };
     ui::render_list(f, app, ListId::Tool(app.tab), list_area, block, items, focused, &empty);
@@ -992,6 +1025,8 @@ impl App {
                     Value::Table(t) => {
                         if k == "colors" {
                             OptVal::Map(t.pairs::<String, String>().filter_map(Result::ok).collect())
+                        } else if k == "layout" {
+                            OptVal::Map(flatten_table(&t))
                         } else {
                             OptVal::List(t.sequence_values::<String>().filter_map(Result::ok).collect())
                         }
@@ -1026,6 +1061,7 @@ impl App {
                 ("startscreen", OptVal::Bool(b)) => t.startscreen = Some(*b),
                 ("toolbar", OptVal::List(l)) => t.toolbar = l.clone(),
                 ("colors", OptVal::Map(m)) => t.colors.extend(m.clone()),
+                ("layout", OptVal::Map(m)) => t.layout.extend(m.iter().map(|(k, v)| (k.clone(), toml::Value::String(v.clone())))),
                 ("timeoutlen", OptVal::Int(n)) => t.timeoutlen = Some((*n).max(0) as u64),
                 ("whichkey_delay", OptVal::Int(n)) => t.whichkey_delay = Some((*n).max(0) as u64),
                 _ => {}
@@ -1482,9 +1518,10 @@ m.setup()
         assert!(!app.help);
         app.run_action("keymaps");
         let s = screen(&mut app);
-        assert!(s.contains("Keymaps") && s.contains("leader = ,") && s.contains("from a module  [lua/mymod.lua:2]"), "{s}");
+        assert!(s.contains("Keymaps") && s.contains("leader = ,"), "{s}");
         let Some(crate::tui::gitx::View::Text(t)) = &app.gx.view else { panic!("keymaps view") };
         let text: Vec<String> = t.lines.iter().map(|l| l.spans.iter().map(|s| s.content.to_string()).collect()).collect();
+        assert!(text.iter().any(|l| l.contains("from a module  [lua/mymod.lua:2]")), "{text:?}");
         assert!(text.iter().any(|l| l.contains("<leader>gs") && l.contains("tool.open:log") && l.contains("init.lua:6")), "{text:?}");
         assert!(text.iter().any(|l| l.contains("<CR>") && l.contains("status.stage")));
         assert!(text.iter().any(|l| l.contains("Hello") && l.contains("greets")));

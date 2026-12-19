@@ -452,6 +452,25 @@ pub fn pane_frame() -> Block<'static> {
     }
 }
 
+/// The scrollbar on a pane's right border: a thin track in the border's
+/// line style and a heavier thumb (`#` with ASCII icons).
+pub fn scrollbar(focused: bool) -> ratatui::widgets::Scrollbar<'static> {
+    let (thumb, track) = match (look().icons, look().border) {
+        (Icons::Ascii, _) => ("#", "|"),
+        (_, BorderStyle::Double) => ("█", "║"),
+        (_, BorderStyle::Thick) => ("█", "┃"),
+        (_, BorderStyle::None) => ("┃", " "),
+        _ => ("┃", "│"),
+    };
+    ratatui::widgets::Scrollbar::new(ratatui::widgets::ScrollbarOrientation::VerticalRight)
+        .begin_symbol(None)
+        .end_symbol(None)
+        .thumb_symbol(thumb)
+        .track_symbol(Some(track))
+        .thumb_style(Style::new().fg(if focused { ACCENT } else { SUBTLE }))
+        .track_style(Style::new().fg(BORDER))
+}
+
 /// Frame of floating windows (dialogs, palette, launcher): without borders
 /// they would melt into the view below, so `none` draws plain lines.
 pub fn float_frame() -> Block<'static> {
@@ -509,6 +528,143 @@ pub fn bar_segments(parts: &[(String, Color)], right: bool) -> Vec<Span<'static>
     out
 }
 
+// ---------------------------------------------------------------- states
+
+/// The states every tool shows with the same glyph and colour: containers,
+/// runs, devices, vaults, checks, jobs … (`[tui] icons` picks the glyph).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// Up and doing its job (a running container, an online device).
+    Running,
+    /// Finished well, in sync, passed.
+    Ok,
+    /// Stopped on purpose (exited 0, killed by the user).
+    Stopped,
+    /// Off, not seen, never ran.
+    Off,
+    /// Needs attention (conflict, unhealthy, low disk).
+    Warn,
+    /// Failed.
+    Err,
+    /// Busy: started, working, paused, restarting.
+    Busy,
+    /// Neutral information, unread.
+    Info,
+    /// Marked for a bulk action.
+    Marked,
+}
+
+impl State {
+    /// Glyph (by `[tui] icons`) and colour.
+    pub fn look(self) -> (&'static str, Color) {
+        match self {
+            State::Running => (icon("\u{f111}", "●", "*"), GREEN),
+            State::Ok => (icon("\u{f00c}", "✓", "+"), GREEN),
+            State::Stopped => (icon("\u{f04d}", "■", "-"), SUBTLE),
+            State::Off => (icon("\u{f10c}", "○", "o"), SUBTLE),
+            State::Warn => (icon("\u{f071}", "▲", "!"), PEACH),
+            State::Err => (icon("\u{f00d}", "✗", "x"), RED),
+            State::Busy => (icon("\u{f110}", "◐", "~"), YELLOW),
+            State::Info => (icon("\u{f05a}", "●", "i"), ACCENT),
+            State::Marked => (icon("\u{f058}", "◉", "#"), PEACH),
+        }
+    }
+    pub fn glyph(self) -> &'static str {
+        self.look().0
+    }
+    pub fn color(self) -> Color {
+        self.look().1
+    }
+    /// The glyph and a space, bold in the state's colour: the first column of a row.
+    pub fn span(self) -> Span<'static> {
+        let (g, c) = self.look();
+        Span::styled(format!("{g} "), bold(c))
+    }
+    /// Glyph and label (`✓ synced`) as one span, for detail lines and titles.
+    pub fn label(self, text: &str) -> Span<'static> {
+        let (g, c) = self.look();
+        Span::styled(format!("{g} {text}"), bold(c))
+    }
+}
+
+/// A small coloured label in a row (`running`, `3 conflicts`): a pill with
+/// `blocks`/`powerline`, coloured text with `plain`.
+pub fn badge(text: &str, color: Color) -> Span<'static> {
+    match look().statusline {
+        Statusline::Plain => Span::styled(format!("[{text}]"), bold(color)),
+        _ => Span::styled(format!(" {text} "), pill(color)),
+    }
+}
+
+/// Display width of a string (wide glyphs count twice).
+pub fn width(s: &str) -> usize {
+    unicode_width::UnicodeWidthStr::width(s)
+}
+
+/// `s` in exactly `w` columns: cut with `…` when longer, padded when shorter
+/// (aligned columns in lists).
+pub fn fit(s: &str, w: usize) -> String {
+    let have = width(s);
+    if have <= w {
+        return format!("{s}{}", " ".repeat(w - have));
+    }
+    if w == 0 {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for c in s.chars() {
+        let cw = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        if used + cw > w - 1 {
+            break;
+        }
+        out.push(c);
+        used += cw;
+    }
+    out.push('…');
+    used += 1;
+    out + &" ".repeat(w.saturating_sub(used))
+}
+
+/// Like [`fit`], right-aligned: numbers, sizes, times.
+pub fn fit_right(s: &str, w: usize) -> String {
+    let have = width(s);
+    if have >= w { fit(s, w) } else { format!("{}{s}", " ".repeat(w - have)) }
+}
+
+/// Spans cut to `w` columns (a `…` marks the cut): bars that must not wrap.
+pub fn fit_spans(spans: Vec<Span<'static>>, w: usize) -> Vec<Span<'static>> {
+    let total: usize = spans.iter().map(|s| s.width()).sum();
+    if total <= w {
+        return spans;
+    }
+    let mut out = Vec::new();
+    let mut used = 0;
+    for s in spans {
+        let sw = s.width();
+        if used + sw < w {
+            used += sw;
+            out.push(s);
+            continue;
+        }
+        let room = w.saturating_sub(used);
+        if room > 0 {
+            out.push(Span::styled(fit(&s.content, room), s.style));
+        }
+        break;
+    }
+    out
+}
+
+/// A section header inside a pane: `STAGED  3`.
+pub fn section(title: &str, count: Option<usize>, color: Color) -> ratatui::text::Line<'static> {
+    let mut spans = vec![Span::styled(title.to_uppercase(), bold(color))];
+    if let Some(n) = count {
+        spans.push(Span::styled(format!("  {n}"), Style::new().fg(OVERLAY)));
+    }
+    ratatui::text::Line::from(spans)
+}
+
 /// Style of a key in the footer hints.
 pub fn key_style() -> Style {
     match look().statusline {
@@ -554,6 +710,25 @@ pub(crate) mod tests {
 
     fn rgb(r: u8, g: u8, b: u8) -> Color {
         Color::Rgb(r, g, b)
+    }
+
+    #[test]
+    fn columns_fit() {
+        assert_eq!(fit("abc", 5), "abc  ");
+        assert_eq!(fit("abcdef", 4), "abc…");
+        assert_eq!(fit("日本語テキスト", 6), "日本… ");
+        assert_eq!(width(&fit("日本語テキスト", 6)), 6);
+        assert_eq!(fit_right("42", 5), "   42");
+        assert_eq!(fit("x", 0), "");
+    }
+
+    #[test]
+    fn states_follow_icons() {
+        set("default", &Default::default(), Look { icons: Icons::Ascii, ..Look::DEFAULT });
+        assert_eq!(State::Err.glyph(), "x");
+        set("default", &Default::default(), Look::DEFAULT);
+        assert_eq!(State::Ok.look(), ("✓", GREEN));
+        assert_eq!(State::Warn.span().content, "▲ ");
     }
 
     #[test]

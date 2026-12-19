@@ -9,6 +9,7 @@ mod keydefs;
 mod keymap;
 mod keys;
 mod launcher;
+mod layout;
 mod monitor;
 mod notes;
 mod palette;
@@ -75,6 +76,7 @@ fn run_with(cwd: PathBuf, clean: bool, setup: impl FnOnce(&mut App)) -> Result<(
     }));
 
     let mut app = App::new_lazy(cwd);
+    app.layout.load_prefs(layout::state_file());
     if !clean {
         app.load_init(&config_dir());
     }
@@ -371,6 +373,31 @@ mod snapshot {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Text frames of every tool at 80×24, 120×40 and 200×50 (design review):
+    /// `DEVCMD_FRAMES=<dir> DEVCMD_SNAPSHOT=<repo> cargo test frames -- --ignored`
+    #[test]
+    #[ignore]
+    fn frames() {
+        let (Ok(out), Ok(repo)) = (std::env::var("DEVCMD_FRAMES"), std::env::var("DEVCMD_SNAPSHOT")) else { return };
+        std::fs::create_dir_all(&out).unwrap();
+        let mut app = App::new(PathBuf::from(repo));
+        app.cfg.tui = Default::default();
+        app.apply_tui_config();
+        let ids: Vec<&str> = std::env::var("DEVCMD_TOOLS").map(|t| t.split(',').map(|s| &*s.to_string().leak()).collect()).unwrap_or_else(|_| {
+            vec!["start", "git", "log", "devices", "run", "ports", "sync", "monitor", "security", "repos", "clean", "dotfiles", "t3", "t3chat", "backups", "cache", "updates", "commands", "plugins", "docker"]
+        });
+        for id in ids {
+            app.run_action(&format!("tool.open:{id}"));
+            std::thread::sleep(Duration::from_millis(300));
+            app.tick();
+            for (w, h) in [(80u16, 24u16), (120, 40), (200, 50)] {
+                let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+                term.draw(|f| ui::draw(f, &mut app)).unwrap();
+                std::fs::write(format!("{out}/{id}-{w}x{h}.txt"), dump(&term)).unwrap();
+            }
+        }
+    }
+
     /// Frame and tick costs per tool for a repository (docs/development.md):
     /// `DEVCMD_BENCH=<repo> cargo test --release draw_bench -- --ignored --nocapture`
     #[test]
@@ -530,11 +557,11 @@ mod flows {
             app.on_mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: x, row: y, modifiers: KeyModifiers::NONE })
         };
         term.draw(|f| super::ui::draw(f, &mut app)).unwrap();
-        // Row 6 is the first list row (header), row 7 the first file.
-        click(&mut app, 5, 8);
+        // Row 4 is the first list row (header), row 5 the first file.
+        click(&mut app, 5, 6);
         assert_eq!(app.status_pane.selected(), 2);
         // Clicking a section header must not select it.
-        click(&mut app, 5, 6);
+        click(&mut app, 5, 4);
         assert_eq!(app.status_pane.selected(), 2);
         // Footer hint "a all" stages everything.
         let (rect, _) = *app.hits.iter().find(|(_, h)| matches!(h, Hit::Key(KeyCode::Char('a'), _))).unwrap();
@@ -548,7 +575,7 @@ mod flows {
         // Wheel over the list moves the selection.
         app.run_action("tool.open:status");
         term.draw(|f| super::ui::draw(f, &mut app)).unwrap();
-        app.on_mouse(MouseEvent { kind: MouseEventKind::ScrollDown, column: 5, row: 8, modifiers: KeyModifiers::NONE });
+        app.on_mouse(MouseEvent { kind: MouseEventKind::ScrollDown, column: 5, row: 6, modifiers: KeyModifiers::NONE });
         assert_eq!(app.status_pane.selected(), 3);
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -590,7 +617,8 @@ mod flows {
         app.toast(Level::Error, "push failed");
         assert_eq!(app.notes.unread, 1);
         term.draw(|f| super::ui::draw(f, &mut app)).unwrap();
-        assert!(screen(&term).contains("● 1"));
+        let bell = format!("{} 1", super::theme::icon("\u{f0f3}", "●", "!"));
+        assert!(screen(&term).contains(&bell));
         key(&mut app, 'N');
         assert_eq!(app.notes.unread, 0);
         term.draw(|f| super::ui::draw(f, &mut app)).unwrap();
@@ -920,16 +948,16 @@ mod flows {
         };
         // Pinned tools only, with icons and keys; `/ more` at the right.
         let screen = draw(&mut term, &mut app);
-        assert!(screen[2].starts_with("   g ± Git 1    d ⌂ Devices    r ▶ Run    p ⇌ Ports    k ◫ Docker   ") && screen[2].ends_with("/ more"), "{}", screen[2]);
-        assert!(screen[3].contains("━━━━━━━━━━"), "{}", screen[3]);
+        assert!(screen[0].starts_with(" ◆ devcmd    g ± Git 1    d ⌂ Devices    r ▶ Run    p ⇌ Ports    k ◫ Docker   ") && screen[0].ends_with("/ more"), "{}", screen[0]);
+        assert!(screen[1].contains("━━━━━━━━━━"), "{}", screen[1]);
         // A tool that is not pinned opens in the temporary slot, which the next one replaces.
         app.run_action("tool.open:sync");
         assert_eq!(app.tab, Tab::Sync);
         let screen = draw(&mut term, &mut app);
-        assert!(screen[2].contains("k ◫ Docker  │  v ⇅ Sync"), "{}", screen[2]);
+        assert!(screen[0].contains("k ◫ Docker  │  v ⇅ Sync"), "{}", screen[0]);
         app.run_action("tool.open:security");
         let screen = draw(&mut term, &mut app);
-        assert!(screen[2].contains("│  s ⚷ Security") && !screen[2].contains("Sync"), "{}", screen[2]);
+        assert!(screen[0].contains("│  s ⚷ Security") && !screen[0].contains("Sync"), "{}", screen[0]);
         // [ / ] cycle through the toolbar.
         press(&mut app, KeyCode::Char(']'));
         assert_eq!(app.tab, Tab::Status);
@@ -1051,15 +1079,15 @@ mod flows {
             term.draw(|f| super::ui::draw(f, app)).unwrap();
             (rows(&term), term.backend().buffer().clone())
         };
-        // Compact, ascii, plain status line: toolbar right below the title bar, no icons, no pills.
+        // Compact, ascii, plain status line: the toolbar next to the name, no icons, no pills, no gaps.
         let (screen, _) = render(&mut app, crate::config::TuiConfig { density: "compact".into(), icons: "ascii".into(), statusline: "plain".into(), ..Default::default() });
-        assert!(screen[0].starts_with(" devcmd  devcmd-styles"), "{}", screen[0]);
-        assert!(screen[1].starts_with("  g Git 1  d Devices  r Run"), "{}", screen[1]);
-        assert!(screen[3].starts_with("╭"), "{}", screen[3]);
+        assert!(screen[0].starts_with(" devcmd   g Git 1  d Devices  r Run"), "{}", screen[0]);
+        assert!(screen[2].starts_with("╭"), "{}", screen[2]);
+        assert!(screen[28].contains(" NORMAL ") && screen[28].contains("devcmd-styles") && screen[28].contains(" @main"), "{}", screen[28]);
         // Powerline with Nerd Font glyphs; no borders.
         let (screen, buf) = render(&mut app, crate::config::TuiConfig { statusline: "powerline".into(), icons: "nerd".into(), border: "none".into(), ..Default::default() });
-        assert!(screen[0].contains('\u{e0b0}') && screen[0].contains('\u{e0a0}'), "{}", screen[0]);
-        assert!(!screen.join("").contains('╭') && screen[5].contains("Files"), "{}", screen[5]);
+        assert!(screen[0].contains('\u{e0b0}') && screen[28].contains('\u{e0b0}') && screen[28].contains('\u{e0a0}'), "{}", screen[28]);
+        assert!(!screen.join("").contains('╭') && screen[3].contains("Files"), "{}", screen[3]);
         // The arrow after the logo takes the next segment's colour as background.
         let arrow = (0..120).find(|x| buf[(*x, 0)].symbol() == "\u{e0b0}").unwrap();
         assert_eq!(buf[(arrow, 0)].fg, super::theme::ACCENT);
@@ -1069,7 +1097,8 @@ mod flows {
         let (_, buf) = render(&mut app, crate::config::TuiConfig { theme: "gruvbox-light".into(), transparent: Some(false), colors, ..Default::default() });
         assert_eq!(buf[(2, 0)].bg, Color::Rgb(255, 136, 0));
         assert_eq!(buf[(60, 20)].bg, Color::Rgb(0xfb, 0xf1, 0xc7));
-        assert_eq!(buf[(0, 29)].bg, Color::Rgb(0xf2, 0xe5, 0xbc));
+        assert_eq!(buf[(0, 28)].bg, Color::Rgb(255, 136, 0), "the mode segment");
+        assert_eq!(buf[(70, 28)].bg, Color::Rgb(0xf2, 0xe5, 0xbc), "the status bar");
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -1080,6 +1109,89 @@ mod flows {
 
     fn user(app: &mut App, code: KeyCode) {
         app.on_user_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    /// The shared layout: breakpoints (side by side, tabs, keys column),
+    /// window keys (size, maximise, zen, focus) and every tool at three sizes.
+    #[test]
+    fn layout_adapts() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let (base, mut app) = tui_app("layout");
+        let ctrl_w = |app: &mut App, c: char| {
+            app.on_user_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+            app.on_user_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        };
+        let draw = |app: &mut App, w: u16, h: u16| {
+            let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+            term.draw(|f| super::ui::draw(f, app)).unwrap();
+            rows(&term).join("\n")
+        };
+        app.run_action("tool.open:run");
+        // Wide: list and detail side by side; very wide: the keys column too.
+        let s = draw(&mut app, 120, 40);
+        assert!(s.contains("Runs") && !s.contains(" list   detail ") && !s.contains("Keys"), "{s}");
+        let s = draw(&mut app, 200, 50);
+        assert!(s.contains("Keys") && s.contains("build") && s.contains("maximise pane"), "{s}");
+        // Narrow and low: one pane and the strip; tab shows the other.
+        let s = draw(&mut app, 80, 24);
+        assert!(s.contains(" list   detail ") && s.contains("No runs yet"), "{s}");
+        user(&mut app, KeyCode::Tab);
+        let s = draw(&mut app, 80, 24);
+        assert!(!s.contains("No runs yet"), "{s}");
+        user(&mut app, KeyCode::Tab);
+        // <C-w>> grows the focused list; <C-w>= resets.
+        draw(&mut app, 120, 40);
+        ctrl_w(&mut app, '>');
+        assert_eq!(app.layout.prefs("run").ratio, Some(41));
+        ctrl_w(&mut app, '=');
+        assert_eq!(app.layout.prefs("run").ratio, None);
+        // <C-w>o: only the focused pane, the statusline says so.
+        ctrl_w(&mut app, 'o');
+        let s = draw(&mut app, 120, 40);
+        assert!(app.layout.prefs("run").maximized && s.contains("RUN ⤢"), "{s}");
+        ctrl_w(&mut app, 'o');
+        // <C-w>l / <C-w>h move the focus; <C-w>z hides the bars.
+        ctrl_w(&mut app, 'l');
+        assert_eq!(app.focus, Focus::Detail);
+        ctrl_w(&mut app, 'h');
+        assert_eq!(app.focus, Focus::List);
+        ctrl_w(&mut app, 'z');
+        let s = draw(&mut app, 120, 40);
+        assert!(!s.contains("NORMAL") && !s.contains("/ more"), "{s}");
+        ctrl_w(&mut app, 'z');
+        assert!(draw(&mut app, 120, 40).contains("NORMAL"));
+        // Git: <C-w>j cycles the panels.
+        app.run_action("tool.open:status");
+        draw(&mut app, 140, 40);
+        ctrl_w(&mut app, 'j');
+        assert_eq!(app.tab, Tab::Branches);
+        // Options: no keys column, a fixed list share for Run.
+        let mut layout = std::collections::BTreeMap::new();
+        layout.insert("aside".to_string(), toml::Value::Boolean(false));
+        layout.insert("tools".to_string(), toml::Value::Table(toml::toml! { [run] ratio = 30 }));
+        app.cfg.tui.layout = layout;
+        app.apply_tui_config();
+        app.run_action("tool.open:run");
+        assert!(!draw(&mut app, 200, 50).contains("Keys"));
+        // Every tool, every size, every arrangement: no panics, the bars stay.
+        let tools: Vec<&str> = super::tools::TOOLS.iter().filter(|t| t.tab().is_some()).map(|t| t.id).collect();
+        for maximized in [false, true] {
+            for id in &tools {
+                app.run_action(&format!("tool.open:{id}"));
+                if maximized {
+                    ctrl_w(&mut app, 'o');
+                }
+                for (w, h) in [(80, 24), (120, 40), (200, 50), (40, 12)] {
+                    let s = draw(&mut app, w, h);
+                    assert!(w < 60 || s.contains("NORMAL") || app.tab == Tab::Start, "{id} {w}x{h}: {s}");
+                }
+                if maximized {
+                    ctrl_w(&mut app, '=');
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// The Git tool: panels, switching (keys, leader, mouse) and the everyday
@@ -1108,7 +1220,7 @@ mod flows {
 
         // Five panels and the main pane.
         let screen = screen_text(&mut term, &mut app);
-        for t in ["1  Files · main", "2  Branches · 1 local · 1 remote", "3  Commits · main", "4  Stash", "5  Worktrees"] {
+        for t in ["1  Files ", " main · 0 files · 0 staged ", "2  Branches ", " 1 local · 1 remote ", "3  Commits ", "4  Stash", "5  Worktrees"] {
             assert!(screen.contains(t), "{t}: {screen}");
         }
         // Switching through the keymap: <Tab>, numbers, 0 = main pane, esc back.

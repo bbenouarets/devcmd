@@ -160,6 +160,8 @@ pub enum Hit {
     Editor,
     /// A row of the start screen.
     Start(usize),
+    /// The list (false) or detail (true) in the pane strip of narrow terminals.
+    Pane(bool),
 }
 
 #[derive(Debug, Default)]
@@ -627,6 +629,8 @@ pub struct App {
     git_gen: u64,
     git_applied: [u64; 5],
     git_running: usize,
+    /// Window layout: options, per-tool sizes, zen (layout.rs).
+    pub layout: super::layout::State,
 }
 
 impl App {
@@ -765,6 +769,7 @@ impl App {
             git_gen: 0,
             git_applied: [0; 5],
             git_running: 0,
+            layout: Default::default(),
         };
         app.apply_tui_config();
         app.refresh_all();
@@ -1747,6 +1752,30 @@ impl App {
             out.push(t);
         }
         out
+    }
+
+    /// A window key (`<C-w>…`, layout.rs): focus, size, maximise, zen.
+    pub(super) fn window(&mut self, w: super::layout::Win) {
+        use super::layout::Win;
+        let git = gitview::is_panel(self.tab);
+        let stacked = super::layout::last_mode() == Some(super::layout::Mode::Stacked);
+        match w {
+            Win::Left => self.focus = Focus::List,
+            Win::Right => self.focus = Focus::Detail,
+            Win::Next => self.focus = if self.focus == Focus::List { Focus::Detail } else { Focus::List },
+            Win::Down | Win::Up if git && self.focus == Focus::List => gitview::cycle(self, if w == Win::Down { 1 } else { -1 }),
+            Win::Down if stacked => self.focus = Focus::Detail,
+            Win::Up if stacked => self.focus = Focus::List,
+            Win::Down | Win::Up => {}
+            _ => {
+                let tool = self.tab.tool().id;
+                let Some(default) = super::layout::last_split().or((w == Win::Zen).then_some(50)) else {
+                    return self.toast(Level::Info, format!("{} has one pane", self.tab.title()));
+                };
+                let msg = super::layout::resize(&mut self.layout, tool, default, self.focus == Focus::Detail, w);
+                self.toast(Level::Info, msg);
+            }
+        }
     }
 
     pub(super) fn set_tab(&mut self, tab: Tab) {
@@ -3255,6 +3284,7 @@ impl App {
                         }
                     }
                     Hit::Detail => self.focus = Focus::Detail,
+                    Hit::Pane(detail) => self.focus = if detail { Focus::Detail } else { Focus::List },
                     Hit::Start(i) => start::click(self, i, double),
                     Hit::List(id) => {
                         // Another panel of the Git tool: focus it first.

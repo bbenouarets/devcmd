@@ -113,6 +113,9 @@ impl super::app::App {
         }
         self.timeoutlen = std::time::Duration::from_millis(tui.timeoutlen.unwrap_or(1000));
         self.whichkey_delay = std::time::Duration::from_millis(tui.whichkey_delay.unwrap_or(300));
+        let (opts, w) = super::layout::Opts::parse(&super::layout::flatten_toml(&tui.layout));
+        warnings.extend(w);
+        self.layout.opts = opts;
         warnings.extend(self.rebuild_keymaps());
         if !warnings.is_empty() {
             self.toast(super::app::Level::Error, warnings.join(" · "));
