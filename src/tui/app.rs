@@ -33,6 +33,19 @@ mod projectactions;
 pub(super) mod schedules;
 #[path = "storage.rs"]
 pub(super) mod storage;
+// Tools with their own `tools::View` (registered in tools.rs).
+#[path = "backups.rs"]
+pub(super) mod backups;
+#[path = "commands.rs"]
+pub(super) mod commands;
+#[path = "dotfiles.rs"]
+pub(super) mod dotfiles;
+#[path = "form.rs"]
+pub(super) mod form;
+#[path = "panels.rs"]
+pub(super) mod panels;
+#[path = "t3.rs"]
+pub(super) mod t3;
 use extras::{ExtraConfirm, ExtraJob, ExtraPick};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +64,12 @@ pub enum Tab {
     Monitor,
     Security,
     Repos,
+    Dotfiles,
+    T3,
+    Backups,
+    Cache,
+    Updates,
+    Commands,
 }
 
 /// The views of the TUI; title, key, icon and the rest are registered in
@@ -195,6 +214,9 @@ impl ServerEntry {
     }
 }
 
+/// What a registered tool does with a prompt's text or a picked value.
+pub type WithText = Box<dyn FnOnce(&mut App, String)>;
+
 pub enum InputAction {
     NewBranch,
     BranchAt(String),
@@ -208,6 +230,8 @@ pub enum InputAction {
     SendFiles { to: String },
     CleanPath,
     GitX(super::gitx::Ask),
+    /// A registered tool's own prompt.
+    Tool(WithText),
 }
 
 pub enum ConfirmAction {
@@ -231,6 +255,8 @@ pub enum ConfirmAction {
     /// Storage view, scheduled jobs and mirrors (extras.rs).
     Extra(ExtraConfirm),
     GitX(super::gitx::Act),
+    /// A registered tool's own confirmation.
+    Tool(Box<dyn FnOnce(&mut App)>),
 }
 
 pub enum Modal {
@@ -270,6 +296,8 @@ pub enum PickAction {
     Browse { slug: String, device: String, path: String },
     /// Storage device, project actions, dev server (extras.rs).
     Extra(ExtraPick),
+    /// A registered tool's own choice (gets the item's value).
+    Tool(WithText),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -316,6 +344,8 @@ pub enum JobResult {
     Extra(ExtraJob),
     /// Background results of the git overlays.
     GitX(super::gitx::Loaded),
+    /// A registered tool's background result.
+    Tool(Box<dyn FnOnce(&mut App) + Send>),
 }
 
 pub struct Hint {
@@ -327,6 +357,47 @@ pub struct Hint {
 
 pub(super) const fn hint(key: &'static str, label: &'static str, code: KeyCode) -> Hint {
     Hint { key, label, code, mods: KeyModifiers::NONE }
+}
+
+/// Reason, devices and the word diff of a vault conflict (Sync tab, Dotfiles tool).
+pub(super) fn conflict_lines(v: &VaultConfig, c: &Conflict) -> Vec<Line<'static>> {
+    let current = v.path.join(&c.path);
+    let current = if current.exists() { current } else { c.record_dir.join("current") };
+    let other = c.record_dir.join("other");
+    let (date, time) = util::local_datetime(c.created);
+    let mut lines = vec![
+        Line::from(vec![Span::styled("reason   ", theme::subtle()), Span::styled(c.reason.clone(), theme::bold(theme::PEACH))]),
+        Line::from(vec![Span::styled("when     ", theme::subtle()), Span::styled(format!("{date} {time}"), theme::text())]),
+        Line::from(vec![
+            Span::styled("current  ", theme::subtle()),
+            Span::styled(format!("─ {}", c.current_device), theme::bold(theme::RED)),
+            Span::styled("  (in the vault now)", theme::subtle()),
+        ]),
+        Line::from(vec![Span::styled("other    ", theme::subtle()), Span::styled(format!("+ {}", c.other_device), theme::bold(theme::GREEN))]),
+        Line::raw(""),
+    ];
+    let text = |p: &Path| std::fs::read(p).map(|b| !b.contains(&0) && std::str::from_utf8(&b).is_ok()).unwrap_or(false);
+    if text(&current) && text(&other) {
+        let out = std::process::Command::new("git")
+            .args(["diff", "--no-index", "--no-color", "--no-ext-diff", "--word-diff=plain"])
+            .arg("--")
+            .arg(&current)
+            .arg(&other)
+            .output();
+        match out {
+            Ok(o) => {
+                let body = String::from_utf8_lossy(&o.stdout);
+                let body: Vec<&str> = body.lines().skip_while(|l| !l.starts_with("@@")).collect();
+                lines.extend(highlight::word_diff(&body.join("\n")));
+            }
+            Err(e) => lines.push(Line::styled(e.to_string(), theme::bold(theme::RED))),
+        }
+    } else {
+        let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+        lines.push(Line::styled(format!("Binary file – current {} bytes, other {} bytes", size(&current), size(&other)), theme::text()));
+        lines.push(Line::styled("Choose a version or keep both.", theme::subtle()));
+    }
+    lines
 }
 
 /// A hint for a key with ctrl (`^f`).
@@ -415,6 +486,14 @@ pub struct App {
     pub storage: storage::StorageView,
     /// Sync tab: scheduled jobs and mirrors (`v`).
     pub scheduled: schedules::JobsView,
+    /// Tools with their own views: Dotfiles, T3 Code, Backups, Build cache,
+    /// Updates, Commands; `form` is the command form over any of them.
+    pub dotfiles: dotfiles::DotState,
+    pub t3: t3::T3State,
+    pub backups: backups::BackupsState,
+    pub panels: panels::PanelsState,
+    pub commands: commands::CommandsState,
+    pub form: Option<Box<form::Form>>,
     /// The next load shows the spinner (user asked for it).
     dev_forced: bool,
 
@@ -531,6 +610,12 @@ impl App {
             repo_list: Default::default(),
             storage: Default::default(),
             scheduled: Default::default(),
+            dotfiles: Default::default(),
+            t3: Default::default(),
+            backups: Default::default(),
+            panels: Default::default(),
+            commands: Default::default(),
+            form: None,
             dev_forced: false,
             modal: None,
             palette: None,
@@ -642,42 +727,7 @@ impl App {
         if self.detail.key == c.id && !force {
             return;
         }
-        let current = v.path.join(&c.path);
-        let current = if current.exists() { current } else { c.record_dir.join("current") };
-        let other = c.record_dir.join("other");
-        let (date, time) = util::local_datetime(c.created);
-        let mut lines = vec![
-            Line::from(vec![Span::styled("reason   ", theme::subtle()), Span::styled(c.reason.clone(), theme::bold(theme::PEACH))]),
-            Line::from(vec![Span::styled("when     ", theme::subtle()), Span::styled(format!("{date} {time}"), theme::text())]),
-            Line::from(vec![
-                Span::styled("current  ", theme::subtle()),
-                Span::styled(format!("─ {}", c.current_device), theme::bold(theme::RED)),
-                Span::styled("  (in the vault now)", theme::subtle()),
-            ]),
-            Line::from(vec![Span::styled("other    ", theme::subtle()), Span::styled(format!("+ {}", c.other_device), theme::bold(theme::GREEN))]),
-            Line::raw(""),
-        ];
-        let text = |p: &Path| std::fs::read(p).map(|b| !b.contains(&0) && std::str::from_utf8(&b).is_ok()).unwrap_or(false);
-        if text(&current) && text(&other) {
-            let out = std::process::Command::new("git")
-                .args(["diff", "--no-index", "--no-color", "--no-ext-diff", "--word-diff=plain"])
-                .arg("--")
-                .arg(&current)
-                .arg(&other)
-                .output();
-            match out {
-                Ok(o) => {
-                    let body = String::from_utf8_lossy(&o.stdout);
-                    let body: Vec<&str> = body.lines().skip_while(|l| !l.starts_with("@@")).collect();
-                    lines.extend(highlight::word_diff(&body.join("\n")));
-                }
-                Err(e) => lines.push(Line::styled(e.to_string(), theme::bold(theme::RED))),
-            }
-        } else {
-            let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-            lines.push(Line::styled(format!("Binary file – current {} bytes, other {} bytes", size(&current), size(&other)), theme::text()));
-            lines.push(Line::styled("Choose a version or keep both.", theme::subtle()));
-        }
+        let lines = conflict_lines(&v, &c);
         let scroll = if self.detail.key == c.id { self.detail.scroll } else { 0 };
         self.detail = Detail { key: c.id.clone(), title: format!("{} · {}", c.path, v.name), lines, scroll, height: self.detail.height, wrap: true, rows: 0, stats: None };
     }
@@ -1274,6 +1324,7 @@ impl App {
                     Err(e) => self.toast(Level::Error, e),
                 },
                 JobResult::GitX(l) => super::gitx::on_loaded(self, l),
+                JobResult::Tool(f) => f(self),
                 JobResult::DevDone(msg, tab) => {
                     self.toast(Level::Success, msg);
                     self.dev_forced = true;
@@ -1373,6 +1424,9 @@ impl App {
         if typing {
             return self.on_key(key);
         }
+        if self.tool_capture(key) {
+            return;
+        }
         match self.keymap.translate(key) {
             super::keys::Bound::Key(k) => self.on_key(k),
             super::keys::Bound::Tool(t) => self.open_tool(t),
@@ -1408,7 +1462,7 @@ impl App {
         if self.gx.view.is_some() {
             return super::gitx::on_key(self, key);
         }
-        if self.extra_key_first(key) {
+        if self.extra_key_first(key) || self.tool_capture(key) {
             return;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -1449,6 +1503,7 @@ impl App {
             Tab::Monitor => self.monitor_key(key),
             Tab::Security => self.security_key(key),
             Tab::Repos => self.repos_key(key),
+            _ => {}
         }
     }
 
@@ -2273,6 +2328,7 @@ impl App {
         match action {
             PickAction::Run(kind) => self.start_run(kind, &value),
             PickAction::Extra(a) => self.extra_pick(a, value),
+            PickAction::Tool(f) => f(self, value),
             PickAction::LogDevice => {
                 let (slug, device) = if value.is_empty() { (None, self.cfg.device_name()) } else { (Some(value.clone()), self.cfg.peer(&value).map(|p| p.name.clone()).unwrap_or(value)) };
                 let cfg = self.cfg.clone();
@@ -2848,6 +2904,7 @@ impl App {
         let repo = self.repo.clone();
         match action {
             InputAction::GitX(a) => super::gitx::on_input(self, a, value),
+            InputAction::Tool(f) => f(self, value),
             InputAction::SendFiles { .. } | InputAction::CleanPath if value.is_empty() => {}
             InputAction::SendFiles { to } => {
                 let paths: Vec<String> = shell_words(&value).into_iter().map(|p| util::expand_tilde(&p)).collect();
@@ -2971,6 +3028,9 @@ impl App {
     }
 
     fn run_confirm(&mut self, action: ConfirmAction) {
+        if let ConfirmAction::Tool(f) = action {
+            return f(self);
+        }
         if let ConfirmAction::Extra(a) = action {
             return self.extra_confirm(a);
         }
@@ -3078,7 +3138,7 @@ impl App {
                 let res = git::run_verbose(&repo, &["revert", "--no-edit", &h]);
                 self.report(res, &format!("Reverted {h}"));
             }
-            ConfirmAction::GitInit | ConfirmAction::TakeOther(_) | ConfirmAction::Unpair { .. } | ConfirmAction::RemoveContainer(_) | ConfirmAction::ComposeDown(_) | ConfirmAction::CleanDelete(_) | ConfirmAction::Extra(_) | ConfirmAction::GitX(_) => unreachable!(),
+            ConfirmAction::GitInit | ConfirmAction::TakeOther(_) | ConfirmAction::Unpair { .. } | ConfirmAction::RemoveContainer(_) | ConfirmAction::ComposeDown(_) | ConfirmAction::CleanDelete(_) | ConfirmAction::Extra(_) | ConfirmAction::GitX(_) | ConfirmAction::Tool(_) => unreachable!(),
         }
     }
 

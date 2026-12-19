@@ -66,7 +66,9 @@ Every view of the TUI is a tool in `src/tui/tools.rs` (`TOOLS`): id (for `[tui] 
    - `key(app, key)` – the keys left after the global ones (`j`/`k`/`g`/`G` move the tool's `pane`);
    - `hints(app)` – footer hints; the palette offers them as actions automatically;
    - `open(app)` – load data when the tool becomes active; `detail(app, force)` – reload the right pane;
-3. one `Tool { … kind: Kind::View(Tab::…, View { draw, key, hints, open, detail, pane: Some(|a| &mut a.….pane), refresh: None }) }` entry in `TOOLS`.
+3. one `Tool { … kind: Kind::View(Tab::…, View { draw, key, hints, open, detail, pane: Some(|a| &mut a.….pane), refresh: None, capture: None }) }` entry in `TOOLS` (`capture`: keys before the global ones, for typing modes or an editor).
+
+Modules declared inside `app.rs` (`#[path = "…"] mod …`) may use its helpers: `ask_yes`, `ask_text`, `ask_pick` (dialogs with a closure), `devcmd_bg` (a devcmd command in the background), `run_devcmd` (a Run entry with live output, or the terminal) and `open_form(Form::new(&["t3", "move"]).map(|f| f.set("to", dev)))` – the command form built from clap's command tree.
 
 Pickers that open over the current view (like *Themes*) use `Kind::Overlay(open_fn)` and need no `Tab`. Tools without a key are reached through `/`, the palette or `[tui.keys] <id> = "…"`. `tools::tests::registry_is_consistent` checks ids, keys and icon widths; add a render test with `ratatui::backend::TestBackend` next to the others in `src/tui/mod.rs`.
 

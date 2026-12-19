@@ -28,6 +28,16 @@ The first device that adds something keeps the dotfiles; the others find it and 
 
 Paths are files or folders inside the home directory (`~/.gitconfig`, `~/.config/nvim/`). A folder brings everything in it, also files added later – but no `.git` folders, caches, `node_modules`, swap files or files over 1 MB, and at most 1000 files.
 
+## In the TUI
+
+The **Dotfiles** tool (`/` → *Dotfiles*) shows who keeps the dotfiles, the last sync and sharing, then every synced file with its versions – `[os.linux]` is the one this device uses, `+2` means more versions in the store – and its state (synced, changed here, incoming, conflict), and the paths inside synced folders that are refused, with the reason.
+
+- `e` (or `⏎`) opens the file in the built-in editor; `ctrl+s` writes it to the home directory (atomically, with the never-synced rules), the dotfiles service sends it with its next round – `s` syncs right away.
+- `E` edits a version in the store instead (`##os.…`, `##host.…` or the plain one); devices that use it get it with the next round.
+- `v` keeps the file here as the version for this operating system or for this device (`dotfiles add --os` / `--host`).
+- `a` syncs another path, `D` stops syncing one – checked by the same rules as the commands.
+- Conflicts show the word diff of both versions: `c` keep the synced one, `o` take the other one (on a first sync: your local file), `b` keep both.
+
 ## Taking part on another device
 
 Every device that takes part shares one set of dotfiles. When a device joins:

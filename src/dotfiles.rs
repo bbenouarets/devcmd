@@ -1017,11 +1017,173 @@ fn resolve(id: Option<&str>, choice: Option<conflicts::Choice>) -> Result<()> {
 }
 
 fn share_line(cfg: &Config) -> String {
-    match cfg.share(ShareKind::Dotfiles) {
-        (false, _) => format!("{YELLOW}not shared{RESET} – devcmd allow dotfiles (on every device that takes part)"),
-        (true, d) if d.is_empty() => "shared with all paired devices".into(),
-        (true, d) => format!("shared with {}", d.iter().map(|id| cfg.peers.iter().find(|p| p.id == *id).map(|p| p.name.clone()).unwrap_or_else(|| id.clone())).collect::<Vec<_>>().join(", ")),
+    match share_state(cfg) {
+        (false, s) => format!("{YELLOW}{s}{RESET}"),
+        (true, s) => s,
     }
+}
+
+/// Whether dotfiles are shared at all, and with whom (plain text).
+pub fn share_state(cfg: &Config) -> (bool, String) {
+    match cfg.share(ShareKind::Dotfiles) {
+        (false, _) => (false, "not shared – devcmd allow dotfiles (on every device that takes part)".into()),
+        (true, d) if d.is_empty() => (true, "shared with all paired devices".into()),
+        (true, d) => (true, format!("shared with {}", d.iter().map(|id| cfg.peers.iter().find(|p| p.id == *id).map(|p| p.name.clone()).unwrap_or_else(|| id.clone())).collect::<Vec<_>>().join(", "))),
+    }
+}
+
+// ---------------------------------------------------------------- overview (list, TUI)
+
+/// The state of one synced file on this device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileState {
+    /// Differs on two devices and waits for a decision.
+    Conflict,
+    Synced,
+    /// Changed here, goes out with the next round.
+    ChangedHere,
+    /// A newer version from another device, applied with the next round.
+    Incoming,
+    /// Neither here nor in the store.
+    Missing,
+    /// Here, not in the store yet.
+    NotInStore,
+}
+
+impl FileState {
+    pub fn label(self) -> &'static str {
+        match self {
+            FileState::Conflict => "conflict – devcmd dotfiles resolve",
+            FileState::Synced => "✓ synced",
+            FileState::ChangedHere => "changed here – sent with the next sync",
+            FileState::Incoming => "newer version from another device – applied with the next sync",
+            FileState::Missing => "missing",
+            FileState::NotInStore => "not in the store yet",
+        }
+    }
+}
+
+/// One synced file: the store file this device uses and every version kept.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileStatus {
+    /// The manifest entry it belongs to (`.config/nvim/` or `.zshrc`).
+    pub entry: String,
+    /// Below home.
+    pub rel: String,
+    /// The store file used here (`home/.zshenv##os.linux`).
+    pub srel: String,
+    /// Versions in the store (`None`: the plain one), the one used here included.
+    pub variants: Vec<Option<String>>,
+    pub state: FileState,
+}
+
+impl FileStatus {
+    /// The version this device uses (`None`: the plain one).
+    pub fn active(&self) -> Option<String> {
+        parse_store_rel(&self.srel).and_then(|(_, v)| v)
+    }
+}
+
+/// What `devcmd dotfiles list` shows, as data.
+#[derive(Debug, Default)]
+pub struct Overview {
+    /// This device takes part (`[dotfiles] remote`).
+    pub set_up: bool,
+    /// The device that keeps the store ("this device" when it is this one).
+    pub host: String,
+    pub last_sync: Option<u64>,
+    pub last_error: Option<String>,
+    pub shared: bool,
+    pub sharing: String,
+    pub entries: Vec<String>,
+    pub files: Vec<FileStatus>,
+    /// Refused paths inside synced folders, with the reason.
+    pub skipped: Vec<(String, String)>,
+    pub conflicts: Vec<conflicts::Conflict>,
+    /// os/host as variants see this device.
+    pub os: String,
+    pub hostname: String,
+}
+
+/// The dotfiles of this device (`list`, the TUI's Dotfiles tool).
+pub fn overview(cfg: &Config) -> Result<Overview> {
+    let ctx = Ctx::new(cfg)?;
+    Ok(overview_in(cfg, &ctx))
+}
+
+pub fn overview_in(cfg: &Config, ctx: &Ctx) -> Overview {
+    let (shared, sharing) = share_state(cfg);
+    let mut o = Overview { shared, sharing, os: ctx.dev.os.clone(), hostname: ctx.dev.host.clone(), ..Default::default() };
+    let Some(v) = ctx.vault.clone().or_else(|| vault(cfg)) else { return o };
+    o.set_up = true;
+    o.host = host_of(cfg, &v.remote).map(|p| p.name).unwrap_or_else(|| "this device".into());
+    let sst = sync::load_state(&ctx.store);
+    o.last_sync = sst.last_sync;
+    o.last_error = sst.last_error;
+    let st = load_state(&ctx.store);
+    o.entries = read_manifest(&ctx.store);
+    let here = home_files(&ctx.home, &o.entries, &mut o.skipped);
+    let store = store_files(&ctx.store, &ctx.dev);
+    let open = open_conflicts(&ctx.store);
+    let all = store_files_all(&ctx.store);
+    for e in &o.entries {
+        let mut rels: BTreeSet<&String> = here.keys().chain(store.keys()).filter(|r| covered(std::slice::from_ref(e), r)).collect();
+        if !e.ends_with('/') {
+            rels.insert(e);
+        }
+        for rel in rels {
+            let srel = store.get(rel).cloned().unwrap_or_else(|| store_rel(rel, None));
+            let local = here.get(rel).and_then(|p| fs::read(p).ok()).map(|d| blob_id(&d));
+            let synced = fs::read(ctx.store.join(&srel)).ok().map(|d| blob_id(&d));
+            let state = if open.contains(&srel) {
+                FileState::Conflict
+            } else {
+                match (&local, &synced) {
+                    (Some(l), Some(s)) if l == s => FileState::Synced,
+                    (Some(l), _) if Some(l) != st.base.get(rel) => FileState::ChangedHere,
+                    (_, Some(_)) => FileState::Incoming,
+                    (None, None) => FileState::Missing,
+                    (Some(_), None) => FileState::NotInStore,
+                }
+            };
+            let variants = all.iter().filter_map(|s| parse_store_rel(s)).filter(|(r, _)| r == rel).map(|(_, v)| v).collect();
+            o.files.push(FileStatus { entry: e.clone(), rel: rel.clone(), srel, variants, state });
+        }
+    }
+    o.conflicts = conflicts::list(&ctx.store);
+    o
+}
+
+/// Where an edit of `~/rel` lands (through a symlink inside home); refuses
+/// never-synced paths and links out of home.
+pub fn home_path(home: &Path, rel: &str) -> Result<PathBuf> {
+    target(home, rel)
+}
+
+/// Writes `~/rel` (the TUI editor): atomically, keeping its permissions; the
+/// next round sends it. Refuses never-synced paths and private keys.
+pub fn write_home(home: &Path, rel: &str, data: &[u8]) -> Result<()> {
+    let p = target(home, rel)?;
+    if private_key(data) {
+        bail!("it contains a private key – it is never synced");
+    }
+    write_atomic(&p, data, mode_of(&p))
+}
+
+/// Writes a version of `rel` into the store (`variant`: `os.linux`,
+/// `host.<device>`; `None`: the plain one). The next round commits it and
+/// brings it into home on the devices that use it.
+pub fn write_store(ctx: &Ctx, rel: &str, variant: Option<&str>, data: &[u8]) -> Result<()> {
+    if let Some(why) = denied(rel) {
+        bail!("{why}");
+    }
+    if private_key(data) {
+        bail!("it contains a private key – it is never synced");
+    }
+    let _lock = sync::Lock::named(&ctx.store, LOCK, Duration::from_secs(30))?;
+    let srel = store_rel(rel, variant);
+    let mode = mode_of(&ctx.store.join(&srel)).or_else(|| mode_of(&ctx.home.join(rel)));
+    put(&ctx.store, &srel, data, mode)
 }
 
 pub fn run(a: Action) -> Result<()> {
@@ -1090,7 +1252,7 @@ pub fn run(a: Action) -> Result<()> {
             print_report(&r);
             ask(&r)?;
         }
-        Action::List => list(&cfg, &home)?,
+        Action::List => list(&cfg)?,
         Action::Diff { target } => diff(&cfg, &home, target)?,
         Action::Conflicts => conflicts::cli_list_in(Some(NAME))?,
         Action::Resolve { id, choice } => resolve(id.as_deref(), choice)?,
@@ -1098,64 +1260,43 @@ pub fn run(a: Action) -> Result<()> {
     Ok(())
 }
 
-fn list(cfg: &Config, home: &Path) -> Result<()> {
-    let Some(v) = vault(cfg) else {
+fn list(cfg: &Config) -> Result<()> {
+    let o = overview(cfg)?;
+    if !o.set_up {
         println!("No dotfiles are synced. Start with: devcmd dotfiles add ~/.gitconfig ~/.config/nvim");
         println!("Sharing: {}", share_line(cfg));
         return Ok(());
-    };
-    let ctx = Ctx::new(cfg)?;
-    let st = load_state(&ctx.store);
-    let sst = sync::load_state(&ctx.store);
-    let host = host_of(cfg, &v.remote).map(|p| p.name).unwrap_or_else(|| "this device".into());
-    let last = sst.last_sync.map(|t| {
+    }
+    let last = o.last_sync.map(|t| {
         let (d, h) = util::local_datetime(t);
         format!("{d} {h}")
     });
-    println!("\x1b[1mdotfiles\x1b[0m  via {host} · last sync {}", last.unwrap_or_else(|| "never".into()));
+    println!("\x1b[1mdotfiles\x1b[0m  via {} · last sync {}", o.host, last.unwrap_or_else(|| "never".into()));
     println!("Sharing: {}", share_line(cfg));
-    if let Some(e) = sst.last_error {
+    if let Some(e) = &o.last_error {
         println!("\x1b[31merror\x1b[0m   {e}");
     }
-    let entries = read_manifest(&ctx.store);
-    if entries.is_empty() {
+    if o.entries.is_empty() {
         println!("\nNothing is synced yet: devcmd dotfiles add <path>");
     }
-    let mut skipped = Vec::new();
-    let here = home_files(home, &entries, &mut skipped);
-    let store = store_files(&ctx.store, &ctx.dev);
-    let open = open_conflicts(&ctx.store);
-    for e in &entries {
+    for e in &o.entries {
         println!("\n  ~/{e}");
-        let mut rels: BTreeSet<&String> = here.keys().chain(store.keys()).filter(|r| covered(std::slice::from_ref(e), r)).collect();
-        if !e.ends_with('/') {
-            rels.insert(e);
-        }
-        for rel in rels {
-            let srel = store.get(rel).cloned().unwrap_or_else(|| store_rel(rel, None));
-            let local = here.get(rel).and_then(|p| fs::read(p).ok()).map(|d| blob_id(&d));
-            let synced = fs::read(ctx.store.join(&srel)).ok().map(|d| blob_id(&d));
-            let base = st.base.get(rel);
-            let state = if open.contains(&srel) {
-                format!("{YELLOW}conflict{RESET} – devcmd dotfiles resolve")
-            } else {
-                match (&local, &synced) {
-                    (Some(l), Some(s)) if l == s => format!("{GREEN}✓ synced{RESET}"),
-                    (Some(l), _) if Some(l) != base => "changed here – sent with the next sync".into(),
-                    (_, Some(_)) => "newer version from another device – applied with the next sync".into(),
-                    (None, None) => format!("{DIM}missing{RESET}"),
-                    (Some(_), None) => "not in the store yet".into(),
-                }
+        for f in o.files.iter().filter(|f| &f.entry == e) {
+            let state = match f.state {
+                FileState::Conflict => format!("{YELLOW}{}{RESET}", f.state.label()),
+                FileState::Synced => format!("{GREEN}{}{RESET}", f.state.label()),
+                FileState::Missing => format!("{DIM}{}{RESET}", f.state.label()),
+                s => s.label().to_string(),
             };
-            let variant = parse_store_rel(&srel).and_then(|(_, v)| v).map(|v| format!(" {DIM}[{v}]{RESET}")).unwrap_or_default();
-            let name = if e.ends_with('/') { rel.strip_prefix(e.as_str()).unwrap_or(rel) } else { rel.as_str() };
+            let variant = f.active().map(|v| format!(" {DIM}[{v}]{RESET}")).unwrap_or_default();
+            let name = if e.ends_with('/') { f.rel.strip_prefix(e.as_str()).unwrap_or(&f.rel) } else { f.rel.as_str() };
             println!("    {name:<32}{variant} {state}");
         }
     }
-    for (p, why) in skipped {
+    for (p, why) in &o.skipped {
         println!("  {DIM}– ~/{p}: {why}{RESET}");
     }
-    let n = open.len();
+    let n = o.conflicts.len();
     if n > 0 {
         println!("\n{YELLOW}{n} conflict(s){RESET} – devcmd dotfiles resolve");
     }

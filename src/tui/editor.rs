@@ -1,4 +1,5 @@
-//! Minimal text editor widget used for commit messages and prompts.
+//! Minimal text editor widget used for commit messages, prompts and (in code
+//! mode, with line numbers and horizontal scrolling) whole files.
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -17,6 +18,11 @@ pub struct Editor {
     multiline: bool,
     scroll: usize,
     pub placeholder: String,
+    /// A file: line numbers, tabs, horizontal scrolling, no subject-line styling.
+    code: bool,
+    hscroll: usize,
+    /// Rows shown at the last render (page keys).
+    height: usize,
 }
 
 fn byte_idx(s: &str, col: usize) -> usize {
@@ -35,7 +41,17 @@ impl Editor {
         }
         let row = lines.len() - 1;
         let col = char_len(&lines[row]);
-        Self { lines, row, col, multiline, scroll: 0, placeholder: String::new() }
+        Self { lines, row, col, multiline, scroll: 0, placeholder: String::new(), code: false, hscroll: 0, height: 20 }
+    }
+
+    /// A file editor with the cursor at the start.
+    pub fn code(text: &str) -> Self {
+        Self { row: 0, col: 0, code: true, ..Self::new(text, true) }
+    }
+
+    /// Cursor position (row, column), 0-based.
+    pub fn cursor(&self) -> (usize, usize) {
+        (self.row, self.col)
     }
 
     pub fn with_placeholder(mut self, p: &str) -> Self {
@@ -56,7 +72,7 @@ impl Editor {
     }
 
     pub fn set_text(&mut self, text: &str) {
-        *self = Self { placeholder: std::mem::take(&mut self.placeholder), ..Self::new(text, self.multiline) };
+        *self = Self { placeholder: std::mem::take(&mut self.placeholder), code: self.code, ..Self::new(text, self.multiline) };
     }
 
     /// Handles editing keys. Returns `false` for keys the editor does not use.
@@ -133,6 +149,21 @@ impl Editor {
                 self.row += 1;
                 self.col = self.col.min(char_len(&self.lines[self.row]));
             }
+            KeyCode::Tab if self.code => {
+                let b = byte_idx(&self.lines[self.row], self.col);
+                self.lines[self.row].insert(b, '\t');
+                self.col += 1;
+            }
+            KeyCode::PageDown | KeyCode::PageUp if self.code => {
+                let page = self.height.max(2) - 1;
+                self.row = if key.code == KeyCode::PageDown { (self.row + page).min(self.lines.len() - 1) } else { self.row.saturating_sub(page) };
+                self.col = self.col.min(char_len(&self.lines[self.row]));
+            }
+            KeyCode::Home if ctrl && self.code => (self.row, self.col) = (0, 0),
+            KeyCode::End if ctrl && self.code => {
+                self.row = self.lines.len() - 1;
+                self.col = char_len(&self.lines[self.row]);
+            }
             KeyCode::Home => self.col = 0,
             KeyCode::End => self.col = char_len(&self.lines[self.row]),
             _ => return false,
@@ -176,10 +207,54 @@ impl Editor {
     pub fn click(&mut self, area: Rect, x: u16, y: u16) {
         let row = (y.saturating_sub(area.y) as usize + self.scroll).min(self.lines.len() - 1);
         self.row = row;
-        self.col = (x.saturating_sub(area.x) as usize).min(char_len(&self.lines[row]));
+        let gutter = if self.code { self.gutter() } else { 0 };
+        self.col = (x.saturating_sub(area.x + gutter) as usize + self.hscroll).min(char_len(&self.lines[row]));
+    }
+
+    fn gutter(&self) -> u16 {
+        self.lines.len().to_string().len() as u16 + 2
+    }
+
+    /// Code mode: line numbers, tabs shown as `»`, scrolled to keep the cursor visible.
+    fn render_code(&mut self, f: &mut Frame, area: Rect, focused: bool) {
+        let h = area.height.max(1) as usize;
+        self.height = h;
+        if self.row < self.scroll {
+            self.scroll = self.row;
+        } else if self.row >= self.scroll + h {
+            self.scroll = self.row + 1 - h;
+        }
+        let g = self.gutter();
+        let w = area.width.saturating_sub(g).max(1) as usize;
+        if self.col < self.hscroll {
+            self.hscroll = self.col;
+        } else if self.col >= self.hscroll + w {
+            self.hscroll = self.col + 1 - w;
+        }
+        let lines: Vec<Line> = self
+            .lines
+            .iter()
+            .enumerate()
+            .skip(self.scroll)
+            .take(h)
+            .map(|(i, l)| {
+                let shown: String = l.chars().skip(self.hscroll).take(w).map(|c| if c == '\t' { '»' } else { c }).collect();
+                let num = Span::styled(format!("{:>width$} ", i + 1, width = g as usize - 2), if i == self.row { theme::bold(theme::ACCENT) } else { theme::subtle() });
+                Line::from(vec![num, Span::raw(" "), Span::styled(shown, theme::text())])
+            })
+            .collect();
+        f.render_widget(Paragraph::new(lines), area);
+        if focused {
+            let x = area.x + g + (self.col - self.hscroll) as u16;
+            let y = area.y + (self.row - self.scroll) as u16;
+            f.set_cursor_position(Position::new(x.min(area.right().saturating_sub(1)), y));
+        }
     }
 
     pub fn render(&mut self, f: &mut Frame, area: Rect, focused: bool) {
+        if self.code {
+            return self.render_code(f, area, focused);
+        }
         let h = area.height.max(1) as usize;
         if self.row < self.scroll {
             self.scroll = self.row;
@@ -241,5 +316,18 @@ mod tests {
         e.handle_key(key(KeyCode::Left));
         e.handle_key(key(KeyCode::Backspace));
         assert_eq!(e.text(), "Fixü");
+    }
+
+    #[test]
+    fn code_mode() {
+        let mut e = Editor::code("[user]\n\tname = me\n");
+        assert_eq!(e.cursor(), (0, 0));
+        e.handle_key(key(KeyCode::Down));
+        e.handle_key(key(KeyCode::Tab));
+        assert_eq!(e.text(), "[user]\n\t\tname = me\n");
+        e.handle_key(key(KeyCode::PageDown));
+        assert_eq!(e.cursor().0, 2);
+        // The trailing newline survives a round trip.
+        assert!(e.text().ends_with("me\n"));
     }
 }

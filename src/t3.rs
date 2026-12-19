@@ -2079,14 +2079,19 @@ pub fn restart(when_idle: bool, wait: bool, auto: Option<bool>) -> Result<()> {
 
 // ------------------------------------------------------------------ CLI
 
-pub fn list(on: Option<&str>) -> Result<()> {
-    let list = match on.filter(|s| *s != "local") {
-        None => threads()?,
+/// Threads here (`None`, "local") or on a paired device.
+pub fn list_threads(on: Option<&str>) -> Result<Vec<ThreadInfo>> {
+    match on.filter(|s| !s.is_empty() && *s != "local") {
+        None => threads(),
         Some(spec) => {
             let (cfg, peer) = paired(spec)?;
-            remote_threads(&cfg, &peer)?
+            remote_threads(&cfg, &peer)
         }
-    };
+    }
+}
+
+pub fn list(on: Option<&str>) -> Result<()> {
+    let list = list_threads(on)?;
     if list.is_empty() {
         println!("No T3 Code threads.");
         return Ok(());

@@ -42,6 +42,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         (super::tools::view(app.tab).draw)(f, app, body);
     }
     super::gitx::draw(f, app, body);
+    super::app::form::draw(f, app);
     draw_footer(f, app, footer);
     draw_toast(f, app, body);
 

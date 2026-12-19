@@ -360,21 +360,12 @@ pub fn run(a: Action) -> Result<()> {
                 println!("Nothing mirrored. Keep backup copies of another device's repositories: devcmd mirror add <device> [repo]");
                 return Ok(());
             }
-            let state = load_state();
-            for m in &cfg.mirrors {
-                let Some(p) = cfg.peers.iter().find(|p| p.id == m.device) else { continue };
-                println!("\x1b[1m{}\x1b[0m  {}  \x1b[2m→ {}\x1b[0m", p.name, m.repo.as_deref().unwrap_or("all repositories"), mirror_dir(&cfg, &p.slug).display());
-                let prefix = format!("{}/", p.slug);
-                for (key, st) in state.iter().filter(|(k, _)| k.starts_with(&prefix)) {
-                    let repo = &key[prefix.len()..];
-                    if m.repo.as_deref().is_some_and(|r| r != repo) {
-                        continue;
-                    }
-                    let when = if st.ok == 0 { "never".to_string() } else { ago(now().saturating_sub(st.ok)) };
-                    let wip = wip_note(&mirror_dir(&cfg, &p.slug).join(repo), st.source.as_ref());
-                    match &st.error {
-                        Some(e) => println!("  \x1b[31m✗\x1b[0m {repo:<32} {e}"),
-                        None => println!("  \x1b[32m✓\x1b[0m {repo:<32} \x1b[2mupdated {when}{wip}\x1b[0m"),
+            for l in listing(&cfg) {
+                println!("\x1b[1m{}\x1b[0m  {}  \x1b[2m→ {}\x1b[0m", l.device, l.mirror.repo.as_deref().unwrap_or("all repositories"), l.dir.display());
+                for r in &l.repos {
+                    match &r.error {
+                        Some(e) => println!("  \x1b[31m✗\x1b[0m {:<32} {e}", r.repo),
+                        None => println!("  \x1b[32m✓\x1b[0m {:<32} \x1b[2mupdated {}{}\x1b[0m", r.repo, r.when(), r.wip),
                     }
                 }
             }
@@ -382,6 +373,54 @@ pub fn run(a: Action) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A mirror as `devcmd mirror list` and the TUI's Backups tool show it.
+pub struct Listed {
+    pub mirror: MirrorConfig,
+    /// Device name and slug.
+    pub device: String,
+    pub slug: String,
+    pub dir: PathBuf,
+    pub repos: Vec<RepoRow>,
+}
+
+/// One mirrored repository.
+pub struct RepoRow {
+    pub repo: String,
+    /// Last successful update (0: never).
+    pub updated: u64,
+    pub error: Option<String>,
+    /// ", WIP 5 min ago (clean since)" – the newest snapshot of uncommitted changes.
+    pub wip: String,
+    /// Unix time of the newest WIP snapshot.
+    pub wip_at: Option<u64>,
+}
+
+impl RepoRow {
+    /// "12 min ago" / "never".
+    pub fn when(&self) -> String {
+        if self.updated == 0 { "never".into() } else { ago(now().saturating_sub(self.updated)) }
+    }
+}
+
+/// Every mirror of a paired device with its repositories.
+pub fn listing(cfg: &Config) -> Vec<Listed> {
+    let state = load_state();
+    let mut out = Vec::new();
+    for m in &cfg.mirrors {
+        let Some(p) = cfg.peers.iter().find(|p| p.id == m.device) else { continue };
+        let dir = mirror_dir(cfg, &p.slug);
+        let prefix = format!("{}/", p.slug);
+        let repos = state
+            .iter()
+            .filter_map(|(k, st)| k.strip_prefix(&prefix).map(|r| (r, st)))
+            .filter(|(r, _)| m.repo.as_deref().is_none_or(|x| x == *r))
+            .map(|(repo, st)| RepoRow { repo: repo.to_string(), updated: st.ok, error: st.error.clone(), wip: wip_note(&dir.join(repo), st.source.as_ref()), wip_at: backup::newest_wip(&dir.join(repo)).map(|(_, t)| t) })
+            .collect();
+        out.push(Listed { mirror: m.clone(), device: p.name.clone(), slug: p.slug.clone(), dir, repos });
+    }
+    out
 }
 
 /// ", WIP 5 min ago" – the newest snapshot of uncommitted changes in a mirror,

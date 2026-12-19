@@ -425,7 +425,9 @@ fn print_checks(title: &str, checks: &[Check]) -> (usize, usize) {
     (warns, fails)
 }
 
-pub fn run(on: Option<&str>) -> Result<()> {
+/// The checks of this device and of the paired devices (`on`: only that
+/// one), each with a heading – what `devcmd t3 doctor` prints.
+pub fn gather(on: Option<&str>) -> Result<Vec<(String, Vec<Check>)>> {
     let mut cfg = Config::load()?;
     let me = local_status(&cfg, "local");
     let (accept, devices) = cfg.share(ShareKind::T3);
@@ -445,15 +447,25 @@ pub fn run(on: Option<&str>) -> Result<()> {
         let hs: Vec<_> = peers.iter().map(|p| s.spawn(move || check_peer(cfg, p))).collect();
         hs.into_iter().map(|h| h.join().unwrap_or((Err(("check failed".into(), None)), Probe::Skipped))).collect::<Vec<_>>()
     });
-    let (mut warns, mut fails) = print_checks(&format!("{} (this device)", cfg.device_name()), &local_checks(&me, &here, &my_slug));
+    let mut out = vec![(format!("{} (this device)", cfg.device_name()), local_checks(&me, &here, &my_slug))];
     for (p, (remote, probe)) in peers.iter().zip(results) {
-        println!();
-        let checks = peer_checks(&me, &p.name, &p.slug, remote.as_ref().map_err(|e| e.clone()), trusted_ca(&p.slug).as_deref(), &probe);
-        let (w, f) = print_checks(&p.name, &checks);
+        out.push((p.name.clone(), peer_checks(&me, &p.name, &p.slug, remote.as_ref().map_err(|e| e.clone()), trusted_ca(&p.slug).as_deref(), &probe)));
+    }
+    Ok(out)
+}
+
+pub fn run(on: Option<&str>) -> Result<()> {
+    let sections = gather(on)?;
+    let (mut warns, mut fails) = (0, 0);
+    for (i, (title, checks)) in sections.iter().enumerate() {
+        if i > 0 {
+            println!();
+        }
+        let (w, f) = print_checks(title, checks);
         warns += w;
         fails += f;
     }
-    if cfg.peers.is_empty() {
+    if sections.len() == 1 {
         println!("\nNo paired devices – pair one: devcmd pair");
     }
     println!();

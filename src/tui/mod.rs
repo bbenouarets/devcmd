@@ -553,6 +553,125 @@ mod flows {
         (base, app)
     }
 
+    /// The tools with their own views: launcher, rendering, the command form
+    /// (key-driven; nothing is run), the dotfiles list and its editor.
+    #[test]
+    fn registered_tools() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let (base, mut app) = tui_app("regtools");
+        let mut term = Terminal::new(TestBackend::new(140, 34)).unwrap();
+        let draw = |term: &mut Terminal<TestBackend>, app: &mut App| {
+            term.draw(|f| super::ui::draw(f, app)).unwrap();
+            rows(term).join("\n")
+        };
+        // `/` finds them by name and by words of their description.
+        press(&mut app, KeyCode::Char('/'));
+        typ(&mut app, "dotf");
+        assert_eq!(app.launcher.as_ref().unwrap().chosen().unwrap().id, "dotfiles");
+        press(&mut app, KeyCode::Esc);
+        for (q, id) in [("t3", "t3"), ("backup", "backups"), ("sccache", "cache"), ("updat", "updates"), ("db", "db")] {
+            press(&mut app, KeyCode::Char('/'));
+            typ(&mut app, q);
+            assert_eq!(app.launcher.as_ref().unwrap().chosen().unwrap().id, id, "{q}");
+            press(&mut app, KeyCode::Esc);
+        }
+        // The default toolbar is unchanged.
+        assert_eq!(app.toolbar, super::tools::DEFAULT_TOOLBAR.to_vec());
+
+        // Commands: the clap tree, a filter, a form with flags and a device field.
+        app.open_tool(super::tools::find("commands").unwrap());
+        assert_eq!(app.tab, Tab::Commands);
+        press(&mut app, KeyCode::Char('f'));
+        typ(&mut app, "t3 move");
+        press(&mut app, KeyCode::Enter);
+        let screen = draw(&mut term, &mut app);
+        assert!(screen.contains("devcmd commands") && screen.contains("t3 move") && screen.contains("usage  devcmd t3 move"), "{screen}");
+        press(&mut app, KeyCode::Enter);
+        let form = app.form.as_ref().expect("form opens");
+        assert_eq!(form.path, ["t3", "move"]);
+        // Down to --keep and toggle it, type a thread id into the positional field.
+        let keep = form.fields.iter().position(|f| f.id == "keep").unwrap();
+        let thread = form.fields.iter().position(|f| f.id == "thread").unwrap();
+        for _ in 0..keep {
+            press(&mut app, KeyCode::Down);
+        }
+        press(&mut app, KeyCode::Char(' '));
+        for _ in keep..thread {
+            press(&mut app, KeyCode::Down);
+        }
+        typ(&mut app, "abc q");
+        assert_eq!(app.form.as_ref().unwrap().args(), vec!["t3", "move", "--keep", "abc q"]);
+        let screen = draw(&mut term, &mut app);
+        assert!(screen.contains("$ devcmd t3 move --keep 'abc q'") && screen.contains("[x]"), "{screen}");
+        // --to is required: clap refuses, the form stays.
+        ctrl(&mut app, 's');
+        assert!(app.modal.is_none() && app.form.is_some());
+        let to = app.form.as_ref().unwrap().fields.iter().position(|f| f.id == "to").unwrap();
+        app.form.as_mut().unwrap().sel = to;
+        typ(&mut app, "mac");
+        ctrl(&mut app, 's');
+        assert!(matches!(&app.modal, Some(Modal::Confirm { message, .. }) if message.contains("devcmd t3 move --to mac --keep 'abc q'")));
+        // No: back in the form; esc closes it.
+        press(&mut app, KeyCode::Char('n'));
+        assert!(app.form.is_some() && app.procs.is_empty());
+        press(&mut app, KeyCode::Esc);
+        assert!(app.form.is_none());
+
+        // Dotfiles: rows, states, versions; e opens the editor, keys go to it.
+        let home = base.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join(".zshenv"), "export A=1\n").unwrap();
+        app.set_tab(Tab::Dotfiles);
+        app.dotfiles.loading = false;
+        let ov = crate::dotfiles::Overview {
+            set_up: true,
+            host: "this device".into(),
+            shared: false,
+            sharing: "not shared".into(),
+            entries: vec![".zshenv".into()],
+            files: vec![crate::dotfiles::FileStatus { entry: ".zshenv".into(), rel: ".zshenv".into(), srel: "home/.zshenv##os.linux".into(), variants: vec![None, Some("os.linux".into())], state: crate::dotfiles::FileState::ChangedHere }],
+            skipped: vec![(".config/x/id_rsa".into(), "private keys are never synced".into())],
+            os: "linux".into(),
+            hostname: "box".into(),
+            ..Default::default()
+        };
+        app.dot_set(ov);
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('j'));
+        app.reload_detail(true);
+        let screen = draw(&mut term, &mut app);
+        assert!(screen.contains("~/.zshenv [os.linux] +1  ● changed here") && screen.contains("not shared"), "{screen}");
+        assert!(screen.contains("~/.config/x/id_rsa  private keys are never synced"), "{screen}");
+        assert!(screen.contains("[os.linux]   ([…] = used here)"), "{screen}");
+        assert!(screen.contains("edit store version") && screen.contains("new version"), "{screen}");
+        // The editor (on a file of a test home), typing, ^s saves, esc closes.
+        let text = std::fs::read_to_string(home.join(".zshenv")).unwrap();
+        app.dotfiles.edit = Some(dotfiles::Edit { rel: ".zshenv".into(), target: dotfiles::Target::Home, editor: super::editor::Editor::code(&text), saved: text, home: home.clone(), store: base.join("store") });
+        typ(&mut app, "# q1/");
+        let screen = draw(&mut term, &mut app);
+        assert!(screen.contains("~/.zshenv ") && screen.contains("● modified") && screen.contains("1  # q1/export A=1"), "{screen}");
+        assert_eq!(app.tab, Tab::Dotfiles, "typing in the editor must not switch tools");
+        ctrl(&mut app, 's');
+        assert_eq!(std::fs::read_to_string(home.join(".zshenv")).unwrap(), "# q1/export A=1\n");
+        press(&mut app, KeyCode::Esc);
+        assert!(app.dotfiles.edit.is_none());
+
+        // The other views render.
+        for tab in [Tab::T3, Tab::Backups, Tab::Cache, Tab::Updates] {
+            app.tab = tab;
+            let screen = draw(&mut term, &mut app);
+            let want = match tab {
+                Tab::T3 => "Threads ·",
+                Tab::Backups => "Nothing mirrored",
+                Tab::Cache => "Use a device's cache",
+                _ => "Update all devices",
+            };
+            assert!(screen.contains(want), "{tab:?}: {screen}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn toolbar_and_launcher() {
         use ratatui::Terminal;

@@ -22,7 +22,7 @@ A tool that is not pinned opens in a **temporary slot** at the end of the toolba
 toolbar = ["status", "log", "branches", "devices", "run", "ports", "docker"]
 ```
 
-Tool ids: `status`, `log`, `branches`, `worktrees`, `stash`, `devices`, `sync`, `docker`, `ports`, `run`, `clean`, `monitor`, `security`, `repos`, `themes`.
+Tool ids: `status`, `log`, `branches`, `worktrees`, `stash`, `devices`, `sync`, `docker`, `ports`, `run`, `clean`, `monitor`, `security`, `repos`, `themes`, `dotfiles`, `t3`, `backups`, `cache`, `updates`, `commands`, and the shortcuts `db`, `image`, `expose`, `devcontainer`, `bench`, `release`, `profile`, `schedule` (they open *Commands* on that command).
 
 | Tool | Contents | Main keys |
 | --- | --- | --- |
@@ -41,6 +41,19 @@ Tool ids: `status`, `log`, `branches`, `worktrees`, `stash`, `devices`, `sync`, 
 | `@` Security | what each paired device may use here (shares with all devices first, then per device), time-limited shares with the time left; the audit log of the selected device on the right | `x` revoke the share (`devcmd deny`) · `+` extend a time-limited share by an hour · `ctrl+f` filter the log by text (`⏎` keeps, `esc` clears; `/` types a slash there) · `w` only one kind (shell, docker, builds …) · `a` log of the selected / all devices · `r` reload |
 | Themes (no key; `/`) | colour schemes and styling with live preview, see [Themes and styling](#themes-and-styling) | `j`/`k` choose · `tab` schemes ⇄ style · `←`/`→` change an option · `⏎` save · `esc` revert |
 | `#` Repos | every git repository below your project folders (`[clean] paths`, else `~/Projects`, `~/code`, …, up to three folders deep) with branch, local changes, ahead/behind and last commit; the right side shows changed files and recent commits | `⏎` switch the TUI to the repository · `␣` mark · `a` mark all · `f` fetch · `p` pull `--ff-only` – both for the marked repositories, else all (pull skips repositories with local changes or without upstream) · `y` copy path · `r` rescan |
+
+Tools without a key (`/`, the palette or `[tui.keys]`):
+
+| Tool | Contents | Main keys |
+| --- | --- | --- |
+| Dotfiles | the [synced dotfiles](dotfiles.md): who keeps them, last sync, sharing; every file with its machine-specific versions (`[os.linux]` = the one used here, `+2` = more in the store) and its state; conflicts; paths inside synced folders that are refused, with the reason | `e`/`⏎` edit the file in home in the built-in editor (`ctrl+s` saves, `esc` closes; the dotfiles service sends it with its next round) · `E` edit a version in the store · `v` new version for this OS or this device from the file here · `a` sync a path (checked like `dotfiles add`) · `D` stop syncing · `s` sync now · on a conflict: word diff, `c` keep synced · `o` take other · `b` keep both |
+| T3 Code | T3 Code threads here or on a device (`d`), by project, `◐` = an agent is working | `m` move the thread to a device · `M` its whole project · on a device: `p`/`P` pull · both open a form with `--keep`, `--full`, `--env`, `--no-restart`, `--dry-run` and ask before running · `c` doctor: every check (✓ ! ✗) of this and the paired devices, `⏎` runs a fix that is a devcmd command here · `l` link with a device (access level) · `r` restart T3 Code when idle · `x` proxy: status, on, off, trust a device, CA |
+| Backups | repository mirrors of paired devices (`devcmd mirror`): last update, newest WIP snapshot, errors | `u` update all · `⏎` update this mirror · `r` restore a working repository (target folder, then with or without the WIP snapshot) · `a` mirror a device · `p` let devices back up this one · `D` stop mirroring · `X` stop and delete the copy |
+| Build cache | `devcmd cache status` (sccache, Go, Gradle, Bazel) next to the actions | `h` host it here · `H` stop hosting · `u` use a device's cache (or off) · `c` clear · `e` shell lines · `s` status |
+| Updates | `devcmd update --check`: the version of this and every paired device | `c` check · `u` update this device · `U` update all devices (Run entry with the result table) |
+| Commands | every devcmd command from the CLI's own command tree, with its help | `f` filter · `⏎` opens its form: flags are switches (`␣`), choices cycle (`←`/`→`), device fields pick a paired device (`⏎`), the command line is shown below; `ctrl+s` asks, then runs it as a Run entry with live output (interactive ones like `shell` in the terminal, `ctrl+t` switches) |
+
+Every CLI feature is reachable: views of their own (above and in the table before), the project actions of the Run tab (`a`: hooks, `.env` sync, stash, cache) – and *Commands* for the rest (`db`, `image`, `expose`, `devcontainer`, `bench`, `release`, `profile`, `schedule add`, `vault add`, `allow`/`deny`, `address`, `rotate` …). Long operations run in the background or as Run entries; destructive ones ask first.
 
 `!`, `@` and `#` are shift+1/2/3 on a US layout; on a German layout `"` and `§` work too. When the terminal is too narrow for all names, the toolbar shows only the keys and icons of the inactive tools.
 

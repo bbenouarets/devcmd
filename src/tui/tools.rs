@@ -14,7 +14,7 @@ use ratatui::Frame;
 use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::Rect;
 
-use super::app::{App, Hint, Pane, Tab};
+use super::app::{App, Hint, Pane, Tab, backups, commands, dotfiles, panels, t3};
 
 /// Nerd Font and Unicode glyph of a tool (`[tui] icons`; ascii shows none).
 #[derive(Debug, Clone, Copy)]
@@ -39,6 +39,9 @@ pub struct View {
     pub pane: Option<fn(&mut App) -> &mut Pane>,
     /// `R`; `None`: refresh the repository.
     pub refresh: Option<fn(&mut App)>,
+    /// Keys before the global ones (typing modes, an open editor); returns
+    /// whether it used the key.
+    pub capture: Option<fn(&mut App, KeyEvent) -> bool>,
 }
 
 pub enum Kind {
@@ -87,6 +90,7 @@ const BUILTIN: View = View {
     detail: App::builtin_detail,
     pane: None,
     refresh: None,
+    capture: None,
 };
 
 const fn icon(nerd: &'static str, unicode: &'static str) -> Icon {
@@ -248,6 +252,74 @@ pub static TOOLS: &[Tool] = &[
         kind: Kind::Overlay(App::open_theme_picker),
         help: &[],
     },
+    Tool {
+        id: "dotfiles",
+        title: "Dotfiles",
+        key: None,
+        icon: icon("\u{f013}", "⚙"),
+        description: "Synced dotfiles: versions per OS/device, edit in the built-in editor, add, remove, sync, conflicts",
+        needs_repo: false,
+        kind: Kind::View(Tab::Dotfiles, View { draw: dotfiles::draw, key: dotfiles::key, hints: dotfiles::hints, open: dotfiles::open, detail: dotfiles::detail, pane: Some(|a| &mut a.dotfiles.pane), refresh: Some(dotfiles::refresh), capture: Some(dotfiles::capture) }),
+        help: &[("e", "edit the file in home (the service sends it)"), ("E", "edit a version in the store"), ("v", "new version for this OS / this device"), ("a / D", "sync a path / stop syncing"), ("s", "sync now"), ("c/o/b", "conflict: keep synced / take other / both"), ("", ""), ("Editor", ""), ("ctrl+s", "save"), ("esc", "close")],
+    },
+    Tool {
+        id: "t3",
+        title: "T3 Code",
+        key: None,
+        icon: icon("\u{f0e7}", "✦"),
+        description: "T3 Code threads here and on devices: move, pull, projects, link, doctor, restart, HTTPS proxy",
+        needs_repo: false,
+        kind: Kind::View(Tab::T3, View { draw: t3::draw, key: t3::key, hints: t3::hints, open: t3::open, detail: t3::detail, pane: Some(|a| &mut a.t3.pane), refresh: Some(t3::refresh), capture: None }),
+        help: &[("m / M", "move the thread / its project to a device"), ("p / P", "pull from the device shown"), ("d", "threads of another device"), ("c", "doctor: checks with fixes (⏎ runs one)"), ("l", "link T3 Code with a device"), ("r", "restart T3 Code when idle"), ("x", "proxy: status, on, off, trust, CA")],
+    },
+    Tool {
+        id: "backups",
+        title: "Backups",
+        key: None,
+        icon: icon("\u{f0c7}", "⛁"),
+        description: "Mirrors of other devices' repositories with WIP snapshots: update, restore, add, remove",
+        needs_repo: false,
+        kind: Kind::View(Tab::Backups, View { draw: backups::draw, key: backups::key, hints: backups::hints, open: backups::open, detail: backups::detail, pane: Some(|a| &mut a.backups.pane), refresh: Some(backups::refresh), capture: None }),
+        help: &[("u / ⏎", "update all / this mirror"), ("r", "restore a working repository (folder, --wip)"), ("a", "mirror a device"), ("p", "let devices back up this one"), ("D / X", "stop mirroring / and delete the copy")],
+    },
+    Tool {
+        id: "cache",
+        title: "Build cache",
+        key: None,
+        icon: icon("\u{f1c0}", "◎"),
+        description: "Shared build cache (sccache, Go, Gradle, Bazel): status, host here, use a device, clear",
+        needs_repo: false,
+        kind: Kind::View(Tab::Cache, View { draw: panels::cache_draw, key: panels::cache_key, hints: panels::cache_hints, open: panels::cache_open, detail: panels::cache_detail, pane: Some(|a| &mut a.panels.cache.pane), refresh: Some(panels::cache_refresh), capture: None }),
+        help: &[],
+    },
+    Tool {
+        id: "updates",
+        title: "Updates",
+        key: None,
+        icon: icon("\u{f01b}", "↑"),
+        description: "devcmd versions of every device; update here or all devices with the result table",
+        needs_repo: false,
+        kind: Kind::View(Tab::Updates, View { draw: panels::updates_draw, key: panels::updates_key, hints: panels::updates_hints, open: panels::updates_open, detail: panels::updates_detail, pane: Some(|a| &mut a.panels.updates.pane), refresh: Some(panels::updates_refresh), capture: None }),
+        help: &[],
+    },
+    Tool {
+        id: "commands",
+        title: "Commands",
+        key: None,
+        icon: icon("\u{f120}", "$"),
+        description: "Every devcmd command with its arguments as a form – runs in the Run tab (env, db, image, expose, bench …)",
+        needs_repo: false,
+        kind: Kind::View(Tab::Commands, View { draw: commands::draw, key: commands::key, hints: commands::hints, open: commands::open, detail: commands::detail, pane: Some(|a| &mut a.commands.pane), refresh: None, capture: Some(commands::capture) }),
+        help: &[("⏎", "form: ␣ toggles a flag, ←/→ a choice, ⏎ on a device field picks one"), ("ctrl+s", "run (asks first)"), ("ctrl+t", "in the terminal instead of the Run tab"), ("f", "filter")],
+    },
+    Tool { id: "db", title: "Databases", key: None, icon: icon("\u{f1c0}", "▦"), description: "Dump, restore or copy database containers between devices (devcmd db)", needs_repo: false, kind: Kind::Overlay(commands::open_db), help: &[] },
+    Tool { id: "image", title: "Docker images", key: None, icon: icon("\u{f308}", "▣"), description: "Copy Docker images to or from a device without a registry (devcmd image)", needs_repo: false, kind: Kind::Overlay(commands::open_image), help: &[] },
+    Tool { id: "expose", title: "Expose", key: None, icon: icon("\u{f0ac}", "◉"), description: "Make a dev server reachable in the local network with a QR code (devcmd expose)", needs_repo: false, kind: Kind::Overlay(commands::open_expose), help: &[] },
+    Tool { id: "devcontainer", title: "Dev container", key: None, icon: icon("\u{f1b2}", "▢"), description: "Run the project's dev container on another device: up, shell, sync, down", needs_repo: true, kind: Kind::Overlay(commands::open_devcontainer), help: &[] },
+    Tool { id: "bench", title: "Benchmarks", key: None, icon: icon("\u{f0e4}", "◔"), description: "Benchmarks of the project on several devices, compared (devcmd bench)", needs_repo: true, kind: Kind::Overlay(commands::open_bench), help: &[] },
+    Tool { id: "release", title: "Release builds", key: None, icon: icon("\u{f135}", "⇪"), description: "Optimised builds for every platform of the build devices into dist/ (devcmd release)", needs_repo: true, kind: Kind::Overlay(commands::open_release), help: &[] },
+    Tool { id: "profile", title: "Profile", key: None, icon: icon("\u{f201}", "≋"), description: "Profile the project on another device and open the flamegraph (devcmd profile)", needs_repo: true, kind: Kind::Overlay(commands::open_profile), help: &[] },
+    Tool { id: "schedule", title: "Schedule", key: None, icon: icon("\u{f017}", "◷"), description: "Add a devcmd command the service runs on a schedule (jobs: Sync tab, v)", needs_repo: false, kind: Kind::Overlay(commands::open_schedule), help: &[] },
 ];
 
 /// The tool of a view.

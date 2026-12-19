@@ -296,5 +296,5 @@ Config sections: `[device] name`, `[server] port (9420) / serve`, `[service] aut
   - `update.rs`: self-update and `/api/update`
   - `discovery.rs`: mDNS
   - `sync/`: vault sync and the service
-  - `tui/`: the TUI (`tools.rs`: tool registry – a new view is a `Tab` variant, a module and one `TOOLS` entry; `launcher.rs`: `/`; `picker.rs`/`theme.rs`: colour schemes and `[tui]` styling; `devtabs.rs`: Docker and Ports)
+  - `tui/`: the TUI (`tools.rs`: tool registry – a new view is a `Tab` variant, a module and one `TOOLS` entry; `commands.rs` + `form.rs`: every CLI subcommand as a form from clap's command tree; `dotfiles.rs`, `t3.rs`, `backups.rs`, `panels.rs` (build cache, updates): their tools; `launcher.rs`: `/`; `picker.rs`/`theme.rs`: colour schemes and `[tui]` styling; `devtabs.rs`: Docker and Ports)
 - **Commit messages:** plain, with no AI attribution trailers.
