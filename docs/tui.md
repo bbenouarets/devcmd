@@ -9,7 +9,7 @@ devcmd tui ~/code/project
 
 ## Tools, toolbar and launcher
 
-Every view is a *tool*. Tools open with **leader sequences** – space, then a mnemonic: `␣gs` Status, `␣gl` Log, `␣d` Devices, `␣r` Run … ([all of them](lua.md#leader-sequences-and-which-key)). After the leader a **which-key** popup lists what can follow (`g → +git`); `esc` cancels. The toolbar under the title bar shows only the pinned tools – by default Status, Log, Branches, Devices, Run and Ports – each with its sequence (without the leader, e.g. `gs`) and icon. `/` opens the **tool launcher** with all of them:
+Every view is a *tool*. Tools open with **leader sequences** – space, then a mnemonic: `␣g` Git, `␣d` Devices, `␣r` Run … ([all of them](lua.md#leader-sequences-and-which-key)). After the leader a **which-key** popup lists what can follow (`g → +git`); `esc` cancels. The toolbar under the title bar shows only the pinned tools – by default Git, Devices, Run, Ports and Docker – each with its sequence (without the leader, e.g. `g`) and icon. `/` opens the **tool launcher** with all of them:
 
 - type to filter (fuzzy on the name, words of the description also match), `↑`/`↓` (or `ctrl+n`/`ctrl+p`, `tab`) choose, `⏎` opens, `esc` closes;
 - recently used tools come first; the preview on the right shows the description, the key sequence, whether the tool is pinned and its keys;
@@ -19,18 +19,15 @@ A tool that is not pinned opens in a **temporary slot** at the end of the toolba
 
 ```toml
 [tui]
-toolbar = ["status", "log", "branches", "devices", "run", "ports", "docker"]
+toolbar = ["git", "devices", "run", "ports", "docker"]
+startscreen = true   # the start screen when the TUI opens
 ```
 
-Tool ids: `status`, `log`, `branches`, `worktrees`, `stash`, `devices`, `sync`, `docker`, `ports`, `run`, `clean`, `monitor`, `security`, `repos`, `themes`, `dotfiles`, `t3`, `backups`, `cache`, `updates`, `commands`, and the shortcuts `db`, `image`, `expose`, `devcontainer`, `bench`, `release`, `profile`, `schedule` (they open *Commands* on that command).
+Tool ids: `git` (its panels `status`, `branches`, `log`, `stash`, `worktrees` are accepted too and open that panel), `start`, `devices`, `sync`, `docker`, `ports`, `run`, `clean`, `monitor`, `security`, `repos`, `themes`, `dotfiles`, `t3`, `backups`, `cache`, `updates`, `commands`, and the shortcuts `db`, `image`, `expose`, `devcontainer`, `bench`, `release`, `profile`, `schedule` (they open *Commands* on that command).
 
 | Tool | Contents | Main keys |
 | --- | --- | --- |
-| `␣gs` Status | changed files (staged / changes / untracked / conflicts) + diff | `⏎` stage/unstage · `a` all · `c` commit · `A` amend · `d` discard · `e` open in editor · `s` stash · `v` stage hunks or single lines · `b` blame · `H` file history · `m` merge conflicts |
-| `␣gl` Log | commit graph + details | `a` all branches · `b` branch here · `c` checkout · `r` revert · `y` copy hash · `ctrl+f` search (esc clears) · `i` interactive rebase from here · `C` cherry-pick · `t` tags · `z` reflog / undo · `o` pull requests (`gh`) · `F` history of a file |
-| `␣gb` Branches | local & remote branches | `⏎` switch · `n` new · `w` as worktree · `m` merge · `r` rebase · `D`/`X` delete |
-| `␣gw` Worktrees | all worktrees incl. status | `⏎` open a shell in the worktree · `n` new · `D`/`X` remove · `p` prune |
-| `␣gz` Stash | stashes + contents | `⏎` apply · `o` pop · `n` new · `D` drop |
+| `␣g` Git | everything git in one view, see [Git](#git) | `tab`/`shift+tab`, `1`–`5` panels · `0` main pane |
 | `␣d` Devices | this device, paired and nearby devices, their repositories | `p` show pairing code · `e` enter code · `S` share repo · `c` clone · `H` hand off · `O` pick up · `s` send files · `v`/`V` clipboard from/to the device (text or image) · `b` browse its files (⏎ open or fetch, ⌫ up, `d` fetch into Downloads; needs `allow browse` there) · `C` shared clipboard on/off · `x` shell there · `w` wake · `m`/`M` mirror its repositories / update mirrors · `a` what the device may use here (shares) · `u` unpair · `r` rescan; CPU, memory and disk of the selected device and its CPU over the last hour in the title |
 | `␣v` Sync | vaults (last sync, errors) and open conflicts with word diff | `c` keep current · `o` take other · `b` keep both · `e`/`⏎` merge in the editor · `s` sync now · `v` jobs view: scheduled jobs and repository mirrors (`⏎`/`r` run now · `p` pause/resume a job · `D` remove · `u` update all mirrors; the detail shows the last output or the mirrored repositories) |
 | `␣k` Docker | containers of this device and of connected engines ([`devcmd docker connect`](remote-docker.md)) with their logs | `⏎`/`l` logs · `s` start/stop · `r` restart · `e` shell in the container · `D` remove · `y` copy id; compose projects are grouped: `S` stop/start the project · `U` up (compose files on this device) · `X` down |
@@ -61,37 +58,68 @@ The Docker and Ports tabs refresh every 5 seconds; forwardings started there end
 
 Open sync conflicts are shown in the top right of every tab (`▲ 2 sync conflicts`, clickable). New conflicts also appear as a notice.
 
-## Git tools
+## Git
+
+`␣g` opens Git in the style of lazygit: five panels stacked on the left, the main pane on the right showing the diff of the selected file, the selected commit, the stash entry or the worktree. `tab`/`shift+tab` cycle the panels, `1`–`5` jump to one, `0` focuses the main pane (`J`/`K` scroll it; `h`/`l` switch too), a click on a panel's title or entry focuses it. The focused panel gets the most rows; with Commits focused the left column widens for the graph. Below 100 columns the panels become a strip of titles above a list/main split. Git reopens on the panel you used last; `␣gs` `␣gb` `␣gl` `␣gz` `␣gw` jump straight to Files, Branches, Commits, Stash or Worktrees.
+
+| Panel | Contents | Keys |
+| --- | --- | --- |
+| `1` Files (`␣gs`) | changed files (staged / changes / untracked / conflicts); title: branch, ahead/behind, counts | `⏎` stage/unstage · `a` all · `c` commit · `A` amend · `d` discard · `e` open in editor · `s` stash · `v` stage hunks or single lines (`d` there discards a hunk) · `b` blame · `H` file history · `m` merge conflicts · `U` `submodule update --init --recursive` · `F` push `--force-with-lease` (asks) |
+| `2` Branches (`␣gb`) | local & remote branches | `⏎` switch · `n` new · `w` as worktree · `m` merge · `r` rebase · `D`/`X` delete (on a remote branch: `push --delete`, asks) · `e` rename (local `branch -m`; remote: push under the new name, delete the old) · `u` set upstream · `t` tags · `F` push `--force-with-lease` (asks) |
+| `3` Commits (`␣gl`) | commit graph + details | `a` all branches · `b` branch here · `c` checkout · `r` revert · `y` copy hash · `ctrl+f` search (esc clears) · `i` interactive rebase from here · `C` cherry-pick · `v` mark the start of a range, then `C` on the end cherry-picks the range (asks; `esc` clears the mark) · `A` amend the last commit's message · `x` fixup commit for the selected commit from the staged changes · `X` autosquash the fixups (asks) · `B` bisect: start (good = selected commit), good, bad, skip, reset · `t` tags · `z` reflog / undo · `o` pull requests (`gh`) · `F` history of a file |
+| `4` Stash (`␣gz`) | stashes + contents | `⏎` apply · `o` pop · `n` new · `D` drop |
+| `5` Worktrees (`␣gw`) | all worktrees incl. status | `⏎` open a shell in the worktree · `n` new · `D`/`X` remove · `p` prune |
+
+`f` / `p` / `P` fetch (`--prune`) / pull / push in every panel. The old tool ids and action names (`status.commit`, `tool.open:log` …) keep working.
+
+## Start screen
+
+When the TUI starts it shows a start screen like alpha-nvim or dashboard-nvim: the devcmd logo in the colours of the theme, the repository and branch you are in, quick actions, your recent repositories, a line about your devices (paired / online / serving) and the version with the startup time.
+
+| Key | Action |
+| --- | --- |
+| `f` | find a repository (Repos) |
+| `r` | pick a recent repository |
+| `g` / `⏎` on it | Git (selected by default inside a repository) |
+| `d` / `t` | Devices / T3 Code |
+| `p` | plugins (when the plugin manager is there) |
+| `c` | your `init.lua` in the built-in editor (created from the starter if missing; saving reloads it) |
+| `1`–`9` | open a recent repository |
+| `q` | quit |
+
+`j`/`k` and the mouse choose, `⏎` runs. Recent repositories are the last ten you opened in the TUI (kept in `~/.local/state/devcmd/recent-repos`, on macOS in `~/Library/Application Support/devcmd/`). `␣h` brings the screen back; `[tui] startscreen = false` or `devcmd.o.startscreen = false` turns it off. Header, buttons and footer can be changed from [init.lua](lua.md#start-screen).
+
+## Git overlays
 
 These open over the body; `esc` closes them (or goes back one step), `?` shows their keys.
 
 | Tool | Opens with | Keys |
 | --- | --- | --- |
-| Stage lines | `v` on a file in Status | `j`/`k` changed lines · `n`/`N` next/previous hunk · `␣` stage the hunk · `s`/`⏎` stage the line · `v` select a range of lines, then `s` · `tab` switch between unstaged and staged (there the same keys unstage). Untracked files are added with `--intent-to-add` first. |
-| Interactive rebase | `i` on a commit in Log (rebases from that commit up to `HEAD`, oldest first) | `p` pick · `r` reword · `e` edit · `s` squash · `f` fixup · `d` drop · `J`/`K` move the commit · `⏎` start (`git rebase -i --autostash` in the terminal, so reword and edit open your editor). Ranges with merge commits are refused. |
-| Merge conflicts | `m` in Status, `v` on a conflicted file, or automatically when a rebase or cherry-pick from here stops | per file: ours, base and theirs side by side for every conflict · `o` take ours · `t` take theirs · `a` mark resolved · `e` edit · `C` continue the merge, rebase, cherry-pick or revert · `X` abort it |
-| Reflog | `z` in Log | `⏎`/`u` undo: move the branch back there (`reset --keep`, uncommitted changes stay) · `U` hard reset · `c` check out |
-| Tags | `t` in Log | `n` new tag at the selected commit (with a message it is annotated) · `p` push · `P` push all · `d` delete · `D` delete here and on the remote · `c` check out |
-| Blame / history | `b` / `H` in Status, `F` in Log, `b` in a file history | `j`/`k` line · `⏎` show the commit · `J`/`K` page |
-| Pull requests | `o` in Log (needs the [GitHub CLI](https://cli.github.com)) | `⏎` view with comments · `d` diff · `c` check out · `w` open in the browser · `a` open / all states · `r` reload |
+| Stage lines | `v` on a file in Files | `j`/`k` changed lines · `n`/`N` next/previous hunk · `␣` stage the hunk · `d` discard the hunk (unstaged side, asks) · `s`/`⏎` stage the line · `v` select a range of lines, then `s` · `tab` switch between unstaged and staged (there the same keys unstage). Untracked files are added with `--intent-to-add` first. |
+| Interactive rebase | `i` on a commit in Commits (rebases from that commit up to `HEAD`, oldest first) | `p` pick · `r` reword · `e` edit · `s` squash · `f` fixup · `d` drop · `J`/`K` move the commit · `⏎` start (`git rebase -i --autostash` in the terminal, so reword and edit open your editor). Ranges with merge commits are refused. |
+| Merge conflicts | `m` in Files, `v` on a conflicted file, or automatically when a rebase or cherry-pick from here stops | per file: ours, base and theirs side by side for every conflict · `o` take ours · `t` take theirs · `a` mark resolved · `e` edit · `C` continue the merge, rebase, cherry-pick or revert · `X` abort it |
+| Reflog | `z` in Commits | `⏎`/`u` undo: move the branch back there (`reset --keep`, uncommitted changes stay) · `U` hard reset · `c` check out |
+| Tags | `t` in Commits or Branches | `n` new tag at the selected commit (with a message it is annotated) · `p` push · `P` push all · `d` delete · `D` delete here and on the remote · `c` check out |
+| Blame / history | `b` / `H` in Files, `F` in Commits, `b` in a file history | `j`/`k` line · `⏎` show the commit · `J`/`K` page |
+| Pull requests | `o` in Commits (needs the [GitHub CLI](https://cli.github.com)) | `⏎` view with comments · `d` diff · `c` check out · `w` open in the browser · `a` open / all states · `r` reload |
 
-Cherry-pick (`C` in Log) applies the selected commit on the current branch; on conflicts the conflict view opens.
+Cherry-pick (`C` in Commits) applies the selected commit (or the marked range) on the current branch; on conflicts the conflict view opens.
 
 ## Global keys
 
 | Key | Action |
 | --- | --- |
-| `␣` (leader) | tool sequences with the which-key popup: `␣gs`, `␣d` … · `␣␣` launcher · `␣?` all keymaps · `␣gf`/`␣gp`/`␣gP` fetch/pull/push anywhere |
+| `␣` (leader) | tool sequences with the which-key popup: `␣g`, `␣d` … · `␣h` start screen · `␣␣` launcher · `␣?` all keymaps · `␣gf`/`␣gp`/`␣gP` fetch/pull/push anywhere |
 | `/` | tool launcher |
 | `[` / `]` | previous / next tool on the toolbar |
 | `j`/`k`, arrows | move |
 | `g`/`G` | top/bottom |
 | `Tab`, `h`/`l` | switch pane |
 | `J`/`K` | scroll the diff / logs |
-| `f` / `p` / `P` | fetch / pull / push (in the git tools) |
+| `f` / `p` / `P` | fetch / pull / push (in Git) |
 | `R` | refresh |
 | `:` or `ctrl+p` | command palette |
-| `ctrl+f` | search the Log / filter the Security audit log |
+| `ctrl+f` | search the commits / filter the Security audit log |
 | `N` | notification center |
 | `?` | the keys in effect here, with their source |
 | `q` | quit |

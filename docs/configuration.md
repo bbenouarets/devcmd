@@ -110,8 +110,9 @@ icons = "unicode"          # unicode, nerd, ascii
 transparent = true         # false: paint the scheme's background
 density = "comfortable"    # comfortable, compact
 cursorline = true
-toolbar = ["status", "log", "branches", "devices", "run", "ports"]   # pinned tools; the rest open with /
-leader = " "               # leader key of the key sequences (<leader>gs = Status …)
+toolbar = ["git", "devices", "run", "ports", "docker"]   # pinned tools; the rest open with /
+startscreen = true         # start screen when the TUI opens
+leader = " "               # leader key of the key sequences (<leader>g = Git …)
 timeoutlen = 1000          # ms an ambiguous key sequence waits before the shorter mapping runs
 whichkey_delay = 300       # ms before the which-key popup shows what can follow
 [tui.colors]               # single colours on top of the scheme

@@ -50,6 +50,7 @@ pub fn write_starter() -> Result<PathBuf> {
 
 /// Starts the TUI; `clean`: without init.lua.
 pub fn run(cwd: PathBuf, clean: bool) -> Result<()> {
+    let started = std::time::Instant::now();
     let mut terminal = ratatui::init();
     execute!(io::stdout(), EnableMouseCapture)?;
     let prev_hook = std::panic::take_hook();
@@ -62,6 +63,8 @@ pub fn run(cwd: PathBuf, clean: bool) -> Result<()> {
     if !clean {
         app.load_init(&config_dir());
     }
+    // Recent repositories and the start screen (`[tui] startscreen`).
+    app.start_init(app::start::recent_file(), started.elapsed());
     app.fire("UIEnter", "", Vec::new());
     // Every installation serves; without background service the TUI does.
     app.ensure_server();
@@ -478,7 +481,7 @@ mod flows {
 
         // Tab actions switch to their tab and press the key there.
         key(&mut app, ':');
-        assert!(app.palette.as_ref().unwrap().items.iter().any(|a| a.label == "Status: commit"));
+        assert!(app.palette.as_ref().unwrap().items.iter().any(|a| a.label == "Git Files: commit"));
         app.on_user_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.palette.is_none());
 
@@ -708,19 +711,16 @@ mod flows {
         };
         // Pinned tools only, with icons and keys; `/ more` at the right.
         let screen = draw(&mut term, &mut app);
-        assert_eq!(
-            screen[2],
-            "   gs ± Status 1    gl ≡ Log    gb ⎇ Branches    d ⌂ Devices    r ▶ Run    p ⇌ Ports                                                / more"
-        );
-        assert!(screen[3].contains("━━━━━━━━━━━━━━━"));
+        assert!(screen[2].starts_with("   g ± Git 1    d ⌂ Devices    r ▶ Run    p ⇌ Ports    k ◫ Docker   ") && screen[2].ends_with("/ more"), "{}", screen[2]);
+        assert!(screen[3].contains("━━━━━━━━━━"), "{}", screen[3]);
         // A tool that is not pinned opens in the temporary slot, which the next one replaces.
-        app.run_action("tool.open:docker");
-        assert_eq!(app.tab, Tab::Docker);
+        app.run_action("tool.open:sync");
+        assert_eq!(app.tab, Tab::Sync);
         let screen = draw(&mut term, &mut app);
-        assert!(screen[2].contains("p ⇌ Ports  │  k ◫ Docker"), "{}", screen[2]);
+        assert!(screen[2].contains("k ◫ Docker  │  v ⇅ Sync"), "{}", screen[2]);
         app.run_action("tool.open:security");
         let screen = draw(&mut term, &mut app);
-        assert!(screen[2].contains("│ s ⚷ Security") && !screen[2].contains("Docker"), "{}", screen[2]);
+        assert!(screen[2].contains("│  s ⚷ Security") && !screen[2].contains("Sync"), "{}", screen[2]);
         // [ / ] cycle through the toolbar.
         press(&mut app, KeyCode::Char(']'));
         assert_eq!(app.tab, Tab::Status);
@@ -730,16 +730,16 @@ mod flows {
         // `/` opens the launcher: recently used first, then the registry.
         press(&mut app, KeyCode::Char('/'));
         let l = app.launcher.as_ref().unwrap();
-        assert_eq!(l.matches.iter().take(3).map(|t| t.id).collect::<Vec<_>>(), ["security", "status", "docker"]);
+        assert_eq!(l.matches.iter().take(3).map(|t| t.id).collect::<Vec<_>>(), ["security", "git", "sync"]);
         let screen = draw(&mut term, &mut app);
         let all = screen.join("\n");
         assert!(all.contains(" Tools ") && all.contains(" Preview ") && all.contains("What paired devices may use here"), "{all}");
         assert!(all.contains("◐ Themes") && all.contains("temporary slot"), "{all}");
-        typ(&mut app, "wor");
-        assert_eq!(app.launcher.as_ref().unwrap().chosen().unwrap().id, "worktrees");
+        typ(&mut app, "git");
+        assert_eq!(app.launcher.as_ref().unwrap().chosen().unwrap().id, "git");
         press(&mut app, KeyCode::Enter);
         assert!(app.launcher.is_none());
-        assert_eq!(app.tab, Tab::Worktrees);
+        assert_eq!(app.tab, Tab::Status);
         press(&mut app, KeyCode::Char('/'));
         press(&mut app, KeyCode::Esc);
         assert!(app.launcher.is_none());
@@ -757,17 +757,17 @@ mod flows {
         assert!(app.launcher.is_none());
         assert_eq!(app.tab.tool().id, second);
         draw(&mut term, &mut app);
-        let (log, _) = *app.hits.iter().find(|(_, h)| matches!(h, Hit::Tool("log"))).unwrap();
-        click(&mut app, log);
-        assert_eq!(app.tab, Tab::Log);
+        let (git, _) = *app.hits.iter().find(|(_, h)| matches!(h, Hit::Tool("git"))).unwrap();
+        click(&mut app, git);
+        assert_eq!(app.tab.tool().id, "git");
 
         // The palette lists tools; pinning saves only `[tui] toolbar`.
         std::fs::write(base.join("config.toml"), "[server]\nport = 19555\n").unwrap();
-        app.run_action("tool.open:docker");
-        app.run_palette(super::palette::Run::Pin("docker", true));
-        assert!(app.toolbar.contains(&"docker") && app.transient.is_none());
+        app.run_action("tool.open:sync");
+        app.run_palette(super::palette::Run::Pin("sync", true));
+        assert!(app.toolbar.contains(&"sync") && app.transient.is_none());
         let saved = std::fs::read_to_string(base.join("config.toml")).unwrap();
-        assert!(saved.contains("port = 19555") && saved.contains("\"docker\""), "{saved}");
+        assert!(saved.contains("port = 19555") && saved.contains("\"sync\""), "{saved}");
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -845,12 +845,12 @@ mod flows {
         // Compact, ascii, plain status line: toolbar right below the title bar, no icons, no pills.
         let (screen, _) = render(&mut app, crate::config::TuiConfig { density: "compact".into(), icons: "ascii".into(), statusline: "plain".into(), ..Default::default() });
         assert!(screen[0].starts_with(" devcmd  devcmd-styles"), "{}", screen[0]);
-        assert!(screen[1].starts_with("  gs Status 1  gl Log  gb Branches"), "{}", screen[1]);
+        assert!(screen[1].starts_with("  g Git 1  d Devices  r Run"), "{}", screen[1]);
         assert!(screen[3].starts_with("╭"), "{}", screen[3]);
         // Powerline with Nerd Font glyphs; no borders.
         let (screen, buf) = render(&mut app, crate::config::TuiConfig { statusline: "powerline".into(), icons: "nerd".into(), border: "none".into(), ..Default::default() });
         assert!(screen[0].contains('\u{e0b0}') && screen[0].contains('\u{e0a0}'), "{}", screen[0]);
-        assert!(!screen.join("").contains('╭') && screen[5].contains("Changes"), "{}", screen[5]);
+        assert!(!screen.join("").contains('╭') && screen[5].contains("Files"), "{}", screen[5]);
         // The arrow after the logo takes the next segment's colour as background.
         let arrow = (0..120).find(|x| buf[(*x, 0)].symbol() == "\u{e0b0}").unwrap();
         assert_eq!(buf[(arrow, 0)].fg, super::theme::ACCENT);
@@ -862,5 +862,251 @@ mod flows {
         assert_eq!(buf[(60, 20)].bg, Color::Rgb(0xfb, 0xf1, 0xc7));
         assert_eq!(buf[(0, 29)].bg, Color::Rgb(0xf2, 0xe5, 0xbc));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn screen_text(term: &mut ratatui::Terminal<ratatui::backend::TestBackend>, app: &mut App) -> String {
+        term.draw(|f| super::ui::draw(f, app)).unwrap();
+        rows(term).join("\n")
+    }
+
+    fn user(app: &mut App, code: KeyCode) {
+        app.on_user_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    /// The Git tool: panels, switching (keys, leader, mouse) and the everyday
+    /// actions it adds, on a throwaway repository with a bare remote.
+    #[test]
+    fn git_tool_panels_and_actions() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        let (repo, mut app) = tui_app("gittool");
+        for c in [["config", "user.name", "T"], ["config", "user.email", "t@x"], ["config", "commit.gpgsign", "false"]] {
+            git(&repo, &c);
+        }
+        for (f, msg) in [("a.txt", "one"), ("b.txt", "two"), ("c.txt", "three")] {
+            std::fs::write(repo.join(f), format!("{msg}\n")).unwrap();
+            git(&repo, &["add", "-A"]);
+            git(&repo, &["commit", "-qm", msg]);
+        }
+        let remote = std::env::temp_dir().join(format!("devcmd-gittool-remote-{}.git", std::process::id()));
+        let _ = std::fs::remove_dir_all(&remote);
+        Command::new("git").args(["init", "-q", "--bare"]).arg(&remote).output().unwrap();
+        git(&repo, &["remote", "add", "origin", remote.to_str().unwrap()]);
+        git(&repo, &["push", "-q", "-u", "origin", "main"]);
+        app.after_change();
+        let mut term = Terminal::new(TestBackend::new(140, 36)).unwrap();
+
+        // Five panels and the main pane.
+        let screen = screen_text(&mut term, &mut app);
+        for t in ["1  Files · main", "2  Branches · 1 local · 1 remote", "3  Commits · main", "4  Stash", "5  Worktrees"] {
+            assert!(screen.contains(t), "{t}: {screen}");
+        }
+        // Switching through the keymap: <Tab>, numbers, 0 = main pane, esc back.
+        user(&mut app, KeyCode::Tab);
+        assert_eq!(app.tab, Tab::Branches);
+        user(&mut app, KeyCode::BackTab);
+        assert_eq!(app.tab, Tab::Status);
+        user(&mut app, KeyCode::Char('3'));
+        assert_eq!(app.tab, Tab::Log);
+        assert!(screen_text(&mut term, &mut app).contains("Commit "), "the main pane shows the commit");
+        user(&mut app, KeyCode::Char('0'));
+        assert_eq!(app.focus, Focus::Detail);
+        user(&mut app, KeyCode::Esc);
+        assert_eq!(app.focus, Focus::List);
+        // <leader>gz: the Stash panel; Git reopens on the panel used last.
+        for c in [' ', 'g', 'z'] {
+            user(&mut app, KeyCode::Char(c));
+        }
+        assert_eq!(app.tab, Tab::Stash);
+        app.run_action("tool.open:devices");
+        app.run_action("tool.open:git");
+        assert_eq!(app.tab, Tab::Stash);
+        // Old tool ids and panel action names keep working.
+        app.run_action("tool.open:log");
+        assert_eq!(app.tab, Tab::Log);
+        app.run_action("branches.new");
+        assert!(matches!(app.modal, Some(Modal::Input { .. })) && app.tab == Tab::Branches);
+        app.modal = None;
+        // A click on a panel's title focuses it.
+        screen_text(&mut term, &mut app);
+        let (r, _) = *app.hits.iter().find(|(_, h)| matches!(h, Hit::Key(KeyCode::Char('1'), _))).unwrap();
+        app.on_mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: r.x + 3, row: r.y, modifiers: KeyModifiers::NONE });
+        assert_eq!(app.tab, Tab::Status);
+
+        let pick = |app: &mut App, subject: &str| {
+            let i = app.log.iter().position(|l| l.commit.as_ref().is_some_and(|c| c.subject == subject)).unwrap_or_else(|| panic!("{subject} not in the log"));
+            app.log_pane.select(i);
+        };
+        // Cherry-pick a range: v marks one end, C applies two..three on a branch at one.
+        git(&repo, &["switch", "-q", "-c", "base", "HEAD~2"]);
+        app.after_change();
+        app.set_tab(Tab::Log);
+        press(&mut app, KeyCode::Char('a'));
+        pick(&mut app, "three");
+        press(&mut app, KeyCode::Char('v'));
+        pick(&mut app, "two");
+        press(&mut app, KeyCode::Char('C'));
+        assert!(matches!(&app.modal, Some(Modal::Confirm { message, .. }) if message.contains("Apply 2 commits")));
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(git(&repo, &["log", "--format=%s", "base"]), "three\ntwo\none");
+        // Fixup commit for "two", then autosquash it away.
+        press(&mut app, KeyCode::Char('a'));
+        std::fs::write(repo.join("b.txt"), "two fixed\n").unwrap();
+        git(&repo, &["add", "b.txt"]);
+        app.after_change();
+        pick(&mut app, "two");
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(git(&repo, &["log", "-1", "--format=%s"]), "fixup! two");
+        app.after_change();
+        pick(&mut app, "two");
+        press(&mut app, KeyCode::Char('X'));
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(git(&repo, &["log", "--format=%s", "base"]), "three\ntwo\none");
+        assert_eq!(git(&repo, &["show", "HEAD~1:b.txt"]), "two fixed");
+        // Bisect: start (HEAD bad, one good), then reset.
+        app.after_change();
+        pick(&mut app, "one");
+        press(&mut app, KeyCode::Char('B'));
+        press(&mut app, KeyCode::Enter);
+        let gitdir = repo.join(".git");
+        assert!(gitdir.join("BISECT_LOG").exists());
+        press(&mut app, KeyCode::Char('B'));
+        assert!(matches!(&app.modal, Some(Modal::Pick { items, .. }) if items.len() == 4));
+        for _ in 0..3 {
+            press(&mut app, KeyCode::Down);
+        }
+        press(&mut app, KeyCode::Enter);
+        assert!(!gitdir.join("BISECT_LOG").exists());
+        assert_eq!(git(&repo, &["branch", "--show-current"]), "base");
+
+        // Branches: rename, set upstream, delete a remote branch; force push asks.
+        app.set_tab(Tab::Branches);
+        let sel = |app: &mut App, name: &str| {
+            let i = app.branches.iter().position(|b| b.name == name).unwrap_or_else(|| panic!("no branch {name}"));
+            app.branch_pane.select(i);
+        };
+        sel(&mut app, "base");
+        press(&mut app, KeyCode::Char('e'));
+        typ(&mut app, "2");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(git(&repo, &["branch", "--show-current"]), "base2");
+        sel(&mut app, "base2");
+        press(&mut app, KeyCode::Char('u'));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(git(&repo, &["rev-parse", "--abbrev-ref", "base2@{upstream}"]), "origin/main");
+        git(&repo, &["push", "-q", "origin", "base2:feature"]);
+        app.after_change();
+        sel(&mut app, "origin/feature");
+        press(&mut app, KeyCode::Char('D'));
+        press(&mut app, KeyCode::Char('y'));
+        assert!(!git(&remote, &["branch"]).contains("feature"));
+        press(&mut app, KeyCode::Char('F'));
+        assert!(matches!(&app.modal, Some(Modal::Confirm { title, .. }) if title == "Force push"));
+        press(&mut app, KeyCode::Char('n'));
+        // Tags open from the branches panel too.
+        press(&mut app, KeyCode::Char('t'));
+        assert!(app.gx.view.is_some());
+        press(&mut app, KeyCode::Esc);
+
+        // Discard one hunk in the line view.
+        app.set_tab(Tab::Status);
+        std::fs::write(repo.join("c.txt"), "three\nmore\n").unwrap();
+        app.after_change();
+        assert_eq!(app.status.files.len(), 1);
+        press(&mut app, KeyCode::Char('v'));
+        press(&mut app, KeyCode::Char('d'));
+        assert!(matches!(&app.modal, Some(Modal::Confirm { title, .. }) if title == "Discard hunk"));
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(std::fs::read_to_string(repo.join("c.txt")).unwrap(), "three\n");
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(&remote);
+    }
+
+    /// The start screen: logo, buttons, recent repositories (kept in a test
+    /// file), keys through the keymap, init.lua editing and customisation.
+    #[test]
+    fn start_screen() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let (repo, mut app) = tui_app("start");
+        let other = repo.with_file_name(format!("devcmd-start-other-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&other);
+        std::fs::create_dir_all(&other).unwrap();
+        git(&other, &["init", "-q", "-b", "main"]);
+        let state = repo.join("state/recent-repos");
+        std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+        std::fs::write(&state, format!("{}\n/nonexistent/gone\n", other.display())).unwrap();
+        let cfg = repo.join("cfg");
+        app.lua_dir = Some(cfg.clone());
+        app.start_init(Some(state.clone()), std::time::Duration::from_millis(42));
+        assert_eq!(app.tab, Tab::Start);
+        // The current repository comes first; missing ones are dropped; the file follows.
+        assert_eq!(app.start.recent, vec![repo.clone(), other.clone()]);
+        assert_eq!(std::fs::read_to_string(&state).unwrap(), format!("{}\n{}\n", repo.display(), other.display()));
+        let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        let screen = screen_text(&mut term, &mut app);
+        for want in ["╔╦╗╔═╗╦  ╦╔═╗╔╦╗╔╦╗", "Find a repository", "Recent repositories", "Configuration (init.lua)", "started in 42 ms", "paired"] {
+            assert!(screen.contains(want), "{want}: {screen}");
+        }
+        // No plugin explorer registered: its button is left out.
+        assert!(!screen.contains("Plugins"), "{screen}");
+        // Inside a repository ⏎ opens Git; `g` (a button) beats move.top.
+        user(&mut app, KeyCode::Enter);
+        assert_eq!(app.tab.tool().id, "git");
+        for c in [' ', 'h'] {
+            user(&mut app, KeyCode::Char(c));
+        }
+        assert_eq!(app.tab, Tab::Start);
+        user(&mut app, KeyCode::Char('g'));
+        assert_eq!(app.tab.tool().id, "git");
+        app.run_action("tool.open:start");
+        // 2: the second recent repository.
+        user(&mut app, KeyCode::Char('2'));
+        assert_eq!(app.repo.as_deref(), Some(other.as_path()));
+        assert_eq!(app.start.recent[0], other);
+        // c: init.lua does not exist – created from the starter, opened in the editor; esc returns.
+        app.run_action("tool.open:start");
+        user(&mut app, KeyCode::Char('c'));
+        assert!(matches!(&app.modal, Some(Modal::Confirm { title, .. }) if title == "Create init.lua"));
+        user(&mut app, KeyCode::Char('y'));
+        assert!(std::fs::read_to_string(cfg.join("init.lua")).unwrap().contains("devcmd.startscreen.set"));
+        assert!(app.tab == Tab::Dotfiles && app.dotfiles.edit.is_some());
+        assert!(screen_text(&mut term, &mut app).contains("init.lua"));
+        user(&mut app, KeyCode::Esc);
+        assert!(app.tab == Tab::Start && app.dotfiles.edit.is_none());
+
+        // init.lua: own header, buttons and footer.
+        std::fs::write(
+            cfg.join("init.lua"),
+            r#"devcmd.startscreen.set({
+  header = { "HELLO THERE" },
+  buttons = {
+    { key = "x", icon = "*", desc = "Say hi", action = function() devcmd.notify("hi") end },
+    { key = "l", desc = "Commits", action = "tool.open:log" },
+  },
+  footer = function() return { "custom footer" } end,
+})"#,
+        )
+        .unwrap();
+        app.load_init(&cfg);
+        app.run_action("tool.open:devices");
+        app.run_action("tool.open:start");
+        let screen = screen_text(&mut term, &mut app);
+        assert!(screen.contains("HELLO THERE") && screen.contains("Say hi") && screen.contains("custom footer"), "{screen}");
+        assert!(!screen.contains("Find a repository"), "{screen}");
+        user(&mut app, KeyCode::Char('x'));
+        assert_eq!(app.toast.as_ref().map(|t| t.text.as_str()), Some("hi"));
+        user(&mut app, KeyCode::Char('l'));
+        assert_eq!(app.tab, Tab::Log);
+
+        // startscreen = false: no start screen.
+        let (repo2, mut off) = tui_app("start-off");
+        off.lua_opts.insert("startscreen".into(), super::app::lua::OptVal::Bool(false));
+        off.start_init(None, std::time::Duration::ZERO);
+        assert_eq!(off.tab, Tab::Status);
+        for d in [repo, other, repo2] {
+            let _ = std::fs::remove_dir_all(d);
+        }
     }
 }

@@ -46,6 +46,11 @@ pub(super) mod form;
 pub(super) mod panels;
 #[path = "t3.rs"]
 pub(super) mod t3;
+// The Git tool (panels) and the start screen.
+#[path = "gitview.rs"]
+pub(super) mod gitview;
+#[path = "start.rs"]
+pub(super) mod start;
 // Keymap engine glue and init.lua.
 #[path = "input.rs"]
 mod input;
@@ -75,6 +80,8 @@ pub enum Tab {
     Cache,
     Updates,
     Commands,
+    /// The start screen.
+    Start,
     /// A tool registered in init.lua (`devcmd.tool.register`), by index.
     Lua(u8),
 }
@@ -91,6 +98,13 @@ impl Tab {
     /// Views that only make sense inside a git repository.
     pub fn needs_repo(self) -> bool {
         self.tool().needs_repo
+    }
+    /// The title, with the panel for the Git tool (`Git Commits`).
+    pub fn label(self) -> String {
+        match super::tools::panel(self) {
+            Some((_, p)) => format!("Git {p}"),
+            None => self.title().to_string(),
+        }
     }
 }
 
@@ -137,6 +151,8 @@ pub enum Hit {
     Detail,
     Key(KeyCode, KeyModifiers),
     Editor,
+    /// A row of the start screen.
+    Start(usize),
 }
 
 #[derive(Debug, Default)]
@@ -501,6 +517,9 @@ pub struct App {
     pub panels: panels::PanelsState,
     pub commands: commands::CommandsState,
     pub form: Option<Box<form::Form>>,
+    /// The Git tool beyond its panels, and the start screen.
+    pub git: gitview::GitState,
+    pub start: start::StartState,
     /// The next load shows the spinner (user asked for it).
     dev_forced: bool,
 
@@ -640,6 +659,8 @@ impl App {
             panels: Default::default(),
             commands: Default::default(),
             form: None,
+            git: Default::default(),
+            start: Default::default(),
             dev_forced: false,
             modal: None,
             palette: None,
@@ -1515,6 +1536,9 @@ impl App {
         if self.extra_key_first(key) || self.tool_capture(key) {
             return;
         }
+        if gitview::is_panel(self.tab) && self.repo.is_some() && gitview::panel_key(self, key) {
+            return;
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Char(':') => return self.open_palette(),
@@ -1566,6 +1590,12 @@ impl App {
     /// Opens a tool: switches to its view or opens its overlay.
     pub fn open_tool(&mut self, tool: &'static super::tools::Tool) {
         match &tool.kind {
+            // Git opens on the panel used last.
+            super::tools::Kind::View(tab, _) if gitview::is_panel(*tab) => {
+                if !gitview::is_panel(self.tab) {
+                    self.set_tab(self.git.last)
+                }
+            }
             super::tools::Kind::View(tab, _) => self.set_tab(*tab),
             super::tools::Kind::Overlay(open) => {
                 self.touch_recent(tool.id);
@@ -1601,7 +1631,11 @@ impl App {
         self.tab = tab;
         self.focus = Focus::List;
         (super::tools::view(tab).open)(self);
-        self.fire("ToolEnter", id, vec![("tool", id.to_string())]);
+        // Git panels: `panel` is the former tool id (pattern "log" still matches).
+        match super::tools::panel(tab) {
+            Some((p, _)) => self.fire("ToolEnter", p, vec![("tool", id.to_string()), ("panel", p.to_string())]),
+            None => self.fire("ToolEnter", id, vec![("tool", id.to_string())]),
+        }
     }
 
     /// The built-in tabs became active.
@@ -1683,16 +1717,16 @@ impl App {
 
     /// `]` / `[`: next / previous view on the toolbar.
     fn cycle_toolbar(&mut self, delta: isize) {
-        let tabs: Vec<Tab> = self.toolbar_tools().iter().filter_map(|t| t.tab()).collect();
-        if tabs.is_empty() {
+        let tools: Vec<&'static super::tools::Tool> = self.toolbar_tools().into_iter().filter(|t| t.tab().is_some()).collect();
+        if tools.is_empty() {
             return;
         }
-        let n = tabs.len() as isize;
-        let next = match tabs.iter().position(|t| *t == self.tab) {
-            Some(i) => tabs[((i as isize + delta) % n + n) as usize % tabs.len()],
-            None => tabs[0],
+        let n = tools.len() as isize;
+        let next = match tools.iter().position(|t| t.id == self.tab.tool().id) {
+            Some(i) => tools[((i as isize + delta) % n + n) as usize % tools.len()],
+            None => tools[0],
         };
-        self.set_tab(next);
+        self.open_tool(next);
     }
 
     fn detail_key(&mut self, key: KeyEvent) -> bool {
@@ -3221,7 +3255,12 @@ impl App {
                         }
                     }
                     Hit::Detail => self.focus = Focus::Detail,
+                    Hit::Start(i) => start::click(self, i, double),
                     Hit::List(id) => {
+                        // Another panel of the Git tool: focus it first.
+                        if let Some(p) = gitview::panel_of(id).filter(|p| *p != self.tab && gitview::is_panel(self.tab)) {
+                            gitview::switch(self, p);
+                        }
                         let inner_y = rect.y;
                         let offset = self.pane_mut(id).state.offset();
                         let row = (m.row - inner_y) as usize + offset;
@@ -3282,6 +3321,9 @@ impl App {
         h.extend(super::gitx::tab_hints(self));
         if self.tab.needs_repo() {
             h.extend([hint("f", "fetch", KeyCode::Char('f')), hint("P", "push", KeyCode::Char('P'))]);
+        }
+        if gitview::is_panel(self.tab) {
+            h.push(hint("tab", "panels", KeyCode::Tab));
         }
         h
     }

@@ -54,7 +54,7 @@ DEVCMD_SNAPSHOT=/path/to/repo DEVCMD_KEYS="2,3,?" cargo test render_tabs -- --ig
 | `src/git.rs` | git CLI wrapper |
 | `src/config.rs` | `config.toml` |
 | `src/notify.rs` | Desktop notifications |
-| `src/tui/` | TUI: `app.rs` state & input, `ui.rs` rendering (title bar, toolbar, footer, built-in views), `tools.rs` tool registry, `launcher.rs` (`/`), `palette.rs` (`:`), `picker.rs` (Themes tool), `theme.rs` colour schemes and style helpers, `keymap.rs` keymap engine + `keydefs.rs` default actions + `input.rs` keys → actions, `lua.rs` init.lua, `keys.rs` key helpers, `editor.rs`, `highlight.rs`, `devtabs.rs` (Docker and Ports) |
+| `src/tui/` | TUI: `app.rs` state & input, `ui.rs` rendering (title bar, toolbar, footer, built-in views), `tools.rs` tool registry, `launcher.rs` (`/`), `palette.rs` (`:`), `picker.rs` (Themes tool), `theme.rs` colour schemes and style helpers, `keymap.rs` keymap engine + `keydefs.rs` default actions + `input.rs` keys → actions, `lua.rs` init.lua, `keys.rs` key helpers, `editor.rs`, `highlight.rs`, `devtabs.rs` (Docker and Ports), `gitview.rs` (the Git tool: panels, layout, the extra git actions), `start.rs` (start screen, recent repositories) |
 
 ## Adding a TUI tool
 

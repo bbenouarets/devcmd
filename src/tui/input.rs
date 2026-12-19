@@ -15,8 +15,8 @@ use crate::tui::theme as th;
 pub type MapRow = (String, String, String);
 
 impl App {
-    /// The active keymap modes: `[tool or sub-mode, "normal"]`, or one overlay
-    /// mode where unmapped keys are typed (true).
+    /// The active keymap modes: `[tool or sub-mode, "normal"]` (Git: `[panel,
+    /// "git", "normal"]`), or one overlay mode where unmapped keys are typed (true).
     pub fn key_chain(&self) -> (Vec<String>, bool) {
         let overlay = |m: &str| (vec![m.to_string()], true);
         if self.palette.is_some() {
@@ -49,6 +49,9 @@ impl App {
         if self.tab == Tab::Dotfiles && self.dotfiles.edit.is_some() {
             return overlay("editor");
         }
+        if let Some((panel, _)) = crate::tui::tools::panel(self.tab) {
+            return (vec![panel.to_string(), "git".to_string(), "normal".to_string()], false);
+        }
         let mode = match self.tab {
             Tab::Clean if self.storage.on => "storage",
             Tab::Sync if self.scheduled.on => "jobs",
@@ -68,6 +71,10 @@ impl App {
             return;
         }
         let key = Key::of(ev);
+        // Start screen: its buttons win over other mappings.
+        if self.seq.is_empty() && self.tab == Tab::Start && !self.key_chain().1 && start::capture(self, ev) {
+            return;
+        }
         if !self.seq.is_empty() && key.code == KeyCode::Esc {
             self.seq.clear();
             self.whichkey_shown = false;
@@ -124,7 +131,7 @@ impl App {
                     let ev = if Key::of(ev) == k { ev } else { k.event() };
                     if overlay {
                         self.on_key(ev);
-                    } else if !keymap::Keymaps::claimed(&chain[0], k) {
+                    } else if !chain.iter().any(|m| m != "normal" && keymap::Keymaps::claimed(m, k)) {
                         self.tool_raw(ev);
                     }
                 }
@@ -145,6 +152,11 @@ impl App {
 
     fn try_action(&mut self, name: &str) -> Result<(), String> {
         if let Some(id) = name.strip_prefix("tool.open:") {
+            // Former git tools: Git on that panel.
+            if let Some(tab) = crate::tui::tools::panel_tab(id) {
+                self.set_tab(tab);
+                return Ok(());
+            }
             let t = crate::tui::tools::find(id).ok_or_else(|| format!("no tool \"{id}\""))?;
             self.open_tool(t);
             return Ok(());
@@ -160,7 +172,7 @@ impl App {
             "keymaps" => self.open_keymaps(),
             "reload" => self.lua_reload(),
             "nop" => {}
-            "git.fetch" | "git.pull" | "git.push" => self.git_remote(name),
+            "git.fetch" | "git.pull" | "git.push" | "git.force_push" => self.git_remote(name),
             "pane.back" => {
                 if self.focus == Focus::Detail {
                     self.focus = Focus::List;
@@ -176,13 +188,17 @@ impl App {
                     return Ok(());
                 }
                 let (chain, overlay) = self.key_chain();
-                if chain[0] != def.mode {
-                    // A tool's action: switch to the tool first, like the palette does.
-                    match crate::tui::tools::find(def.mode).and_then(|t| t.tab()) {
+                if !chain.iter().any(|m| m == def.mode) {
+                    // A tool's action: switch to the tool (or Git panel) first, like the palette does.
+                    let tab = match def.mode {
+                        "git" => Some(self.git.last),
+                        m => crate::tui::tools::panel_tab(m).or_else(|| crate::tui::tools::find(m).and_then(|t| t.tab())),
+                    };
+                    match tab {
                         Some(tab) if !overlay => self.set_tab(tab),
                         _ => return Err(format!("{name} works only in {}", def.mode)),
                     }
-                    if self.key_chain().0[0] != def.mode {
+                    if !self.key_chain().0.iter().any(|m| m == def.mode) {
                         return Err(format!("{name}: not available in this view"));
                     }
                 }
@@ -204,6 +220,7 @@ impl App {
         match name {
             "git.fetch" => self.spawn_git("fetch", "Fetched", |r| git::run_verbose(r, &["fetch", "--all", "--prune"])),
             "git.pull" => self.spawn_git("pull", "Pulled", |r| git::run_verbose(r, &["pull", "--ff-only"])),
+            "git.force_push" => self.force_push(),
             _ => self.spawn_git("push", "Pushed", git::push),
         }
     }
@@ -222,18 +239,18 @@ impl App {
         (crate::tui::tools::view(self.tab).key)(self, key)
     }
 
-    /// The action behind a built-in key in the active modes.
-    fn action_for_key(&self, mode: &str, code: KeyCode, mods: KeyModifiers) -> Option<&'static str> {
+    /// The action behind a built-in key in the active modes (first mode first).
+    fn action_for_key(&self, chain: &[String], code: KeyCode, mods: KeyModifiers) -> Option<&'static str> {
         let k = Key::new(code, mods);
         let is = |d: &&keymap::Def| keymap::parse_seq(d.key, &[]).is_ok_and(|s| s == [k]);
-        TOOL_DEFS.iter().filter(|d| d.mode == mode).find(is).or_else(|| keymap::GLOBAL_DEFS.iter().find(is)).map(|d| d.action)
+        chain.iter().find_map(|m| TOOL_DEFS.iter().filter(|d| d.mode == m).find(is)).or_else(|| keymap::GLOBAL_DEFS.iter().find(is)).map(|d| d.action)
     }
 
     /// A clicked hint: runs the tool action behind its key (also keys the
     /// global ones would catch, like `j`), else the key as the handlers know it.
     pub fn press_hint(&mut self, code: KeyCode, mods: KeyModifiers) {
         let (chain, _) = self.key_chain();
-        let tool_action = TOOL_DEFS.iter().filter(|d| d.mode == chain[0]).find(|d| keymap::parse_seq(d.key, &[]).is_ok_and(|s| s == [Key::new(code, mods)]));
+        let tool_action = chain.iter().find_map(|m| TOOL_DEFS.iter().filter(|d| d.mode == m).find(|d| keymap::parse_seq(d.key, &[]).is_ok_and(|s| s == [Key::new(code, mods)])));
         match tool_action {
             Some(d) => self.run_action(d.action),
             None => self.on_key(crate::tui::keys::event(code, mods)),
@@ -244,7 +261,7 @@ impl App {
     pub fn hint_key(&self, h: &Hint) -> Option<String> {
         let (chain, _) = self.key_chain();
         let refs: Vec<&str> = chain.iter().map(String::as_str).collect();
-        match self.action_for_key(&chain[0], h.code, h.mods) {
+        match self.action_for_key(&chain, h.code, h.mods) {
             Some(a) => self.keys.lhs_of(a, &refs).map(|s| self.keys.pretty(&s)),
             None => Some(h.key.to_string()),
         }
@@ -299,7 +316,11 @@ impl App {
                 }
             }
             rows.sort_by(|a, b| (a.0.starts_with("<leader>"), a.0.to_lowercase(), &a.0).cmp(&(b.0.starts_with("<leader>"), b.0.to_lowercase(), &b.0)));
-            let title = if mode == "normal" { "Everywhere (normal)".to_string() } else { format!("{} ({mode})", crate::tui::tools::find(mode).map(|t| t.title).unwrap_or(mode)) };
+            let title = match crate::tui::tools::panel_tab(mode).and_then(crate::tui::tools::panel) {
+                _ if mode == "normal" => "Everywhere (normal)".to_string(),
+                Some((_, p)) => format!("Git {p} ({mode})"),
+                None => format!("{} ({mode})", crate::tui::tools::find(mode).map(|t| t.title).unwrap_or(mode)),
+            };
             out.push((title, rows));
         }
         out

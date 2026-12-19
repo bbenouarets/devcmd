@@ -57,6 +57,8 @@ pub enum Act {
     DeleteTag { name: String, remote: bool },
     Abort(Op),
     Resolve(String),
+    /// Throw away a hunk of the working tree (the patch to reverse).
+    DiscardHunk(String),
 }
 
 /// Background results (see `JobResult::GitX`).
@@ -1043,10 +1045,7 @@ pub fn tab_key(app: &mut App, key: KeyEvent) -> bool {
         }
         (Tab::Log, KeyCode::Char('t')) => {
             let at = selected_commit(app).unwrap_or_else(|| "HEAD".into());
-            match Refs::open(&repo, RefKind::Tags, at) {
-                Ok(r) => app.gx.view = Some(View::Refs(r)),
-                Err(e) => error(app, &e.to_string()),
-            }
+            open_tags(app, at);
         }
         (Tab::Log, KeyCode::Char('z')) => match Refs::open(&repo, RefKind::Reflog, String::new()) {
             Ok(r) => app.gx.view = Some(View::Refs(r)),
@@ -1064,6 +1063,23 @@ pub fn tab_key(app: &mut App, key: KeyEvent) -> bool {
         _ => return false,
     }
     true
+}
+
+/// The tags overlay; `n` there tags `at`.
+pub fn open_tags(app: &mut App, at: String) {
+    let Some(repo) = app.repo.clone() else { return };
+    match Refs::open(&repo, RefKind::Tags, at) {
+        Ok(r) => app.gx.view = Some(View::Refs(r)),
+        Err(e) => error(app, &e.to_string()),
+    }
+}
+
+/// Opens the conflict view if an operation stopped on conflicts.
+pub fn show_conflicts(app: &mut App) {
+    let Some(repo) = app.repo.clone() else { return };
+    if app.gx.view.is_none() && !conflicted_files(&repo).is_empty() {
+        app.gx.view = Some(View::Conflicts(Conflicts::open(&repo)));
+    }
 }
 
 fn apply_filter(app: &mut App, q: String) {
@@ -1119,6 +1135,7 @@ pub fn hints(app: &App) -> Option<Vec<Hint>> {
             hint("v", if h.anchor.is_some() { "end range" } else { "select range" }, KeyCode::Char('v')),
             hint("n/N", "next/prev hunk", KeyCode::Char('n')),
             hint("tab", if h.staged { "show unstaged" } else { "show staged" }, KeyCode::Tab),
+            hint("d", "discard hunk", KeyCode::Char('d')),
             esc,
         ],
         View::Rebase(_) => vec![
@@ -1257,6 +1274,7 @@ pub fn on_confirm(app: &mut App, a: Act) {
         }
         Act::Abort(op) => (git::run_verbose(&repo, &[op.name(), "--abort"]), format!("Aborted the {}", op.name())),
         Act::Resolve(path) => (git::run(&repo, &["add", "--", &path]), format!("Marked {path} as resolved")),
+        Act::DiscardHunk(patch) => (git::apply_worktree(&repo, &patch, true), "Hunk discarded".to_string()),
     };
     match res {
         Ok(_) => app.toast(Level::Success, ok),
@@ -1373,6 +1391,16 @@ fn hunks_key(app: &mut App, h: &mut Hunks, key: KeyEvent) -> Next {
             h.cursor = 0;
             if let Err(e) = h.reload(&repo) {
                 error(app, &e.to_string());
+            }
+        }
+        KeyCode::Char('d') if h.staged => app.toast(Level::Info, "Discard works on unstaged changes – tab switches"),
+        KeyCode::Char('d') => {
+            let rows = h.rows();
+            if let Some(&(hi, Some(_))) = rows.get(h.cursor)
+                && let Some(patch) = build_patch(&h.patch, hi, &|_| true, false)
+            {
+                let n = h.patch.hunks[hi].lines.iter().filter(|l| l.starts_with(['+', '-'])).count();
+                confirm(app, "Discard hunk", &format!("Throw away this hunk of {} ({n} changed lines)? This cannot be undone.", h.path), Act::DiscardHunk(patch), true);
             }
         }
         KeyCode::Char(' ') | KeyCode::Char('s') | KeyCode::Enter => {

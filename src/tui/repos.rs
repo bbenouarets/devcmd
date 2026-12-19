@@ -233,6 +233,7 @@ impl App {
     pub(super) fn switch_repo(&mut self, path: PathBuf) {
         self.repo_name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         self.cwd = path.clone();
+        self.remember_repo(&path);
         self.repo = Some(path);
         self.status_pane = Pane::default();
         self.log_pane = Pane::default();
