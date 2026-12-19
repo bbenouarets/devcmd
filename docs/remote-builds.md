@@ -133,15 +133,18 @@ Every device's background service answers `http://127.0.0.1:9420/cache/…` on t
 | Tool | How it is connected |
 | --- | --- |
 | Rust (sccache) | Builds devcmd runs (`build`, `test`, `run`, `remote` – here and as a build device) get `RUSTC_WRAPPER=sccache` and the cache's address; needs `sccache` (`cargo install sccache`, `brew install sccache`). Your own shell: `eval "$(devcmd cache env)"` |
+| Go (1.24+) | Builds devcmd runs get `GOCACHEPROG="devcmd cache goprog"`: a helper that answers Go's cache protocol from a local folder (`<cache dir>/devcmd/go`, entries unused for 5 days go) and looks up misses and uploads new entries in the shared cache. Downloads are checked against their SHA-256. Your own shell: `eval "$(devcmd cache env)"` (or `go env -w GOCACHEPROG=…` with the line it prints) |
 | Gradle | `devcmd cache use`/`host` writes `~/.gradle/init.d/devcmd-cache.gradle` with the remote HTTP build cache (push on); builds devcmd runs turn the build cache on, elsewhere use `--build-cache` or `org.gradle.caching=true` |
 | Bazel | `devcmd cache env` prints the `--remote_cache=http://…/cache/bazel` line for your `.bazelrc` |
 
 Good to know:
 
 - sccache only finds an entry when the absolute paths match: dependencies from crates.io hit across projects and between devices with the same user name and OS; your own crates hit when the workspace path is the same (remote builds of the same device and project are). Incremental builds (debug builds of your own crates) are not cached by sccache.
-- Only devices with the same OS and architecture share compiled Rust code; Gradle's cache entries are portable.
+- Only devices with the same OS and architecture share compiled Rust code; Gradle's cache entries are portable. Go's cache keys contain the Go version, GOOS/GOARCH and the build flags, so Go shares exactly what fits – also `go test` results (`(cached)`).
+- With Go, GOCACHEPROG replaces Go's own cache folder. Without a running devcmd service it works as a plain local cache (one line on stderr says so).
 - The sccache server for devcmd builds runs on port 4227, separate from an sccache you use yourself.
 - Every paired device can read and write the host's cache, and what it writes ends up in builds of the others – the same trust as for remote builds.
+- npm/pnpm/yarn are not connected: their stores are package downloads (not build results), keyed and hard-linked locally, and have no HTTP cache protocol – a registry mirror would be the tool for that. Turborepo/Nx remote caches use their own APIs.
 
 ## Cleaning up and turning it off
 

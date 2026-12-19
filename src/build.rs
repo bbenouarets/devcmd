@@ -1088,6 +1088,11 @@ fn run_job(req: Request, client: &str, job: Job) -> Result<()> {
     if let Some(opts) = crate::cache::gradle_opts() {
         cmd.env("GRADLE_OPTS", opts);
     }
+    if std::env::var_os("GOCACHEPROG").is_none()
+        && let Some(prog) = crate::cache::go_prog()
+    {
+        cmd.env("GOCACHEPROG", prog);
+    }
     if job.color {
         cmd.env("CLICOLOR_FORCE", "1");
     }

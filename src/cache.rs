@@ -7,7 +7,8 @@
 //!
 //! Every device answers `http://127.0.0.1:<port>/cache/<namespace>/<key>` on
 //! loopback with plain GET/PUT/HEAD – the protocol of sccache's WebDAV backend,
-//! Gradle's HTTP build cache and Bazel's HTTP remote cache. On the host the
+//! Gradle's HTTP build cache and Bazel's HTTP remote cache; Go reaches it
+//! through `devcmd cache goprog` (GOCACHEPROG, see gocache.rs). On the host the
 //! request goes to the local store; elsewhere devcmd forwards it encrypted to
 //! the host. If the host cannot be reached, a local store stands in, so builds
 //! never fail because of the cache.
@@ -375,7 +376,7 @@ fn forward(cfg: &Config, host: &str, mut req: Request, rest: &str) -> std::resul
 }
 
 /// Reads an HTTP response head: status, Content-Length and body bytes read past it.
-fn read_head(conn: &mut dyn Read) -> Result<(u16, Option<u64>, Vec<u8>)> {
+pub(crate) fn read_head(conn: &mut dyn Read) -> Result<(u16, Option<u64>, Vec<u8>)> {
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 4096];
     loop {
@@ -427,6 +428,12 @@ pub fn build_env(sccache: Option<&Path>) -> Vec<(String, String)> {
         ("SCCACHE_WEBDAV_DISABLE_CREATE_DIR".into(), "true".into()),
         ("SCCACHE_SERVER_PORT".into(), SCCACHE_PORT.into()),
     ]
+}
+
+/// GOCACHEPROG for builds devcmd runs: Go's cache through the shared cache.
+pub fn go_prog() -> Option<String> {
+    let cfg = Config::load().ok()?;
+    (active(&cfg) && cfg.cache.token.as_deref().is_some_and(|t| !t.is_empty())).then(crate::gocache::prog)
 }
 
 /// GRADLE_OPTS for builds devcmd runs: turns Gradle's build cache on, whose
@@ -575,6 +582,9 @@ fn hints(cfg: &Config) {
         Some(_) => println!("  Rust: builds devcmd runs use sccache with the shared cache."),
         None => println!("  Rust: install sccache to share compiled crates (cargo install sccache / brew install sccache)."),
     }
+    if which("go").is_some() {
+        println!("  Go: builds devcmd runs use the shared cache (GOCACHEPROG, Go 1.24 or newer).");
+    }
     if let Some(p) = gradle_init().filter(|p| p.exists()) {
         println!("  Gradle: {} enables the shared build cache.", p.display());
     }
@@ -582,7 +592,7 @@ fn hints(cfg: &Config) {
         println!("  \x1b[33m!\x1b[0m The cache is served by the background service: devcmd service install");
     }
     let _ = cfg;
-    println!("  \x1b[2mYour own shell, Bazel: devcmd cache env\x1b[0m");
+    println!("  \x1b[2mYour own shell (sccache, Go), Bazel: devcmd cache env\x1b[0m");
 }
 
 fn which(tool: &str) -> Option<PathBuf> {
@@ -599,6 +609,9 @@ pub fn env() -> Result<()> {
     let sccache = which("sccache").map(|p| p.display().to_string()).unwrap_or_else(|| "sccache".into());
     for (k, v) in build_env(Some(Path::new(&sccache))) {
         println!("export {k}={}", shell_quote(&v));
+    }
+    if which("go").is_some() {
+        println!("export GOCACHEPROG={}", shell_quote(&crate::gocache::prog()));
     }
     let base = cfg.self_url().replacen("http://", &format!("http://devcmd:{token}@"), 1);
     println!("# Bazel: build --remote_cache={base}/cache/bazel");
@@ -645,7 +658,12 @@ pub fn status() -> Result<()> {
         let s: Stats = serde_json::from_str(&body).unwrap_or_default();
         println!("  This device's service since its start: {} hits, {} misses, {} writes", s.hits, s.misses, s.writes);
     }
-    println!("  sccache: {}  ·  Gradle init script: {}", if which("sccache").is_some() { "installed" } else { "not installed" }, if gradle_init().is_some_and(|p| p.exists()) { "yes" } else { "no" });
+    println!(
+        "  sccache: {}  ·  Go: {}  ·  Gradle init script: {}",
+        if which("sccache").is_some() { "installed" } else { "not installed" },
+        if which("go").is_some() { "GOCACHEPROG in devcmd builds" } else { "not installed" },
+        if gradle_init().is_some_and(|p| p.exists()) { "yes" } else { "no" }
+    );
     Ok(())
 }
 

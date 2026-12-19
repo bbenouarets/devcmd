@@ -146,8 +146,9 @@ devcmd test  [--on <device>] [-r] [-- tool args]
 devcmd run   [--on <device>] [-r] [-- program args]
 devcmd remote [--on <device>] -- '<shell command>'
 devcmd dev [--on <device>] [-p PORT] [-- <command>]   # dev server there with live file sync for hot reload, ports on localhost; default: dev = "…" in .devcmd.toml, package.json dev/start/serve, Django, Rails, Go (Air)
-devcmd cache host on [--max 20G]     # this device keeps the shared build cache (sccache, Gradle, Bazel)
+devcmd cache host on [--max 20G]     # this device keeps the shared build cache (sccache, Go, Gradle, Bazel)
 devcmd cache use <device>|off        # builds here use it; devcmd cache [status|clear|env]
+eval "$(devcmd cache env)"           # own shell: sccache env + GOCACHEPROG="devcmd cache goprog" (Go 1.24+)
 ```
 - **Project detection:** the nearest project file above the current directory decides the language: `go.mod`, `Cargo.toml`, `*.csproj`/`*.sln`, `Package.swift`, `*.xcodeproj`/`*.xcworkspace`, `package.json`, `pyproject.toml`/`requirements.txt`, `build.gradle(.kts)`/`pom.xml`. devcmd runs the usual tool (`go build ./...`, `cargo build`, `dotnet build`, `swift build`, `xcodebuild`, npm/bun/pnpm/yarn, a venv + pip/uv, gradle/maven). `-r` selects the release configuration.
 - **Sleeping build device:** if it has a known MAC, devcmd wakes it and waits up to a minute.

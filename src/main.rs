@@ -15,6 +15,7 @@ mod dockerx;
 mod envsync;
 mod expose;
 mod git;
+mod gocache;
 mod latency;
 mod logs;
 mod handoff;
@@ -316,7 +317,7 @@ enum Cmd {
     /// devcmd schedule add nightly --every 1d --at 03:00 -- test --on mac
     #[command(subcommand)]
     Schedule(ScheduleCmd),
-    /// Shared build cache between paired devices (sccache, Gradle, Bazel):
+    /// Shared build cache between paired devices (sccache, Go, Gradle, Bazel):
     /// devcmd cache host on (on one device), devcmd cache use <device> (on the others)
     Cache {
         #[command(subcommand)]
@@ -693,8 +694,11 @@ enum CacheCmd {
     Use { device: String },
     /// Empty the cache on this device
     Clear,
-    /// Shell lines to use the cache in your own shell (sccache, Bazel)
+    /// Shell lines to use the cache in your own shell (sccache, Go, Bazel)
     Env,
+    /// Go's GOCACHEPROG helper (started by the go command)
+    #[command(hide = true)]
+    Goprog,
 }
 
 #[derive(Subcommand)]
@@ -1126,7 +1130,7 @@ fn real_main() -> Result<()> {
     let cli = Cli::parse();
     // Every installation is server and client: make sure the service runs.
     // Not for the macOS app's queries: app and service run independently.
-    if !matches!(cli.command, Some(Cmd::Service(_) | Cmd::Credential { .. } | Cmd::Serve { .. } | Cmd::Mcp | Cmd::App { .. }) | Some(Cmd::Vault(VaultCmd::Daemon { .. } | VaultCmd::Uninstall))) {
+    if !matches!(cli.command, Some(Cmd::Service(_) | Cmd::Credential { .. } | Cmd::Serve { .. } | Cmd::Mcp | Cmd::App { .. }) | Some(Cmd::Vault(VaultCmd::Daemon { .. } | VaultCmd::Uninstall)) | Some(Cmd::Cache { cmd: Some(CacheCmd::Goprog) })) {
         sync::service::ensure();
     }
     match cli.command {
@@ -1234,6 +1238,7 @@ fn real_main() -> Result<()> {
             CacheCmd::Use { device } => cache::use_host(&device),
             CacheCmd::Clear => cache::clear(),
             CacheCmd::Env => cache::env(),
+            CacheCmd::Goprog => gocache::run(),
         },
         Some(Cmd::Schedule(c)) => schedule::run(match c {
             ScheduleCmd::Add { name, every, at, dir, args } => schedule::Action::Add { name, every, at, dir, args },
