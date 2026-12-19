@@ -82,6 +82,7 @@ docker = "<leader>D"
 devcmd.g.mapleader = " "            -- set it first: mappings use the leader in effect when defined
 devcmd.o.timeoutlen = 800
 devcmd.o.theme = "tokyonight-storm"
+devcmd.o.layout = { narrow = 110, tools = { git = { ratio = 40 }, run = { aside = false } } }
 
 devcmd.keymap.set("normal", "<C-s>", "git.push", { desc = "push" })
 devcmd.keymap.set("status", "S", "status.stage_all")
@@ -109,7 +110,7 @@ Everything lives in the global `devcmd`.
 | Function | |
 | --- | --- |
 | `devcmd.g.mapleader` | leader key (vim notation, default `" "`) |
-| `devcmd.o.<option>` | `timeoutlen`, `whichkey_delay` (ms), `theme`, `border`, `statusline`, `icons`, `transparent`, `density`, `cursorline`, `toolbar` (list of tool ids), `startscreen` (boolean), `colors` (table like `[tui.colors]`), `plugins_autocheck` (look for plugin updates at startup); the `[tui]` value is the default, init.lua wins; unknown names are an error |
+| `devcmd.o.<option>` | `timeoutlen`, `whichkey_delay` (ms), `theme`, `border`, `statusline`, `icons`, `transparent`, `density`, `cursorline`, `toolbar` (list of tool ids), `startscreen` (boolean), `colors` (table like `[tui.colors]`), `layout` (table like [`[tui.layout]`](tui.md#window-keys): `focus_grow`, `narrow`, `stack`, `tabs_below`, `aside`, `aside_min`, `tools = { git = { ratio = 40 } }`), `plugins_autocheck` (look for plugin updates at startup); the `[tui]` value is the default, init.lua wins; unknown names are an error |
 | `devcmd.keymap.set(mode, lhs, rhs, opts)` | `mode`: a name (`"n"` = `"normal"`) or a list; `rhs`: an action / user command name or a function (gets the context table); `opts.desc` for help and which-key |
 | `devcmd.keymap.del(mode, lhs)` | removes a mapping (also a built-in one) |
 | `devcmd.keymap.group(mode, lhs, name)` | names a prefix in the which-key popup (`"+git"`) |
@@ -185,7 +186,7 @@ devcmd.tool.register({
 devcmd.keymap.set("normal", "<leader>o", "tool.open:todo", { desc = "TODO" })
 ```
 
-`render(ctx)` returns a list of items – strings or tables `{ text, detail, hl }` (`hl`: `green`, `red`, `yellow`, `accent`, `mauve`, `teal`, `peach`, `subtle`) – or `{ title, items, detail, empty }`. devcmd draws the list (and a detail pane when an item or the result has `detail`: a string or a list of lines); `j`/`k`, the mouse and `R` work as everywhere. `keys` are mappings in the tool's mode (its id); functions get the context with the selected `item`. `render` runs when the tool opens, after its keys and after `R`/`devcmd.api.refresh()`. The tool appears in the launcher (`/`), the palette and can be pinned (`toolbar`).
+`render(ctx)` returns a list of items – strings or tables `{ text, detail, hl }` (`hl`: `green`, `red`, `yellow`, `accent`, `mauve`, `teal`, `peach`, `subtle`) – or `{ title, items, detail, empty }`. devcmd draws the list (and a detail pane when an item or the result has `detail`: a string or a list of lines); `j`/`k`, the mouse and `R` work as everywhere. `keys` are mappings in the tool's mode (its id); functions get the context with the selected `item`. `render` runs when the tool opens, after its keys and after `R`/`devcmd.api.refresh()`. `layout = { ratio = 40 }` in the spec sets the list's share (default 45 %); the tool follows the [adaptive layout](tui.md#adaptive-layout) and the window keys like the built-in ones. The tool appears in the launcher (`/`), the palette and can be pinned (`toolbar`).
 
 ## Plugins
 

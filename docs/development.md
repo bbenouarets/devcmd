@@ -14,6 +14,15 @@ Text snapshot of the TUI for a repository, optionally with a key sequence:
 DEVCMD_SNAPSHOT=/path/to/repo DEVCMD_KEYS="2,3,?" cargo test render_tabs -- --ignored --nocapture
 ```
 
+Text frames of every tool at 80×24, 120×40 and 200×50 (`DEVCMD_TOOLS=git,run` for some), and the draw time per frame of each tool:
+
+```sh
+DEVCMD_FRAMES=/tmp/frames DEVCMD_SNAPSHOT=/path/to/repo cargo test --release frames -- --ignored
+DEVCMD_BENCH=/path/to/repo cargo test --release draw_bench -- --ignored --nocapture
+```
+
+Time to the first frame of the real binary (in a terminal): `DEVCMD_TUI_EXIT=first-frame devcmd tui <repo>` draws once, exits and prints `first frame after … ms` to stderr.
+
 ## Layout
 
 | Module | Responsibility |
@@ -55,7 +64,7 @@ DEVCMD_SNAPSHOT=/path/to/repo DEVCMD_KEYS="2,3,?" cargo test render_tabs -- --ig
 | `src/git.rs` | git CLI wrapper |
 | `src/config.rs` | `config.toml` |
 | `src/notify.rs` | Desktop notifications |
-| `src/tui/` | TUI: `app.rs` state & input, `ui.rs` rendering (title bar, toolbar, footer, built-in views), `tools.rs` tool registry, `launcher.rs` (`/`), `palette.rs` (`:`), `picker.rs` (Themes tool), `theme.rs` colour schemes and style helpers, `keymap.rs` keymap engine + `keydefs.rs` default actions + `input.rs` keys → actions, `lua.rs` init.lua, `keys.rs` key helpers, `editor.rs`, `highlight.rs`, `docker.rs` (Docker tool: sections, one keymap mode each, detail views, actions), `devtabs.rs` (container listing, Ports, Run), `gitview.rs` (the Git tool: panels, layout, the extra git actions), `start.rs` (start screen, recent repositories) |
+| `src/tui/` | TUI: `app.rs` state & input, `ui.rs` rendering (tabline, statusline, key hints, pane frames, built-in views), `layout.rs` the shared adaptive layout and window keys, `tools.rs` tool registry, `launcher.rs` (`/`), `palette.rs` (`:`), `picker.rs` (Themes tool), `theme.rs` colour schemes and style helpers, `keymap.rs` keymap engine + `keydefs.rs` default actions + `input.rs` keys → actions, `lua.rs` init.lua, `keys.rs` key helpers, `editor.rs`, `highlight.rs`, `docker.rs` (Docker tool: sections, one keymap mode each, detail views, actions), `devtabs.rs` (container listing, Ports, Run), `gitview.rs` (the Git tool: panels, layout, the extra git actions), `start.rs` (start screen, recent repositories) |
 
 ## Adding a TUI tool
 
@@ -69,6 +78,16 @@ Every view of the TUI is a tool in `src/tui/tools.rs` (`TOOLS`): id (for `[tui] 
    - `open(app)` – load data when the tool becomes active; `detail(app, force)` – reload the right pane;
 3. one `Tool { … kind: Kind::View(Tab::…, View { draw, key, hints, open, detail, pane: Some(|a| &mut a.….pane), refresh: None, capture: None }) }` entry in `TOOLS` (`capture`: keys before the global ones, for typing modes or an editor – also add the typing state to `App::key_chain` in `src/tui/input.rs` as an overlay mode);
 4. its keys as named actions: one row per action in `src/tui/keydefs.rs` (`d(mode, lhs, "<tool>.<action>", desc)`; `k(…, key)` when the default key differs from the key the handler matches, e.g. because space is the leader), and its leader sequence (`<leader>…` → `tool.open:<id>`) in `GLOBAL_DEFS` in `src/tui/keymap.rs`.
+
+### Layout and look
+
+Draw functions get the tool's body and declare a structure; `src/tui/layout.rs` decides the rest from the terminal size, the focus, `[tui.layout]` and the sizes the user set with the window keys (a per-frame context set by `layout::begin`, like the theme's look):
+
+- **list and detail:** `let (list, detail) = ui::split(area, 45)` – 45 is the list's default share. Side by side, stacked, one pane at a time (the other `Rect` is empty – skip drawing into empty rects) or maximised;
+- **panel column and main pane** (Git): `layout::columns(area, 30)` – `None` on narrow terminals, where the tool shows one panel at a time;
+- **one full view:** use `area` as it is.
+
+For the look use the helpers instead of literal glyphs and colours, so schemes, `icons`, `border` and `statusline` apply: `ui::pane_block(ui::title_line(name, Some(count), focused).fit(area.width), focused)` (title left, counts right), `ui::render_list` (cursorline, scrollbar, empty state), `ui::draw_detail`, `theme::State::{Running, Ok, Stopped, Off, Warn, Err, Busy, Info, Marked}` (`.span()` as a row's first column, `.label(text)`), `theme::badge`, `theme::fit` / `fit_right` (columns with `…`), `theme::section`, `theme::icon(nerd, unicode, ascii)`. Empty texts follow one convention: the first line is the message, further lines or text after ` – ` a hint (keys like `b build · t test` are drawn as keys); a trailing `…` adds a spinner, `✗ ` marks an error, `✓ ` a good state. Long lists render only their visible rows with `ui::list_window` / `ui::render_window`. Work that can take time (git, docker, network) runs in `App::spawn` / `spawn_quiet`, never in a draw or key handler.
 
 ### Keymaps
 

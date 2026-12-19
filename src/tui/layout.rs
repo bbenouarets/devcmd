@@ -535,7 +535,7 @@ mod tests {
 
     #[test]
     fn preferences_are_kept() {
-        let dir = std::env::temp_dir().join(format!("devcmd-layout-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("devcmd-layout-prefs-{}", std::process::id()));
         let file = dir.join("layout.json");
         let _ = std::fs::remove_dir_all(&dir);
         let mut st = State::load(Some(file.clone()));

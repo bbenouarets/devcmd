@@ -1603,6 +1603,17 @@ m.setup()
     }
 
     #[test]
+    fn layout_option() {
+        let (base, app) = setup("layout", "devcmd.o.layout = { narrow = 110, stack = \"tabs\", tools = { git = { ratio = 40 }, run = { aside = false } } }\n");
+        let errors: Vec<_> = app.notes.items.iter().filter(|n| n.level == Level::Error).map(|n| n.text.clone()).collect();
+        assert!(errors.is_empty(), "{errors:?}");
+        let o = &app.layout.opts;
+        assert_eq!((o.narrow, o.stack), (110, crate::tui::layout::Stack::Tabs));
+        assert_eq!((o.tools["git"].ratio, o.tools["run"].aside), (Some(40), Some(false)));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn starter_runs_cleanly() {
         let (base, app) = setup("starter", &starter());
         let errors: Vec<_> = app.notes.items.iter().filter(|n| n.level == Level::Error).map(|n| n.text.clone()).collect();

@@ -59,6 +59,55 @@ The Ports tab refreshes every 5 seconds, the Docker tool while it is shown (see 
 
 Open sync conflicts are shown in the top right of every tab (`▲ 2 sync conflicts`, clickable). New conflicts also appear as a notice.
 
+## Screen and layout
+
+From top to bottom: the **tabline** (logo, pinned tools, the temporary slot, `/ more`), the tool, the **statusline** and the **key hints**.
+
+- **Statusline** (like lualine, drawn in the `statusline` style): the mode (`NORMAL`, `INSERT`, `COMMAND`, `PENDING` …) and the tool with its panel (`GIT FILES`, `› DETAIL` when the right pane has the focus, `⤢` when it is maximised); then the repository and branch with ahead/behind or `✓`, the number of changed files and running jobs; on the right sync conflicts (click → Sync), the port while devcmd serves, unread notifications (click → `N`), the device name and the time.
+- **Key hints:** the tool's most important keys; `? help` and `^c quit` at the right.
+- **Panes:** the name on the left of the frame (`▸` and the accent colour when focused), counts or state on the right (`0/3 running`, `+12 −4`), a scrollbar on the right border of long lists, the selected row as a cursorline. Empty lists say what to do (`No runs yet` · `b build · t test …`), loading lists show a spinner, errors start with `✗`.
+- **States** look the same in every tool: `●` running/online, `✓` done/in sync, `■` stopped, `○` off/never, `▲` needs attention, `✗` failed, `◐` busy, `◉` marked – Nerd Font or ASCII glyphs with `icons`.
+
+### Adaptive layout
+
+Tools with a list and a detail (or Git's panel column and diff) share one layout that follows the terminal:
+
+| Width | Layout |
+| --- | --- |
+| from 100 columns | side by side; the focused pane grows a little (`focus_grow`) |
+| below 100 columns | stacked; when the panes would get lower than 24 rows, one pane at a time with a strip (`list` · `detail`) – `tab` switches |
+| from 190 columns | a **Keys** column at the right lists the tool's keys and the window keys |
+
+### Window keys
+
+| Key | Action |
+| --- | --- |
+| `<C-w>h` / `<C-w>l` | focus the list / the detail (`<C-w>w`, `<C-w><C-w>`: the other one) |
+| `<C-w>j` / `<C-w>k` | the pane below / above when stacked; in Git the next / previous panel |
+| `<C-w>>` / `<C-w>+`, `<C-w><` / `<C-w>-` | the focused pane 5 % larger / smaller |
+| `<C-w>=` | the tool's default sizes |
+| `<C-w>o` | maximise the focused pane (again: back) |
+| `<C-w>z` | zen: hide tabline, statusline and hints (again: back) |
+
+Sizes and maximised panes are kept per tool in `<state dir>/devcmd/layout.json` (`~/.local/state/devcmd/`). The actions are `win.left`, `win.right`, `win.up`, `win.down`, `win.next`, `win.grow`, `win.shrink`, `win.equal`, `win.only`, `win.zen` – map them like any other ([Keymaps](#keymaps)).
+
+```toml
+[tui.layout]
+focus_grow = 10      # percent points the focused pane grows (0: fixed)
+narrow = 100         # below this many columns panes stack
+stack = "auto"       # auto · split (always stacked) · tabs (always one pane)
+tabs_below = 24      # auto: one pane at a time below this many rows
+aside = true         # the Keys column on very wide terminals
+aside_min = 190      # … from this many columns
+
+[tui.layout.tools.git]
+ratio = 40           # share of the list / panel column in percent
+[tui.layout.tools.run]
+aside = false
+```
+
+The same options are `devcmd.o.layout` in [init.lua](lua.md#init.lua); a size set with the window keys wins over `ratio` until `<C-w>=`.
+
 ## Git
 
 `␣g` opens Git in the style of lazygit: five panels stacked on the left, the main pane on the right showing the diff of the selected file, the selected commit, the stash entry or the worktree. `tab`/`shift+tab` cycle the panels, `1`–`5` jump to one, `0` focuses the main pane (`J`/`K` scroll it; `h`/`l` switch too), a click on a panel's title or entry focuses it. The focused panel gets the most rows; with Commits focused the left column widens for the graph. Below 100 columns the panels become a strip of titles above a list/main split. Git reopens on the panel you used last; `␣gs` `␣gb` `␣gl` `␣gz` `␣gw` jump straight to Files, Branches, Commits, Stash or Worktrees.
@@ -131,6 +180,7 @@ Cherry-pick (`C` in Commits) applies the selected commit (or the marked range) o
 | `j`/`k`, arrows | move |
 | `g`/`G` | top/bottom |
 | `Tab`, `h`/`l` | switch pane |
+| `<C-w>…` | [window keys](#window-keys): focus, size, maximise, zen |
 | `J`/`K` | scroll the diff / logs |
 | `f` / `p` / `P` | fetch / pull / push (in Git) |
 | `R` | refresh |
@@ -142,11 +192,11 @@ Cherry-pick (`C` in Commits) applies the selected commit (or the marked range) o
 
 ## Command palette
 
-`:` or `ctrl+p` opens a search over actions: type a few letters in order (`go dock`, `psh`, `cl del`), `⏎` runs the best match, `↑`/`↓` (or `ctrl+n`/`ctrl+p`) choose another one, `esc` closes. It finds every tool (`Go to …`), pinning the current tool to the toolbar, fetch/pull/push, refresh, the notification center, the themes, *Keymaps* (every mapping of every mode with its action, description and source – like `:map`), *Reload init.lua*, the user commands of your init.lua, and every action a tool shows in its footer – the palette switches to that tool and presses the key there, so the action behaves exactly as if you had pressed it. The launcher (`/`) is for tools, the palette for actions.
+`:` or `ctrl+p` opens a search over actions: type a few letters in order (`go dock`, `psh`, `cl del`), `⏎` runs the best match, `↑`/`↓` (or `ctrl+n`/`ctrl+p`) choose another one, `esc` closes. It finds every tool (`Go to …`), pinning the current tool to the toolbar, fetch/pull/push, refresh, the notification center, the themes, *Keymaps* (every mapping of every mode with its action, description and source – like `:map`), *Reload init.lua*, the user commands of your init.lua, and every action a tool shows in its key hints – the palette switches to that tool and presses the key there, so the action behaves exactly as if you had pressed it. The launcher (`/`) is for tools, the palette for actions.
 
 ## Notification center
 
-`N` lists the notices of this session (finished jobs, errors) and the desktop notifications devcmd showed – low disk space, high load, sync problems, scheduled jobs – also those of the last day from before the TUI started, newest first. Errors and new desktop notifications are counted in the footer (`● 2`, clickable) until you open it. Desktop notifications are kept in `<data dir>/devcmd/notifications.jsonl` (the newest ~500).
+`N` lists the notices of this session (finished jobs, errors) and the desktop notifications devcmd showed – low disk space, high load, sync problems, scheduled jobs – also those of the last day from before the TUI started, newest first. Errors and new desktop notifications are counted in the statusline (`● 2`, clickable) until you open it. Desktop notifications are kept in `<data dir>/devcmd/notifications.jsonl` (the newest ~500).
 
 ## Themes and styling
 
@@ -169,11 +219,11 @@ text = "white"
 
 - **Colour schemes** (their published colours): `catppuccin-mocha` (the default; `default` is an alias), `catppuccin-macchiato`, `catppuccin-frappe`, `catppuccin-latte`, `tokyonight-night` (`tokyonight`), `tokyonight-storm`, `tokyonight-day`, `gruvbox-dark` (`gruvbox`), `gruvbox-light`, `nord`, `rose-pine`, `rose-pine-moon`, `rose-pine-dawn`, `kanagawa`, `onedark`, `everforest`, `dracula`, `solarized-dark` (`solarized`), `solarized-light`, and `light` (for light terminals), `high-contrast`, `terminal` (the terminal's own ANSI colours, so its colour scheme decides). The palette's `Theme: …` entries switch for the running session only.
 - **border:** the frame of panes; `none` drops the frames (dialogs keep a plain one).
-- **statusline:** the title bar and footer – `blocks` (coloured pills), `powerline` (segments joined by arrows like lualine; needs a [Nerd Font](https://www.nerdfonts.com)), `plain` (coloured text, no backgrounds).
+- **statusline:** the tabline and the statusline – `blocks` (coloured pills), `powerline` (segments joined by arrows like lualine; needs a [Nerd Font](https://www.nerdfonts.com)), `plain` (coloured text, no backgrounds).
 - **icons:** tool icons, the branch and status glyphs – `unicode` (any font), `nerd` (Nerd Font icons), `ascii` (no icons).
 - **transparent:** `true` keeps the terminal's background (default); `false` paints the scheme's background (`terminal` always keeps it).
 - **density:** `compact` drops the blank rows around the toolbar and the padding inside panes.
-- **Colours:** `accent`, `green`, `red`, `yellow`, `mauve`, `teal`, `peach`, `text`, `subtle`, `border`, `selection`, `dark` (text on coloured pills), `mantle` (title and footer bars), `overlay`, `add_bg`, `del_bg` (diff lines), `base` (background with `transparent = false`); values as `#rrggbb` or colour names (`blue`, `lightred`, `darkgray`, `reset` = terminal default).
+- **Colours:** `accent`, `green`, `red`, `yellow`, `mauve`, `teal`, `peach`, `text`, `subtle`, `border`, `selection`, `dark` (text on coloured pills), `mantle` (tabline and statusline), `overlay`, `add_bg`, `del_bg` (diff lines), `base` (background with `transparent = false`); values as `#rrggbb` or colour names (`blue`, `lightred`, `darkgray`, `reset` = terminal default).
 
 ## Keymaps
 
@@ -220,7 +270,7 @@ Old action names keep working: `quit`, `help`, `palette`, `tools` (launcher), `s
 
 ## Mouse
 
-Click toolbar entries (`/ more` opens the launcher), launcher results, theme picker rows, list entries and the key hints in the footer; double-click = `⏎`; the wheel scrolls lists, diffs, the launcher and the theme picker; buttons in dialogs are clickable.
+Click toolbar entries (`/ more` opens the launcher), launcher results, theme picker rows, list entries and the key hints, the panes (focus), the notification and conflict counts in the statusline; double-click = `⏎`; the wheel scrolls lists, diffs, the launcher and the theme picker; buttons in dialogs are clickable.
 
 ## Server
 

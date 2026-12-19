@@ -1117,7 +1117,7 @@ mod flows {
     fn layout_adapts() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
-        let (base, mut app) = tui_app("layout");
+        let (base, mut app) = tui_app("layout-flow");
         let ctrl_w = |app: &mut App, c: char| {
             app.on_user_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
             app.on_user_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
