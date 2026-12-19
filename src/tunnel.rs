@@ -244,6 +244,22 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
                         Err(e) => return reply(req, 502, format!("nothing listens on port {port} on {} ({e})\n", cfg.device_name())),
                     }
                 }
+                "t3" => {
+                    // T3 Code's server here, for `devcmd t3 chat --on` (its ticket: /api/t3/ticket).
+                    if !cfg.allows(crate::config::ShareKind::T3, &client) {
+                        return reply(req, 403, format!("{} does not share T3 Code – run `devcmd allow t3` there\n", cfg.device_name()));
+                    }
+                    let Some(port) = crate::t3::server_port() else {
+                        return reply(req, 503, format!("T3 Code is not running on {}\n", cfg.device_name()));
+                    };
+                    match TcpStream::connect_timeout(&(std::net::Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(3)) {
+                        Ok(s) => {
+                            s.set_nodelay(true).ok();
+                            Target::Tcp(s)
+                        }
+                        Err(e) => return reply(req, 502, format!("T3 Code does not answer on {} ({e})\n", cfg.device_name())),
+                    }
+                }
                 "shell" => {
                     if !cfg.allows(crate::config::ShareKind::Shell, &client) {
                         return reply(req, 403, format!("{} does not share a shell – run `devcmd allow shell` there\n", cfg.device_name()));
@@ -532,7 +548,7 @@ pub fn parse_forward(spec: &str) -> Result<(u16, u16)> {
 
 /// Accepts connections on `l` and tunnels each to `remote` on the device
 /// `slug`, until `stop` is set.
-fn serve_forward(l: TcpListener, slug: String, local: u16, remote: u16, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<()> {
+fn serve_forward(l: TcpListener, slug: String, local: u16, query: String, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let _ = l.set_nonblocking(true);
         while !stop.load(Ordering::SeqCst) {
@@ -545,9 +561,9 @@ fn serve_forward(l: TcpListener, slug: String, local: u16, remote: u16, stop: Ar
                 Err(_) => break,
             };
             let _ = conn.set_nonblocking(false);
-            let slug = slug.clone();
+            let (slug, query) = (slug.clone(), query.clone());
             std::thread::spawn(move || {
-                let res = endpoint(&slug).and_then(|ep| open(&ep, &format!("kind=tcp&port={remote}")));
+                let res = endpoint(&slug).and_then(|ep| open(&ep, &query));
                 match res {
                     Ok(t) => {
                         let _ = relay_tcp(conn, t);
@@ -573,7 +589,7 @@ impl Forwarding {
     pub fn start(slug: &str, local: u16, remote: u16) -> Result<Forwarding> {
         let (l, local) = bind_near(local).ok_or_else(|| anyhow!("no free local port near {local}"))?;
         let stop = Arc::new(AtomicBool::new(false));
-        serve_forward(l, slug.to_string(), local, remote, stop.clone());
+        serve_forward(l, slug.to_string(), local, format!("kind=tcp&port={remote}"), stop.clone());
         Ok(Forwarding { local, stop })
     }
 
@@ -581,7 +597,19 @@ impl Forwarding {
     pub fn start_exact(slug: &str, local: u16, remote: u16) -> Result<Forwarding> {
         let l = TcpListener::bind(("127.0.0.1", local)).with_context(|| format!("port {local} is taken here"))?;
         let stop = Arc::new(AtomicBool::new(false));
-        serve_forward(l, slug.to_string(), local, remote, stop.clone());
+        serve_forward(l, slug.to_string(), local, format!("kind=tcp&port={remote}"), stop.clone());
+        Ok(Forwarding { local, stop })
+    }
+}
+
+impl Forwarding {
+    /// Forwards an ephemeral `localhost` port to T3 Code's server on `slug`
+    /// (tunnel kind `t3`, needs `allow t3` there).
+    pub fn start_t3(slug: &str) -> Result<Forwarding> {
+        let l = TcpListener::bind(("127.0.0.1", 0))?;
+        let local = l.local_addr()?.port();
+        let stop = Arc::new(AtomicBool::new(false));
+        serve_forward(l, slug.to_string(), local, "kind=t3".into(), stop.clone());
         Ok(Forwarding { local, stop })
     }
 }
@@ -613,7 +641,7 @@ pub fn start_forwards(on: Option<String>, specs: &[String]) -> Result<Vec<std::t
         .into_iter()
         .map(|(l, local, remote)| {
             println!("\x1b[32m●\x1b[0m localhost:{local}  →  {} port {remote}", peer.name);
-            serve_forward(l, peer.slug.clone(), local, remote, never.clone())
+            serve_forward(l, peer.slug.clone(), local, format!("kind=tcp&port={remote}"), never.clone())
         })
         .collect())
 }
@@ -633,7 +661,7 @@ pub fn forward(on: Option<String>, specs: Vec<String>, auto: bool) -> Result<()>
     let never = Arc::new(AtomicBool::new(false));
     let mut handles = Vec::new();
     for (l, local, remote) in listeners {
-        handles.push(serve_forward(l, peer.slug.clone(), local, remote, never.clone()));
+        handles.push(serve_forward(l, peer.slug.clone(), local, format!("kind=tcp&port={remote}"), never.clone()));
     }
     if auto {
         println!("\x1b[2mWatching {} for dev servers – new ones are forwarded automatically. Ctrl-C stops.\x1b[0m", peer.name);

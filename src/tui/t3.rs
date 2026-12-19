@@ -320,7 +320,13 @@ pub fn key(app: &mut App, key: KeyEvent) {
                 None => app.toast(Level::Info, format!("Not run from here: {fix}")),
             }
         }
-        KeyCode::Enter => app.focus = Focus::Detail,
+        KeyCode::Enter => match app.t3_thread().map(|t| t.id.clone()) {
+            Some(id) => {
+                let on = app.t3.on.clone();
+                super::t3chat::start(app, Some(id), on)
+            }
+            None => app.focus = Focus::Detail,
+        },
         _ => {}
     }
 }

@@ -18,7 +18,7 @@ Tools open with `<leader>` sequences (leader = space by default): `␣gs` Status
 | `␣gb` | Branches | | `␣R` | Repos |
 | `␣gw` | Worktrees | | `␣c` | Clean |
 | `␣gz` | Stash | | `␣.` | Dotfiles |
-| `␣gf` / `␣gp` / `␣gP` | git fetch / pull / push (anywhere) | | `␣t` | T3 Code |
+| `␣gf` / `␣gp` / `␣gP` | git fetch / pull / push (anywhere) | | `␣t` / `␣a` | T3 Code / T3 chat |
 | `␣d` | Devices | | `␣b` | Backups |
 | `␣r` | Run | | `␣C` | Build cache |
 | `␣p` | Ports | | `␣u` | Updates |

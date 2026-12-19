@@ -397,6 +397,10 @@ pub struct TuiConfig {
     /// Milliseconds before the which-key popup shows the continuations (default 300).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub whichkey_delay: Option<u64>,
+    /// T3 chat: the key that sends a message – `ctrl-s` (default; Enter adds a
+    /// line) or `enter` (Enter sends, Alt+Enter / Ctrl+J add a line).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub t3_send: String,
 }
 
 impl TuiConfig {
