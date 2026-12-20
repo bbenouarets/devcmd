@@ -35,10 +35,21 @@ pub struct Eng {
 impl Eng {
     /// This device's engine and every connected one.
     pub fn all(cfg: &Config) -> Vec<Eng> {
-        let mut out = vec![Eng { name: format!("{} (this device)", cfg.device_name()), slug: None, host: None }];
+        let mut out = vec![Eng {
+            name: format!("{} (this device)", cfg.device_name()),
+            slug: None,
+            host: None,
+        }];
         for slug in &cfg.docker.connect {
-            let name = cfg.peer(slug).map(|p| p.name.clone()).unwrap_or_else(|| slug.clone());
-            out.push(Eng { name, slug: Some(slug.clone()), host: Some(crate::tunnel::docker_sock_path(slug)) });
+            let name = cfg
+                .peer(slug)
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| slug.clone());
+            out.push(Eng {
+                name,
+                slug: Some(slug.clone()),
+                host: Some(crate::tunnel::docker_sock_path(slug)),
+            });
         }
         out
     }
@@ -94,18 +105,31 @@ pub fn output_timeout(cmd: Command, timeout: Duration) -> Result<String, String>
 
 /// Like [`output_timeout`], with stdout and stderr (`docker logs` writes both).
 pub fn output_both(mut cmd: Command, timeout: Duration) -> Result<(String, String), String> {
-    let child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    let child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
     let (tx, rx) = std::sync::mpsc::channel();
     let pid = child.id();
     std::thread::spawn(move || {
         let _ = tx.send(child.wait_with_output());
     });
     match rx.recv_timeout(timeout) {
-        Ok(Ok(out)) if out.status.success() => Ok((String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string())),
+        Ok(Ok(out)) if out.status.success() => Ok((
+            String::from_utf8_lossy(&out.stdout).to_string(),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        )),
         Ok(Ok(out)) => {
             let err = String::from_utf8_lossy(&out.stderr);
-            let line = err.lines().find(|l| !l.trim().is_empty()).unwrap_or("failed").trim();
-            Err(line.trim_start_matches("Error response from daemon: ").to_string())
+            let line = err
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("failed")
+                .trim();
+            Err(line
+                .trim_start_matches("Error response from daemon: ")
+                .to_string())
         }
         Ok(Err(e)) => Err(e.to_string()),
         Err(_) => {
@@ -119,10 +143,15 @@ pub fn output_both(mut cmd: Command, timeout: Duration) -> Result<(String, Strin
 }
 
 /// Runs `f` for every engine in parallel; rows of all, and one error per failed engine.
-pub fn per_engine<T: Send>(engines: &[Eng], f: impl Fn(&Eng) -> Result<Vec<T>, String> + Sync) -> (Vec<T>, Vec<String>) {
+pub fn per_engine<T: Send>(
+    engines: &[Eng],
+    f: impl Fn(&Eng) -> Result<Vec<T>, String> + Sync,
+) -> (Vec<T>, Vec<String>) {
     let results: Vec<_> = std::thread::scope(|s| {
         let hs: Vec<_> = engines.iter().map(|e| s.spawn(|| f(e))).collect();
-        hs.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("failed".into()))).collect()
+        hs.into_iter()
+            .map(|h| h.join().unwrap_or_else(|_| Err("failed".into())))
+            .collect()
     });
     let mut all = Vec::new();
     let mut errors = Vec::new();
@@ -136,7 +165,8 @@ pub fn per_engine<T: Send>(engines: &[Eng], f: impl Fn(&Eng) -> Result<Vec<T>, S
 }
 
 fn json_lines(out: &str) -> impl Iterator<Item = Value> + '_ {
-    out.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok())
+    out.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -180,7 +210,11 @@ pub fn parse_images(out: &str, eng: &Eng) -> Vec<Image> {
     json_lines(out)
         .map(|v| Image {
             eng: eng.clone(),
-            id: s(&v, "ID").trim_start_matches("sha256:").chars().take(12).collect(),
+            id: s(&v, "ID")
+                .trim_start_matches("sha256:")
+                .chars()
+                .take(12)
+                .collect(),
             repo: s(&v, "Repository"),
             tag: s(&v, "Tag"),
             size: s(&v, "Size"),
@@ -191,7 +225,8 @@ pub fn parse_images(out: &str, eng: &Eng) -> Vec<Image> {
 }
 
 pub fn images(e: &Eng) -> Result<Vec<Image>, String> {
-    e.run(&["image", "ls", "--format", "{{json .}}"], 15).map(|o| parse_images(&o, e))
+    e.run(&["image", "ls", "--format", "{{json .}}"], 15)
+        .map(|o| parse_images(&o, e))
 }
 
 // ---------------------------------------------------------------- volumes
@@ -211,7 +246,8 @@ pub struct Volume {
 
 impl Volume {
     pub fn anonymous(&self) -> bool {
-        self.labels.contains("com.docker.volume.anonymous") || (self.name.len() == 64 && self.name.bytes().all(|b| b.is_ascii_hexdigit()))
+        self.labels.contains("com.docker.volume.anonymous")
+            || (self.name.len() == 64 && self.name.bytes().all(|b| b.is_ascii_hexdigit()))
     }
 }
 
@@ -231,7 +267,11 @@ fn volume_of(v: &Value, eng: &Eng) -> Volume {
 /// The volumes of `docker system df -v --format json` (with sizes and links).
 pub fn parse_df_volumes(out: &str, eng: &Eng) -> Vec<Volume> {
     let v: Value = serde_json::from_str(out.trim()).unwrap_or(Value::Null);
-    let mut list: Vec<Volume> = v.get("Volumes").and_then(|x| x.as_array()).map(|a| a.iter().map(|x| volume_of(x, eng)).collect()).unwrap_or_default();
+    let mut list: Vec<Volume> = v
+        .get("Volumes")
+        .and_then(|x| x.as_array())
+        .map(|a| a.iter().map(|x| volume_of(x, eng)).collect())
+        .unwrap_or_default();
     list.sort_by(|a, b| a.anonymous().cmp(&b.anonymous()).then(a.name.cmp(&b.name)));
     list
 }
@@ -240,7 +280,9 @@ pub fn volumes(e: &Eng) -> Result<Vec<Volume>, String> {
     match e.run(&["system", "df", "-v", "--format", "{{json .}}"], 30) {
         Ok(o) => Ok(parse_df_volumes(&o, e)),
         // Older engines: without sizes.
-        Err(_) => e.run(&["volume", "ls", "--format", "{{json .}}"], 15).map(|o| json_lines(&o).map(|v| volume_of(&v, e)).collect()),
+        Err(_) => e
+            .run(&["volume", "ls", "--format", "{{json .}}"], 15)
+            .map(|o| json_lines(&o).map(|v| volume_of(&v, e)).collect()),
     }
 }
 
@@ -279,7 +321,11 @@ pub fn parse_networks(out: &str, eng: &Eng) -> Vec<Network> {
                     let mut containers: Vec<(String, String)> = n
                         .get("Containers")
                         .and_then(|c| c.as_object())
-                        .map(|m| m.values().map(|c| (s(c, "Name"), s(c, "IPv4Address"))).collect())
+                        .map(|m| {
+                            m.values()
+                                .map(|c| (s(c, "Name"), s(c, "IPv4Address")))
+                                .collect()
+                        })
                         .unwrap_or_default();
                     containers.sort();
                     Network {
@@ -323,7 +369,15 @@ pub struct DfRow {
 }
 
 pub fn parse_df(out: &str) -> Vec<DfRow> {
-    json_lines(out).map(|v| DfRow { kind: s(&v, "Type"), total: s(&v, "TotalCount"), active: s(&v, "Active"), size: s(&v, "Size"), reclaimable: s(&v, "Reclaimable") }).collect()
+    json_lines(out)
+        .map(|v| DfRow {
+            kind: s(&v, "Type"),
+            total: s(&v, "TotalCount"),
+            active: s(&v, "Active"),
+            size: s(&v, "Size"),
+            reclaimable: s(&v, "Reclaimable"),
+        })
+        .collect()
 }
 
 /// Disk usage and facts of one engine.
@@ -337,7 +391,11 @@ pub struct System {
 
 pub fn parse_info(out: &str) -> Vec<(String, String)> {
     let v: Value = serde_json::from_str(out.trim()).unwrap_or(Value::Null);
-    let mem = v.get("MemTotal").and_then(|m| m.as_u64()).map(crate::sysinfo::human_bytes).unwrap_or_default();
+    let mem = v
+        .get("MemTotal")
+        .and_then(|m| m.as_u64())
+        .map(crate::sysinfo::human_bytes)
+        .unwrap_or_default();
     [
         ("Name", s(&v, "Name")),
         ("Version", s(&v, "ServerVersion")),
@@ -348,7 +406,16 @@ pub fn parse_info(out: &str) -> Vec<(String, String)> {
         ("Memory", mem),
         ("Storage", s(&v, "Driver")),
         ("Root dir", s(&v, "DockerRootDir")),
-        ("Containers", format!("{} ({} running, {} paused, {} stopped)", s(&v, "Containers"), s(&v, "ContainersRunning"), s(&v, "ContainersPaused"), s(&v, "ContainersStopped"))),
+        (
+            "Containers",
+            format!(
+                "{} ({} running, {} paused, {} stopped)",
+                s(&v, "Containers"),
+                s(&v, "ContainersRunning"),
+                s(&v, "ContainersPaused"),
+                s(&v, "ContainersStopped")
+            ),
+        ),
         ("Images", s(&v, "Images")),
     ]
     .into_iter()
@@ -359,8 +426,15 @@ pub fn parse_info(out: &str) -> Vec<(String, String)> {
 
 pub fn system(e: &Eng) -> Result<Vec<System>, String> {
     let df = parse_df(&e.run(&["system", "df", "--format", "{{json .}}"], 30)?);
-    let info = e.run(&["info", "--format", "{{json .}}"], 15).map(|o| parse_info(&o)).unwrap_or_default();
-    Ok(vec![System { eng: e.clone(), df, info }])
+    let info = e
+        .run(&["info", "--format", "{{json .}}"], 15)
+        .map(|o| parse_info(&o))
+        .unwrap_or_default();
+    Ok(vec![System {
+        eng: e.clone(),
+        df,
+        info,
+    }])
 }
 
 // ---------------------------------------------------------------- stats
@@ -385,7 +459,9 @@ pub struct Stat {
 /// "66.72MiB", "1.33GB", "512B", "0B" → bytes.
 pub fn parse_size(t: &str) -> u64 {
     let t = t.trim();
-    let split = t.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(t.len());
+    let split = t
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(t.len());
     let (n, unit) = t.split_at(split);
     let n: f64 = n.parse().unwrap_or(0.0);
     let mult = match unit.trim().to_ascii_lowercase().as_str() {
@@ -414,21 +490,39 @@ pub fn parse_stats(out: &str) -> Vec<Stat> {
             let (mem, mem_limit) = pair(&s(&v, "MemUsage"));
             let (net_rx, net_tx) = pair(&s(&v, "NetIO"));
             let (blk_read, blk_write) = pair(&s(&v, "BlockIO"));
-            Stat { id: s(&v, "ID").chars().take(12).collect(), name: s(&v, "Name"), cpu: pct("CPUPerc"), mem, mem_limit, mem_pct: pct("MemPerc"), net_rx, net_tx, blk_read, blk_write, pids: s(&v, "PIDs").parse().unwrap_or(0) }
+            Stat {
+                id: s(&v, "ID").chars().take(12).collect(),
+                name: s(&v, "Name"),
+                cpu: pct("CPUPerc"),
+                mem,
+                mem_limit,
+                mem_pct: pct("MemPerc"),
+                net_rx,
+                net_tx,
+                blk_read,
+                blk_write,
+                pids: s(&v, "PIDs").parse().unwrap_or(0),
+            }
         })
         .collect()
 }
 
 pub fn stats(e: &Eng) -> Result<Vec<Stat>, String> {
-    e.run(&["stats", "--no-stream", "--format", "{{json .}}"], 15).map(|o| parse_stats(&o))
+    e.run(&["stats", "--no-stream", "--format", "{{json .}}"], 15)
+        .map(|o| parse_stats(&o))
 }
 
 /// `values` as a line of block characters, scaled to `max` (or their maximum).
 pub fn sparkline(values: &[f64], width: usize, max: Option<f64>) -> String {
     const BARS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
     let vals = &values[values.len().saturating_sub(width)..];
-    let top = max.unwrap_or_else(|| vals.iter().cloned().fold(0.0, f64::max)).max(f64::EPSILON);
-    let mut out: String = vals.iter().map(|v| BARS[((v / top).clamp(0.0, 1.0) * 8.0).round() as usize]).collect();
+    let top = max
+        .unwrap_or_else(|| vals.iter().cloned().fold(0.0, f64::max))
+        .max(f64::EPSILON);
+    let mut out: String = vals
+        .iter()
+        .map(|v| BARS[((v / top).clamp(0.0, 1.0) * 8.0).round() as usize])
+        .collect();
     if vals.iter().all(|v| *v <= 0.0) {
         out = "▁".repeat(vals.len());
     }
@@ -440,7 +534,20 @@ pub fn sparkline(values: &[f64], width: usize, max: Option<f64>) -> String {
 /// Environment variables whose names suggest a secret.
 pub fn secret_name(name: &str) -> bool {
     let n = name.to_ascii_uppercase();
-    ["PASS", "SECRET", "TOKEN", "KEY", "CREDENTIAL", "AUTH", "PRIVATE", "DSN", "COOKIE", "SALT"].iter().any(|k| n.contains(k))
+    [
+        "PASS",
+        "SECRET",
+        "TOKEN",
+        "KEY",
+        "CREDENTIAL",
+        "AUTH",
+        "PRIVATE",
+        "DSN",
+        "COOKIE",
+        "SALT",
+    ]
+    .iter()
+    .any(|k| n.contains(k))
 }
 
 /// `NAME=value` with the value masked if the name looks like a secret.
@@ -475,58 +582,147 @@ pub fn masked_json(out: &str) -> String {
 pub fn container_facts(out: &str) -> String {
     let v: Value = serde_json::from_str(out.trim()).unwrap_or(Value::Null);
     let c = v.get(0).unwrap_or(&Value::Null);
-    let p = |ptr: &str| c.pointer(ptr).map(|x| match x {
-        Value::String(s) => s.clone(),
-        Value::Null => String::new(),
-        x => x.to_string(),
-    });
+    let p = |ptr: &str| {
+        c.pointer(ptr).map(|x| match x {
+            Value::String(s) => s.clone(),
+            Value::Null => String::new(),
+            x => x.to_string(),
+        })
+    };
     let mut o = String::new();
     let mut f = |k: &str, v: String| {
         if !v.is_empty() {
             o.push_str(&format!("{k}\t{v}\n"));
         }
     };
-    f("name", p("/Name").unwrap_or_default().trim_start_matches('/').to_string());
-    f("id", p("/Id").unwrap_or_default().chars().take(12).collect());
+    f(
+        "name",
+        p("/Name")
+            .unwrap_or_default()
+            .trim_start_matches('/')
+            .to_string(),
+    );
+    f(
+        "id",
+        p("/Id").unwrap_or_default().chars().take(12).collect(),
+    );
     f("image", p("/Config/Image").unwrap_or_default());
     f("state", p("/State/Status").unwrap_or_default());
     f("health", p("/State/Health/Status").unwrap_or_default());
-    f("started", p("/State/StartedAt").unwrap_or_default().chars().take(19).collect::<String>().replace('T', " "));
-    f("exit code", p("/State/ExitCode").filter(|x| x != "0").unwrap_or_default());
+    f(
+        "started",
+        p("/State/StartedAt")
+            .unwrap_or_default()
+            .chars()
+            .take(19)
+            .collect::<String>()
+            .replace('T', " "),
+    );
+    f(
+        "exit code",
+        p("/State/ExitCode")
+            .filter(|x| x != "0")
+            .unwrap_or_default(),
+    );
     f("restart", {
         let name = p("/HostConfig/RestartPolicy/Name").unwrap_or_default();
         let n = p("/HostConfig/RestartPolicy/MaximumRetryCount").unwrap_or_default();
-        if name == "on-failure" && n != "0" { format!("{name}:{n}") } else { name }
+        if name == "on-failure" && n != "0" {
+            format!("{name}:{n}")
+        } else {
+            name
+        }
     });
-    f("restarts", p("/RestartCount").filter(|x| x != "0").unwrap_or_default());
-    let cmd = |ptr: &str| c.pointer(ptr).and_then(|x| x.as_array()).map(|a| a.iter().map(|x| x.as_str().unwrap_or_default().to_string()).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+    f(
+        "restarts",
+        p("/RestartCount").filter(|x| x != "0").unwrap_or_default(),
+    );
+    let cmd = |ptr: &str| {
+        c.pointer(ptr)
+            .and_then(|x| x.as_array())
+            .map(|a| {
+                a.iter()
+                    .map(|x| x.as_str().unwrap_or_default().to_string())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_default()
+    };
     f("entrypoint", cmd("/Config/Entrypoint"));
     f("command", cmd("/Config/Cmd"));
     f("workdir", p("/Config/WorkingDir").unwrap_or_default());
     f("user", p("/Config/User").unwrap_or_default());
-    f("project", p("/Config/Labels/com.docker.compose.project").unwrap_or_default());
-    f("service", p("/Config/Labels/com.docker.compose.service").unwrap_or_default());
+    f(
+        "project",
+        p("/Config/Labels/com.docker.compose.project").unwrap_or_default(),
+    );
+    f(
+        "service",
+        p("/Config/Labels/com.docker.compose.service").unwrap_or_default(),
+    );
     o.push_str("# ports\n");
-    if let Some(ports) = c.pointer("/NetworkSettings/Ports").and_then(|x| x.as_object()) {
+    if let Some(ports) = c
+        .pointer("/NetworkSettings/Ports")
+        .and_then(|x| x.as_object())
+    {
         for (cport, binds) in ports {
-            let hosts: Vec<String> = binds.as_array().map(|a| a.iter().map(|b| format!("{}:{}", s(b, "HostIp"), s(b, "HostPort"))).collect()).unwrap_or_default();
-            o.push_str(&format!("{cport}\t{}\n", if hosts.is_empty() { "not published".into() } else { hosts.join(", ") }));
+            let hosts: Vec<String> = binds
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .map(|b| format!("{}:{}", s(b, "HostIp"), s(b, "HostPort")))
+                        .collect()
+                })
+                .unwrap_or_default();
+            o.push_str(&format!(
+                "{cport}\t{}\n",
+                if hosts.is_empty() {
+                    "not published".into()
+                } else {
+                    hosts.join(", ")
+                }
+            ));
         }
     }
     o.push_str("# mounts\n");
-    for m in c.get("Mounts").and_then(|x| x.as_array()).into_iter().flatten() {
-        let src = if s(m, "Type") == "volume" { s(m, "Name") } else { s(m, "Source") };
-        let rw = if m.get("RW").and_then(|x| x.as_bool()).unwrap_or(true) { "" } else { " (read-only)" };
-        o.push_str(&format!("{}\t{src} → {}{rw}\n", s(m, "Type"), s(m, "Destination")));
+    for m in c
+        .get("Mounts")
+        .and_then(|x| x.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let src = if s(m, "Type") == "volume" {
+            s(m, "Name")
+        } else {
+            s(m, "Source")
+        };
+        let rw = if m.get("RW").and_then(|x| x.as_bool()).unwrap_or(true) {
+            ""
+        } else {
+            " (read-only)"
+        };
+        o.push_str(&format!(
+            "{}\t{src} → {}{rw}\n",
+            s(m, "Type"),
+            s(m, "Destination")
+        ));
     }
     o.push_str("# networks\n");
-    if let Some(nets) = c.pointer("/NetworkSettings/Networks").and_then(|x| x.as_object()) {
+    if let Some(nets) = c
+        .pointer("/NetworkSettings/Networks")
+        .and_then(|x| x.as_object())
+    {
         for (name, n) in nets {
             o.push_str(&format!("{name}\t{}\n", s(n, "IPAddress")));
         }
     }
     o.push_str("# environment\n");
-    for e in c.pointer("/Config/Env").and_then(|x| x.as_array()).into_iter().flatten() {
+    for e in c
+        .pointer("/Config/Env")
+        .and_then(|x| x.as_array())
+        .into_iter()
+        .flatten()
+    {
         let kv = mask_env(e.as_str().unwrap_or_default());
         let (k, v) = kv.split_once('=').unwrap_or((&kv, ""));
         o.push_str(&format!("{k}\t{v}\n"));
@@ -539,30 +735,86 @@ pub fn image_facts(out: &str) -> String {
     let v: Value = serde_json::from_str(out.trim()).unwrap_or(Value::Null);
     let c = v.get(0).unwrap_or(&Value::Null);
     let mut o = String::new();
-    let list = |ptr: &str| c.pointer(ptr).and_then(|x| x.as_array()).map(|a| a.iter().map(|x| x.as_str().unwrap_or_default().to_string()).collect::<Vec<_>>()).unwrap_or_default();
+    let list = |ptr: &str| {
+        c.pointer(ptr)
+            .and_then(|x| x.as_array())
+            .map(|a| {
+                a.iter()
+                    .map(|x| x.as_str().unwrap_or_default().to_string())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
     let mut f = |k: &str, v: String| {
         if !v.is_empty() {
             o.push_str(&format!("{k}\t{v}\n"));
         }
     };
-    f("id", s(c, "Id").trim_start_matches("sha256:").chars().take(12).collect());
+    f(
+        "id",
+        s(c, "Id")
+            .trim_start_matches("sha256:")
+            .chars()
+            .take(12)
+            .collect(),
+    );
     f("tags", list("/RepoTags").join(", "));
     f("digests", list("/RepoDigests").join(", "));
-    f("size", c.get("Size").and_then(|x| x.as_u64()).map(crate::sysinfo::human_bytes).unwrap_or_default());
-    f("created", s(c, "Created").chars().take(19).collect::<String>().replace('T', " "));
-    f("platform", format!("{}/{}", s(c, "Os"), s(c, "Architecture")).trim_matches('/').to_string());
+    f(
+        "size",
+        c.get("Size")
+            .and_then(|x| x.as_u64())
+            .map(crate::sysinfo::human_bytes)
+            .unwrap_or_default(),
+    );
+    f(
+        "created",
+        s(c, "Created")
+            .chars()
+            .take(19)
+            .collect::<String>()
+            .replace('T', " "),
+    );
+    f(
+        "platform",
+        format!("{}/{}", s(c, "Os"), s(c, "Architecture"))
+            .trim_matches('/')
+            .to_string(),
+    );
     f("entrypoint", list("/Config/Entrypoint").join(" "));
     f("command", list("/Config/Cmd").join(" "));
-    f("workdir", c.pointer("/Config/WorkingDir").and_then(|x| x.as_str()).unwrap_or_default().to_string());
-    f("ports", c.pointer("/Config/ExposedPorts").and_then(|x| x.as_object()).map(|m| m.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default());
-    f("layers", c.pointer("/RootFS/Layers").and_then(|x| x.as_array()).map(|a| a.len().to_string()).unwrap_or_default());
+    f(
+        "workdir",
+        c.pointer("/Config/WorkingDir")
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_string(),
+    );
+    f(
+        "ports",
+        c.pointer("/Config/ExposedPorts")
+            .and_then(|x| x.as_object())
+            .map(|m| m.keys().cloned().collect::<Vec<_>>().join(", "))
+            .unwrap_or_default(),
+    );
+    f(
+        "layers",
+        c.pointer("/RootFS/Layers")
+            .and_then(|x| x.as_array())
+            .map(|a| a.len().to_string())
+            .unwrap_or_default(),
+    );
     o.push_str("# environment\n");
     for e in list("/Config/Env") {
         let kv = mask_env(&e);
         let (k, v) = kv.split_once('=').unwrap_or((&kv, ""));
         o.push_str(&format!("{k}\t{v}\n"));
     }
-    if let Some(labels) = c.pointer("/Config/Labels").and_then(|x| x.as_object()).filter(|m| !m.is_empty()) {
+    if let Some(labels) = c
+        .pointer("/Config/Labels")
+        .and_then(|x| x.as_object())
+        .filter(|m| !m.is_empty())
+    {
         o.push_str("# labels\n");
         for (k, v) in labels {
             o.push_str(&format!("{k}\t{}\n", v.as_str().unwrap_or_default()));
@@ -575,8 +827,15 @@ pub fn image_facts(out: &str) -> String {
 pub fn history_table(out: &str) -> String {
     let mut o = String::new();
     for v in json_lines(out) {
-        let by = s(&v, "CreatedBy").replace("/bin/sh -c #(nop) ", "").replace("/bin/sh -c ", "RUN ");
-        o.push_str(&format!("{:>9}  {:<14}  {}\n", s(&v, "Size"), s(&v, "CreatedSince"), by.trim()));
+        let by = s(&v, "CreatedBy")
+            .replace("/bin/sh -c #(nop) ", "")
+            .replace("/bin/sh -c ", "RUN ");
+        o.push_str(&format!(
+            "{:>9}  {:<14}  {}\n",
+            s(&v, "Size"),
+            s(&v, "CreatedSince"),
+            by.trim()
+        ));
     }
     o
 }
@@ -586,7 +845,11 @@ pub fn history_table(out: &str) -> String {
 pub fn realign(out: &str) -> String {
     let header = out.lines().next().unwrap_or_default();
     // Column starts: where the header's words begin.
-    let starts: Vec<usize> = header.char_indices().filter(|(i, c)| !c.is_whitespace() && (*i == 0 || header[..*i].ends_with("  "))).map(|(i, _)| i).collect();
+    let starts: Vec<usize> = header
+        .char_indices()
+        .filter(|(i, c)| !c.is_whitespace() && (*i == 0 || header[..*i].ends_with("  ")))
+        .map(|(i, _)| i)
+        .collect();
     let rows: Vec<Vec<String>> = out
         .lines()
         .map(|l| {
@@ -595,14 +858,31 @@ pub fn realign(out: &str) -> String {
                 .enumerate()
                 .map(|(k, &a)| {
                     let b = starts.get(k + 1).copied().unwrap_or(l.len()).min(l.len());
-                    l.get(a.min(l.len())..b).unwrap_or_default().trim().to_string()
+                    l.get(a.min(l.len())..b)
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string()
                 })
                 .collect()
         })
         .collect();
-    let widths: Vec<usize> = (0..starts.len()).map(|k| rows.iter().map(|r| r[k].chars().count()).max().unwrap_or(0)).collect();
+    let widths: Vec<usize> = (0..starts.len())
+        .map(|k| rows.iter().map(|r| r[k].chars().count()).max().unwrap_or(0))
+        .collect();
     rows.iter()
-        .map(|r| r.iter().enumerate().map(|(k, c)| if k + 1 == r.len() { c.clone() } else { format!("{c:<w$}", w = widths[k]) }).collect::<Vec<_>>().join("  "))
+        .map(|r| {
+            r.iter()
+                .enumerate()
+                .map(|(k, c)| {
+                    if k + 1 == r.len() {
+                        c.clone()
+                    } else {
+                        format!("{c:<w$}", w = widths[k])
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("  ")
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -651,8 +931,12 @@ impl Prune {
             (Prune::Networks, _) => "networks no container uses",
             (Prune::Cache, false) => "dangling build cache",
             (Prune::Cache, true) => "the whole build cache",
-            (Prune::All, false) => "stopped containers, unused networks, dangling images and dangling build cache",
-            (Prune::All, true) => "stopped containers, unused networks, every unused image and the whole build cache",
+            (Prune::All, false) => {
+                "stopped containers, unused networks, dangling images and dangling build cache"
+            }
+            (Prune::All, true) => {
+                "stopped containers, unused networks, every unused image and the whole build cache"
+            }
         }
     }
 }
@@ -668,7 +952,12 @@ pub fn prune_args(what: Prune, unused: bool, filters: &[String]) -> Vec<String> 
         Prune::All => vec!["system".into(), "prune".into()],
     };
     a.push("-f".into());
-    if unused && matches!(what, Prune::Images | Prune::Volumes | Prune::Cache | Prune::All) {
+    if unused
+        && matches!(
+            what,
+            Prune::Images | Prune::Volumes | Prune::Cache | Prune::All
+        )
+    {
         a.push("-a".into());
     }
     for f in filters {
@@ -690,7 +979,11 @@ pub fn backup_args(volume: &str) -> Vec<String> {
 /// (`replace`: empty it first).
 pub fn restore_args(volume: &str, replace: bool) -> Vec<String> {
     let mut a = helper_run(&format!("{volume}:/data"), true);
-    let script = if replace { "find /data -mindepth 1 -delete && tar xzf - -C /data" } else { "tar xzf - -C /data" };
+    let script = if replace {
+        "find /data -mindepth 1 -delete && tar xzf - -C /data"
+    } else {
+        "tar xzf - -C /data"
+    };
     a.extend(["sh".to_string(), "-c".into(), script.into()]);
     a
 }
@@ -698,7 +991,11 @@ pub fn restore_args(volume: &str, replace: bool) -> Vec<String> {
 /// `docker run` arguments that list a volume's files with sizes (two levels).
 pub fn files_args(volume: &str) -> Vec<String> {
     let mut a = helper_run(&format!("{volume}:/data:ro"), false);
-    a.extend(["sh".to_string(), "-c".into(), "cd /data && du -ah -d 2 . 2>/dev/null | sort -k2 | head -500".into()]);
+    a.extend([
+        "sh".to_string(),
+        "-c".into(),
+        "cd /data && du -ah -d 2 . 2>/dev/null | sort -k2 | head -500".into(),
+    ]);
     a
 }
 
@@ -707,7 +1004,15 @@ fn helper_run(mount: &str, stdin: bool) -> Vec<String> {
     if stdin {
         a.push("-i".into());
     }
-    a.extend(["--label".into(), HELPER_LABEL.into(), "--network".into(), "none".into(), "-v".into(), mount.into(), HELPER.into()]);
+    a.extend([
+        "--label".into(),
+        HELPER_LABEL.into(),
+        "--network".into(),
+        "none".into(),
+        "-v".into(),
+        mount.into(),
+        HELPER.into(),
+    ]);
     a
 }
 
@@ -750,11 +1055,29 @@ pub fn stats_cli(on: Vec<String>, watch: bool) -> Result<()> {
         }
         let multi = engines.len() > 1;
         let hb = crate::sysinfo::human_bytes;
-        println!("{}{:<28} {:>7} {:>21} {:>6} {:>19} {:>19} {:>5}", if multi { format!("{:<14} ", "DEVICE") } else { String::new() }, "CONTAINER", "CPU", "MEMORY", "MEM", "NET rx/tx", "BLOCK r/w", "PIDS");
+        println!(
+            "{}{:<28} {:>7} {:>21} {:>6} {:>19} {:>19} {:>5}",
+            if multi {
+                format!("{:<14} ", "DEVICE")
+            } else {
+                String::new()
+            },
+            "CONTAINER",
+            "CPU",
+            "MEMORY",
+            "MEM",
+            "NET rx/tx",
+            "BLOCK r/w",
+            "PIDS"
+        );
         for (dev, s) in &rows {
             println!(
                 "{}{:<28} {:>6.1}% {:>21} {:>5.1}% {:>19} {:>19} {:>5}",
-                if multi { format!("{:<14} ", truncate(dev, 14)) } else { String::new() },
+                if multi {
+                    format!("{:<14} ", truncate(dev, 14))
+                } else {
+                    String::new()
+                },
                 truncate(&s.name, 28),
                 s.cpu,
                 format!("{} / {}", hb(s.mem), hb(s.mem_limit)),
@@ -778,7 +1101,11 @@ pub fn stats_cli(on: Vec<String>, watch: bool) -> Result<()> {
 }
 
 fn truncate(s: &str, n: usize) -> String {
-    if s.chars().count() <= n { s.to_string() } else { format!("{}…", s.chars().take(n - 1).collect::<String>()) }
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(n - 1).collect::<String>())
+    }
 }
 
 /// `devcmd docker df [--on D…]`: disk usage per engine.
@@ -787,34 +1114,64 @@ pub fn df_cli(on: Vec<String>) -> Result<()> {
     for e in open_engines(&cfg, &on)? {
         println!("\x1b[1m{}\x1b[0m", e.name);
         let rows = parse_df(&e.output(&["system", "df", "--format", "{{json .}}"])?);
-        println!("  {:<14} {:>7} {:>7} {:>10} {:>18}", "TYPE", "TOTAL", "ACTIVE", "SIZE", "RECLAIMABLE");
+        println!(
+            "  {:<14} {:>7} {:>7} {:>10} {:>18}",
+            "TYPE", "TOTAL", "ACTIVE", "SIZE", "RECLAIMABLE"
+        );
         for r in rows {
-            println!("  {:<14} {:>7} {:>7} {:>10} {:>18}", r.kind, r.total, r.active, r.size, r.reclaimable);
+            println!(
+                "  {:<14} {:>7} {:>7} {:>10} {:>18}",
+                r.kind, r.total, r.active, r.size, r.reclaimable
+            );
         }
     }
     Ok(())
 }
 
 /// `devcmd docker prune <what…> [--unused] [--filter F] [--on D] [--yes]`.
-pub fn prune_cli(on: Option<String>, what: Vec<Prune>, unused: bool, filters: Vec<String>, yes: bool) -> Result<()> {
+pub fn prune_cli(
+    on: Option<String>,
+    what: Vec<Prune>,
+    unused: bool,
+    filters: Vec<String>,
+    yes: bool,
+) -> Result<()> {
     let cfg = Config::load()?;
     let e = Engine::open(&cfg, on.as_deref())?;
-    let what = if what.is_empty() { vec![Prune::All] } else { what };
+    let what = if what.is_empty() {
+        vec![Prune::All]
+    } else {
+        what
+    };
     let list: Vec<&str> = what.iter().map(|w| w.describe(unused)).collect();
-    let filter = if filters.is_empty() { String::new() } else { format!(" matching {}", filters.join(", ")) };
-    crate::dockerx::confirm(&format!("This removes {}{filter} on {}", list.join("; "), e.name), yes)?;
+    let filter = if filters.is_empty() {
+        String::new()
+    } else {
+        format!(" matching {}", filters.join(", "))
+    };
+    crate::dockerx::confirm(
+        &format!("This removes {}{filter} on {}", list.join("; "), e.name),
+        yes,
+    )?;
     for w in what {
         let args = prune_args(w, unused, &filters);
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
         let out = e.output(&refs)?;
-        let last = out.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("nothing to remove");
+        let last = out
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("nothing to remove");
         println!("\x1b[32m✓\x1b[0m {}: {last}", args[..2].join(" "));
     }
     Ok(())
 }
 
 fn stamp() -> String {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let (d, h) = crate::util::local_datetime(now);
     format!("{}-{}", d.replace('-', ""), h.replace(':', ""))
 }
@@ -823,43 +1180,95 @@ fn stamp() -> String {
 pub fn volume_backup(on: Option<String>, volume: String, out: Option<PathBuf>) -> Result<()> {
     let cfg = Config::load()?;
     let e = Engine::open(&cfg, on.as_deref())?;
-    e.output(&["volume", "inspect", "--format", "{{.Name}}", &volume]).map_err(|_| anyhow!("no volume {volume} on {}", e.name))?;
+    e.output(&["volume", "inspect", "--format", "{{.Name}}", &volume])
+        .map_err(|_| anyhow!("no volume {volume} on {}", e.name))?;
     let path = out.unwrap_or_else(|| PathBuf::from(format!("{volume}-{}.tar.gz", stamp())));
     let mut f = File::create(&path).with_context(|| path.display().to_string())?;
-    let mut child = e.docker().args(backup_args(&volume)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("docker is not installed here")?;
+    let mut child = e
+        .docker()
+        .args(backup_args(&volume))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("docker is not installed here")?;
     let mut src = child.stdout.take().unwrap();
     let n = std::io::copy(&mut src, &mut f);
     let res = child.wait_with_output()?;
     if !res.status.success() || n.is_err() {
         let _ = std::fs::remove_file(&path);
-        bail!("backup of {volume} on {} failed: {}", e.name, String::from_utf8_lossy(&res.stderr).trim());
+        bail!(
+            "backup of {volume} on {} failed: {}",
+            e.name,
+            String::from_utf8_lossy(&res.stderr).trim()
+        );
     }
     f.flush()?;
-    eprintln!("\x1b[32m✓\x1b[0m {volume} on {} → {} \x1b[2m({})\x1b[0m", e.name, path.display(), crate::sysinfo::human_bytes(n.unwrap_or(0)));
+    eprintln!(
+        "\x1b[32m✓\x1b[0m {volume} on {} → {} \x1b[2m({})\x1b[0m",
+        e.name,
+        path.display(),
+        crate::sysinfo::human_bytes(n.unwrap_or(0))
+    );
     Ok(())
 }
 
 /// `devcmd docker volume restore <volume> <file> [--replace] [--on D] [--yes]`.
-pub fn volume_restore(on: Option<String>, volume: String, file: PathBuf, replace: bool, yes: bool) -> Result<()> {
+pub fn volume_restore(
+    on: Option<String>,
+    volume: String,
+    file: PathBuf,
+    replace: bool,
+    yes: bool,
+) -> Result<()> {
     let cfg = Config::load()?;
     let e = Engine::open(&cfg, on.as_deref())?;
     let mut f = File::open(&file).with_context(|| file.display().to_string())?;
-    let exists = e.output(&["volume", "inspect", "--format", "{{.Name}}", &volume]).is_ok();
+    let exists = e
+        .output(&["volume", "inspect", "--format", "{{.Name}}", &volume])
+        .is_ok();
     let what = match (exists, replace) {
-        (false, _) => format!("This creates the volume {volume} on {} from {}", e.name, file.display()),
-        (true, true) => format!("This REPLACES the contents of {volume} on {} with {}", e.name, file.display()),
-        (true, false) => format!("This unpacks {} into {volume} on {} (files with the same name are overwritten)", file.display(), e.name),
+        (false, _) => format!(
+            "This creates the volume {volume} on {} from {}",
+            e.name,
+            file.display()
+        ),
+        (true, true) => format!(
+            "This REPLACES the contents of {volume} on {} with {}",
+            e.name,
+            file.display()
+        ),
+        (true, false) => format!(
+            "This unpacks {} into {volume} on {} (files with the same name are overwritten)",
+            file.display(),
+            e.name
+        ),
     };
     crate::dockerx::confirm(&what, yes)?;
-    let mut child = e.docker().args(restore_args(&volume, replace)).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().context("docker is not installed here")?;
+    let mut child = e
+        .docker()
+        .args(restore_args(&volume, replace))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("docker is not installed here")?;
     let mut input = child.stdin.take().unwrap();
     std::io::copy(&mut f, &mut input).context("the helper container stopped reading")?;
     drop(input);
     let res = child.wait_with_output()?;
     if !res.status.success() {
-        bail!("restore into {volume} on {} failed: {}", e.name, String::from_utf8_lossy(&res.stderr).trim());
+        bail!(
+            "restore into {volume} on {} failed: {}",
+            e.name,
+            String::from_utf8_lossy(&res.stderr).trim()
+        );
     }
-    eprintln!("\x1b[32m✓\x1b[0m {} restored into {volume} on {}", file.display(), e.name);
+    eprintln!(
+        "\x1b[32m✓\x1b[0m {} restored into {volume} on {}",
+        file.display(),
+        e.name
+    );
     Ok(())
 }
 
@@ -876,8 +1285,13 @@ mod tests {
         assert_eq!(parse_size("0B"), 0);
         let out = r#"{"BlockIO":"50.9MB / 1.33GB","CPUPerc":"12.50%","Container":"7f45","ID":"7f45359f03df","MemPerc":"0.21%","MemUsage":"66.72MiB / 30.49GiB","Name":"db","NetIO":"82.3MB / 61.3MB","PIDs":"6"}"#;
         let s = &parse_stats(out)[0];
-        assert_eq!((s.name.as_str(), s.id.as_str(), s.pids), ("db", "7f45359f03df", 6));
-        assert!((s.cpu - 12.5).abs() < 1e-9 && s.net_rx == 82_300_000 && s.blk_write == 1_330_000_000);
+        assert_eq!(
+            (s.name.as_str(), s.id.as_str(), s.pids),
+            ("db", "7f45359f03df", 6)
+        );
+        assert!(
+            (s.cpu - 12.5).abs() < 1e-9 && s.net_rx == 82_300_000 && s.blk_write == 1_330_000_000
+        );
         assert_eq!(sparkline(&[0.0, 50.0, 100.0], 10, Some(100.0)), " ▄█");
         assert_eq!(sparkline(&[0.0, 0.0], 10, None), "▁▁");
         assert_eq!(sparkline(&[1.0, 2.0, 3.0, 4.0], 2, None).chars().count(), 2);
@@ -885,7 +1299,10 @@ mod tests {
 
     #[test]
     fn listings_parse() {
-        let e = Eng { name: "x".into(), ..Default::default() };
+        let e = Eng {
+            name: "x".into(),
+            ..Default::default()
+        };
         let imgs = parse_images(
             r#"{"Containers":"1","CreatedSince":"3 days ago","ID":"84962f84a57f","Repository":"postgres","Size":"439MB","Tag":"17-alpine"}
 {"Containers":"0","CreatedSince":"1 day ago","ID":"sha256:abcdef1234567890","Repository":"<none>","Size":"1MB","Tag":"<none>"}"#,
@@ -895,7 +1312,10 @@ mod tests {
         assert_eq!(imgs[0].containers, 1);
         assert!(imgs[1].dangling() && imgs[1].name() == "abcdef123456");
 
-        let vols = parse_df_volumes(r#"{"Images":[],"Volumes":[{"Driver":"local","Labels":"com.docker.volume.anonymous=","Links":"0","Name":"62d82e2618df23303970bfff79935d8ec06910e227153f36a9599c7ae8bfc1e3","Size":"10kB"},{"Driver":"local","Labels":"","Links":"2","Name":"pgdata","Size":"1.083GB"}]}"#, &e);
+        let vols = parse_df_volumes(
+            r#"{"Images":[],"Volumes":[{"Driver":"local","Labels":"com.docker.volume.anonymous=","Links":"0","Name":"62d82e2618df23303970bfff79935d8ec06910e227153f36a9599c7ae8bfc1e3","Size":"10kB"},{"Driver":"local","Labels":"","Links":"2","Name":"pgdata","Size":"1.083GB"}]}"#,
+            &e,
+        );
         assert_eq!(vols[0].name, "pgdata");
         assert_eq!((vols[0].links, vols[0].size.as_str()), (2, "1.083GB"));
         assert!(vols[1].anonymous());
@@ -908,25 +1328,58 @@ mod tests {
         assert_eq!(nets[0].name, "bridge");
         assert!(nets[0].builtin());
         assert_eq!(nets[1].subnet, "172.18.0.0/16");
-        assert_eq!(nets[1].containers, vec![("web".to_string(), "172.18.0.2/16".to_string())]);
+        assert_eq!(
+            nets[1].containers,
+            vec![("web".to_string(), "172.18.0.2/16".to_string())]
+        );
 
-        let df = parse_df(r#"{"Active":"2","Reclaimable":"10.16GB (67%)","Size":"15.08GB","TotalCount":"47","Type":"Images"}"#);
-        assert_eq!((df[0].kind.as_str(), df[0].reclaimable.as_str()), ("Images", "10.16GB (67%)"));
-        let info = parse_info(r#"{"Name":"box","ServerVersion":"29.1","NCPU":20,"MemTotal":32742281216,"Containers":2,"ContainersRunning":1,"ContainersPaused":0,"ContainersStopped":1}"#);
-        assert!(info.contains(&("CPUs".into(), "20".into())) && info.iter().any(|(k, v)| k == "Memory" && v.contains("GB")));
+        let df = parse_df(
+            r#"{"Active":"2","Reclaimable":"10.16GB (67%)","Size":"15.08GB","TotalCount":"47","Type":"Images"}"#,
+        );
+        assert_eq!(
+            (df[0].kind.as_str(), df[0].reclaimable.as_str()),
+            ("Images", "10.16GB (67%)")
+        );
+        let info = parse_info(
+            r#"{"Name":"box","ServerVersion":"29.1","NCPU":20,"MemTotal":32742281216,"Containers":2,"ContainersRunning":1,"ContainersPaused":0,"ContainersStopped":1}"#,
+        );
+        assert!(
+            info.contains(&("CPUs".into(), "20".into()))
+                && info.iter().any(|(k, v)| k == "Memory" && v.contains("GB"))
+        );
         let top = "PID                 USER                COMMAND\n2863077             root                nginx: master process nginx -g daemon off;";
-        assert_eq!(realign(top), "PID      USER  COMMAND\n2863077  root  nginx: master process nginx -g daemon off;");
-        assert_eq!(published_ports("0.0.0.0:5432->5432/tcp, [::]:5432->5432/tcp, 127.0.0.1:8080->80/tcp, 9000/tcp"), vec![(5432, "5432/tcp".into()), (8080, "80/tcp".into())]);
+        assert_eq!(
+            realign(top),
+            "PID      USER  COMMAND\n2863077  root  nginx: master process nginx -g daemon off;"
+        );
+        assert_eq!(
+            published_ports(
+                "0.0.0.0:5432->5432/tcp, [::]:5432->5432/tcp, 127.0.0.1:8080->80/tcp, 9000/tcp"
+            ),
+            vec![(5432, "5432/tcp".into()), (8080, "80/tcp".into())]
+        );
     }
 
     #[test]
     fn secrets_are_masked() {
-        assert_eq!(mask_env("POSTGRES_PASSWORD=hunter2"), "POSTGRES_PASSWORD=••••••");
+        assert_eq!(
+            mask_env("POSTGRES_PASSWORD=hunter2"),
+            "POSTGRES_PASSWORD=••••••"
+        );
         assert_eq!(mask_env("API_TOKEN=x"), "API_TOKEN=••••••");
         assert_eq!(mask_env("PATH=/usr/bin"), "PATH=/usr/bin");
         let inspect = r#"[{"Name":"/db","Id":"0123456789abcdef","Config":{"Image":"postgres:17","Env":["POSTGRES_PASSWORD=hunter2","LANG=C"],"Cmd":["postgres"]},"State":{"Status":"running","Health":{"Status":"healthy"}},"HostConfig":{"RestartPolicy":{"Name":"unless-stopped","MaximumRetryCount":0}},"NetworkSettings":{"Ports":{"5432/tcp":[{"HostIp":"0.0.0.0","HostPort":"5432"}]},"Networks":{"bridge":{"IPAddress":"172.17.0.2"}}},"Mounts":[{"Type":"volume","Name":"pgdata","Destination":"/var/lib/postgresql/data","RW":true}]}]"#;
         let facts = container_facts(inspect);
-        for want in ["name\tdb", "image\tpostgres:17", "health\thealthy", "restart\tunless-stopped", "5432/tcp\t0.0.0.0:5432", "volume\tpgdata → /var/lib/postgresql/data", "POSTGRES_PASSWORD\t••••••", "LANG\tC"] {
+        for want in [
+            "name\tdb",
+            "image\tpostgres:17",
+            "health\thealthy",
+            "restart\tunless-stopped",
+            "5432/tcp\t0.0.0.0:5432",
+            "volume\tpgdata → /var/lib/postgresql/data",
+            "POSTGRES_PASSWORD\t••••••",
+            "LANG\tC",
+        ] {
             assert!(facts.contains(want), "{want}: {facts}");
         }
         assert!(!facts.contains("hunter2") && !masked_json(inspect).contains("hunter2"));
@@ -935,18 +1388,60 @@ mod tests {
 
     #[test]
     fn command_lines() {
-        assert_eq!(prune_args(Prune::Containers, true, &[]), ["container", "prune", "-f"]);
-        assert_eq!(prune_args(Prune::Images, true, &["label=devcmd-test=1".into()]), ["image", "prune", "-f", "-a", "--filter", "label=devcmd-test=1"]);
-        assert_eq!(prune_args(Prune::Volumes, false, &[]), ["volume", "prune", "-f"]);
-        assert_eq!(prune_args(Prune::All, false, &[]), ["system", "prune", "-f"]);
-        assert!(!prune_args(Prune::All, true, &[]).contains(&"--volumes".to_string()), "system prune never removes volumes");
+        assert_eq!(
+            prune_args(Prune::Containers, true, &[]),
+            ["container", "prune", "-f"]
+        );
+        assert_eq!(
+            prune_args(Prune::Images, true, &["label=devcmd-test=1".into()]),
+            [
+                "image",
+                "prune",
+                "-f",
+                "-a",
+                "--filter",
+                "label=devcmd-test=1"
+            ]
+        );
+        assert_eq!(
+            prune_args(Prune::Volumes, false, &[]),
+            ["volume", "prune", "-f"]
+        );
+        assert_eq!(
+            prune_args(Prune::All, false, &[]),
+            ["system", "prune", "-f"]
+        );
+        assert!(
+            !prune_args(Prune::All, true, &[]).contains(&"--volumes".to_string()),
+            "system prune never removes volumes"
+        );
         let b = backup_args("pg");
-        assert!(b.starts_with(&["run".into(), "--rm".into()]) && b.contains(&"pg:/data:ro".to_string()) && b.ends_with(&["-C".into(), "/data".into(), ".".into()]));
+        assert!(
+            b.starts_with(&["run".into(), "--rm".into()])
+                && b.contains(&"pg:/data:ro".to_string())
+                && b.ends_with(&["-C".into(), "/data".into(), ".".into()])
+        );
         let r = restore_args("pg", true);
-        assert!(r.contains(&"-i".to_string()) && r.contains(&"pg:/data".to_string()) && r.last().unwrap().starts_with("find /data -mindepth 1 -delete"));
-        assert_eq!(restore_args("pg", false).last().unwrap(), "tar xzf - -C /data");
-        let e = Eng { name: "mac".into(), slug: Some("mac".into()), host: Some("/run/d s/mac.sock".into()) };
+        assert!(
+            r.contains(&"-i".to_string())
+                && r.contains(&"pg:/data".to_string())
+                && r.last()
+                    .unwrap()
+                    .starts_with("find /data -mindepth 1 -delete")
+        );
+        assert_eq!(
+            restore_args("pg", false).last().unwrap(),
+            "tar xzf - -C /data"
+        );
+        let e = Eng {
+            name: "mac".into(),
+            slug: Some("mac".into()),
+            host: Some("/run/d s/mac.sock".into()),
+        };
         assert_eq!(e.shell(), "docker -H 'unix:///run/d s/mac.sock'");
-        assert_eq!(e.argv(&["ps"]), ["docker", "-H", "unix:///run/d s/mac.sock", "ps"]);
+        assert_eq!(
+            e.argv(&["ps"]),
+            ["docker", "-H", "unix:///run/d s/mac.sock", "ps"]
+        );
     }
 }

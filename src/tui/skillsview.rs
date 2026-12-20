@@ -46,13 +46,28 @@ struct Found {
 }
 
 fn rows(device: &str, f: Found) -> Vec<Row> {
-    let mut out = vec![Row::Device(format!("{device} (here)"), format!("{} linked", f.own.skills.len()))];
+    let mut out = vec![Row::Device(
+        format!("{device} (here)"),
+        format!("{} linked", f.own.skills.len()),
+    )];
     out.extend(f.own.skills.into_iter().map(Row::Own));
     out.extend(f.own.skipped.into_iter().map(|(k, w)| Row::Skipped(k, w)));
     for (m, states) in f.remote.into_iter().zip(f.states) {
         let missing = states.iter().filter(|s| **s != State::Linked).count();
-        out.push(Row::Device(m.device.clone(), if missing == 0 { "all here".into() } else { format!("{missing} missing here") }));
-        out.extend(m.skills.into_iter().zip(states).map(|(s, st)| Row::Remote(m.device.clone(), s, st)));
+        out.push(Row::Device(
+            m.device.clone(),
+            if missing == 0 {
+                "all here".into()
+            } else {
+                format!("{missing} missing here")
+            },
+        ));
+        out.extend(
+            m.skills
+                .into_iter()
+                .zip(states)
+                .map(|(s, st)| Row::Remote(m.device.clone(), s, st)),
+        );
     }
     out.extend(f.failed.into_iter().map(|(d, e)| Row::Failed(d, e)));
     out
@@ -77,12 +92,28 @@ pub fn refresh(app: &mut App) {
             Ok(mut cfg) if !cfg.peers.is_empty() => {
                 let (remote, failed) = sk::remote(&mut cfg, None).unwrap_or_default();
                 let local = sk::Local::scan(&cfg, &home);
-                let states = remote.iter().map(|m| m.skills.iter().map(|s| sk::state(&home, &local, s)).collect()).collect();
+                let states = remote
+                    .iter()
+                    .map(|m| {
+                        m.skills
+                            .iter()
+                            .map(|s| sk::state(&home, &local, s))
+                            .collect()
+                    })
+                    .collect();
                 (remote, failed, states)
             }
             _ => (Vec::new(), Vec::new(), Vec::new()),
         };
-        let rows = rows(&device, Found { own, remote, failed, states });
+        let rows = rows(
+            &device,
+            Found {
+                own,
+                remote,
+                failed,
+                states,
+            },
+        );
         JobResult::Tool(Box::new(move |app: &mut App| {
             app.skills.loading = false;
             app.skills.loaded = true;
@@ -125,58 +156,117 @@ pub fn key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('s') | KeyCode::Enter => {
             let (link, _) = missing(app);
             if link == 0 {
-                return app.toast(Level::Info, "Nothing to link – c also clones missing repositories");
+                return app.toast(
+                    Level::Info,
+                    "Nothing to link – c also clones missing repositories",
+                );
             }
             app.devcmd_bg("skills sync", vec!["skills".into(), "sync".into()], synced);
         }
         KeyCode::Char('c') => {
             let (link, clone) = missing(app);
             if link + clone == 0 {
-                return app.toast(Level::Info, "Every skill of the paired devices is linked here");
+                return app.toast(
+                    Level::Info,
+                    "Every skill of the paired devices is linked here",
+                );
             }
-            let msg = format!("Link {link} skill(s) and clone {clone} missing repositories into the first project folder?");
-            app.ask_yes("Sync skills with clones", &msg, false, |app| app.devcmd_bg("skills sync --clone", vec!["skills".into(), "sync".into(), "--clone".into()], synced));
+            let msg = format!(
+                "Link {link} skill(s) and clone {clone} missing repositories into the first project folder?"
+            );
+            app.ask_yes("Sync skills with clones", &msg, false, |app| {
+                app.devcmd_bg(
+                    "skills sync --clone",
+                    vec!["skills".into(), "sync".into(), "--clone".into()],
+                    synced,
+                )
+            });
         }
         KeyCode::Char('a') => {
             let on = !app.cfg.skills.auto;
-            app.devcmd_bg("skills auto", vec!["skills".into(), "auto".into(), if on { "on" } else { "off" }.into()], |app, r| {
-                app.reload_config();
-                synced(app, r)
-            });
+            app.devcmd_bg(
+                "skills auto",
+                vec![
+                    "skills".into(),
+                    "auto".into(),
+                    if on { "on" } else { "off" }.into(),
+                ],
+                |app, r| {
+                    app.reload_config();
+                    synced(app, r)
+                },
+            );
         }
         _ => {}
     }
 }
 
 pub fn hints(_app: &App) -> Vec<Hint> {
-    vec![hint("s", "link missing", KeyCode::Char('s')), hint("c", "clone + link", KeyCode::Char('c')), hint("a", "auto sync", KeyCode::Char('a')), hint("R", "refresh", KeyCode::Char('R'))]
+    vec![
+        hint("s", "link missing", KeyCode::Char('s')),
+        hint("c", "clone + link", KeyCode::Char('c')),
+        hint("a", "auto sync", KeyCode::Char('a')),
+        hint("R", "refresh", KeyCode::Char('R')),
+    ]
 }
 
 fn state_text(st: &State) -> (th::State, String) {
     match st {
         State::Linked => (th::State::Ok, "linked here".into()),
-        State::Ready(p) => (th::State::Running, format!("can be linked → {}", p.display())),
+        State::Ready(p) => (
+            th::State::Running,
+            format!("can be linked → {}", p.display()),
+        ),
         State::NoRepo => (th::State::Off, "repository not here (c clones it)".into()),
-        State::NoPath(p) => (th::State::Warn, format!("{} missing – pull the repository", p.display())),
+        State::NoPath(p) => (
+            th::State::Warn,
+            format!("{} missing – pull the repository", p.display()),
+        ),
         State::Taken(w) => (th::State::Err, format!("name taken here ({w})")),
     }
 }
 
 pub fn detail(app: &mut App, _force: bool) {
-    let field = |k: &str, v: String, c| Line::from(vec![Span::styled(format!("{k:<10}"), th::subtle()), Span::styled(v, Style::new().fg(c))]);
+    let field = |k: &str, v: String, c| {
+        Line::from(vec![
+            Span::styled(format!("{k:<10}"), th::subtle()),
+            Span::styled(v, Style::new().fg(c)),
+        ])
+    };
     let home = dirs::home_dir().unwrap_or_default();
     let mut lines = Vec::new();
     let mut title = "Skills".to_string();
     let skill_lines = |s: &Skill, lines: &mut Vec<Line<'static>>| {
         lines.push(field("agent", s.agent().to_string(), MAUVE));
-        lines.push(field("link", home.join(&s.dir).join(&s.name).display().to_string(), TEXT));
+        lines.push(field(
+            "link",
+            home.join(&s.dir).join(&s.name).display().to_string(),
+            TEXT,
+        ));
         lines.push(field("repo", s.repo.clone(), TEXT));
-        lines.push(field("origin", s.url.clone().unwrap_or_else(|| "none (cannot be cloned)".into()), if s.url.is_some() { TEXT } else { YELLOW }));
-        lines.push(field("path", if s.path.is_empty() { "(the repository itself)".into() } else { s.path.clone() }, TEXT));
+        lines.push(field(
+            "origin",
+            s.url
+                .clone()
+                .unwrap_or_else(|| "none (cannot be cloned)".into()),
+            if s.url.is_some() { TEXT } else { YELLOW },
+        ));
+        lines.push(field(
+            "path",
+            if s.path.is_empty() {
+                "(the repository itself)".into()
+            } else {
+                s.path.clone()
+            },
+            TEXT,
+        ));
         lines.push(field("target", s.target.clone(), OVERLAY));
     };
     match selected(app).cloned() {
-        _ if app.skills.loading && app.skills.rows.is_empty() => lines.push(Line::styled("Looking at the skills here and on the paired devices …", th::subtle())),
+        _ if app.skills.loading && app.skills.rows.is_empty() => lines.push(Line::styled(
+            "Looking at the skills here and on the paired devices …",
+            th::subtle(),
+        )),
         None => {
             lines.push(Line::styled("No linked skills.", th::bold(TEXT)));
             lines.push(Line::raw(""));
@@ -185,7 +275,15 @@ pub fn detail(app: &mut App, _force: bool) {
         Some(Row::Device(d, n)) => {
             title = d.clone();
             lines.push(field("skills", n, TEXT));
-            lines.push(field("auto", if app.cfg.skills.auto { "on – the service links new skills every 10 minutes".into() } else { "off (a turns it on)".into() }, if app.cfg.skills.auto { GREEN } else { OVERLAY }));
+            lines.push(field(
+                "auto",
+                if app.cfg.skills.auto {
+                    "on – the service links new skills every 10 minutes".into()
+                } else {
+                    "off (a turns it on)".into()
+                },
+                if app.cfg.skills.auto { GREEN } else { OVERLAY },
+            ));
             lines.push(Line::raw(""));
             lines.push(Line::styled("s links what is missing here · c also clones missing repositories · nothing is overwritten; broken links are repaired", th::subtle()));
         }
@@ -202,7 +300,10 @@ pub fn detail(app: &mut App, _force: bool) {
         Some(Row::Remote(d, s, st)) => {
             title = format!("{} · {d}", s.name);
             let (glyph, text) = state_text(&st);
-            lines.push(Line::from(vec![glyph.span(), Span::styled(text, th::text())]));
+            lines.push(Line::from(vec![
+                glyph.span(),
+                Span::styled(text, th::text()),
+            ]));
             lines.push(Line::raw(""));
             skill_lines(&s, &mut lines);
         }
@@ -211,8 +312,19 @@ pub fn detail(app: &mut App, _force: bool) {
             lines.push(field("error", e, RED));
         }
     }
-    let key = format!("sk:{}:{title}:{}", app.skills.pane.selected(), app.skills.rows.len());
-    app.detail = Detail { key, title, lines, height: app.detail.height, wrap: true, ..Default::default() };
+    let key = format!(
+        "sk:{}:{title}:{}",
+        app.skills.pane.selected(),
+        app.skills.rows.len()
+    );
+    app.detail = Detail {
+        key,
+        title,
+        lines,
+        height: app.detail.height,
+        wrap: true,
+        ..Default::default()
+    };
 }
 
 pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
@@ -223,18 +335,45 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
         .rows
         .iter()
         .map(|r| match r {
-            Row::Device(d, n) => ListItem::new(Line::from(vec![Span::styled(d.clone(), th::bold(MAUVE)), Span::styled(format!("  {n}"), th::subtle())])),
-            Row::Own(s) => ListItem::new(Line::from(vec![Span::raw("  "), th::State::Ok.span(), Span::styled(format!("{:<24}", ui::truncate(&s.name, 24)), th::text()), Span::styled(format!(" {}", s.repo), th::subtle())])),
-            Row::Skipped(k, why) => ListItem::new(Line::from(vec![Span::raw("  "), th::State::Warn.span(), Span::styled(format!("{:<24}", ui::truncate(k.rsplit('/').next().unwrap_or(k), 24)), th::text()), Span::styled(format!(" {why}"), Style::new().fg(YELLOW))])),
+            Row::Device(d, n) => ListItem::new(Line::from(vec![
+                Span::styled(d.clone(), th::bold(MAUVE)),
+                Span::styled(format!("  {n}"), th::subtle()),
+            ])),
+            Row::Own(s) => ListItem::new(Line::from(vec![
+                Span::raw("  "),
+                th::State::Ok.span(),
+                Span::styled(format!("{:<24}", ui::truncate(&s.name, 24)), th::text()),
+                Span::styled(format!(" {}", s.repo), th::subtle()),
+            ])),
+            Row::Skipped(k, why) => ListItem::new(Line::from(vec![
+                Span::raw("  "),
+                th::State::Warn.span(),
+                Span::styled(
+                    format!(
+                        "{:<24}",
+                        ui::truncate(k.rsplit('/').next().unwrap_or(k), 24)
+                    ),
+                    th::text(),
+                ),
+                Span::styled(format!(" {why}"), Style::new().fg(YELLOW)),
+            ])),
             Row::Remote(_, s, st) => {
                 let (glyph, text) = state_text(st);
                 let short = match st {
                     State::Ready(_) => "can be linked".to_string(),
                     _ => text,
                 };
-                ListItem::new(Line::from(vec![Span::raw("  "), glyph.span(), Span::styled(format!("{:<24}", ui::truncate(&s.name, 24)), th::text()), Span::styled(format!(" {short}"), th::subtle())]))
+                ListItem::new(Line::from(vec![
+                    Span::raw("  "),
+                    glyph.span(),
+                    Span::styled(format!("{:<24}", ui::truncate(&s.name, 24)), th::text()),
+                    Span::styled(format!(" {short}"), th::subtle()),
+                ]))
             }
-            Row::Failed(d, e) => ListItem::new(Line::from(vec![Span::styled(d.clone(), th::bold(OVERLAY)), Span::styled(format!("  {}", ui::truncate(e, 60)), Style::new().fg(RED))])),
+            Row::Failed(d, e) => ListItem::new(Line::from(vec![
+                Span::styled(d.clone(), th::bold(OVERLAY)),
+                Span::styled(format!("  {}", ui::truncate(e, 60)), Style::new().fg(RED)),
+            ])),
         })
         .collect();
     let (link, clone) = missing(app);
@@ -246,7 +385,20 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
         format!("{} missing", link + clone)
     };
     let block = ui::pane_block(ui::title_line("Skills", Some(extra), focused), focused);
-    let empty = if app.skills.loading { "Looking for skills …" } else { "No linked skills here or on the paired devices" };
-    ui::render_list(f, app, ListId::Tool(Tab::Skills), list_area, block, items, focused, empty);
+    let empty = if app.skills.loading {
+        "Looking for skills …"
+    } else {
+        "No linked skills here or on the paired devices"
+    };
+    ui::render_list(
+        f,
+        app,
+        ListId::Tool(Tab::Skills),
+        list_area,
+        block,
+        items,
+        focused,
+        empty,
+    );
     ui::draw_detail(f, app, detail_area);
 }

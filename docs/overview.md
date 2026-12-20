@@ -45,7 +45,16 @@ When the disk runs low, the service also removes the build workspaces other devi
 devcmd top                  # this device
 devcmd top --on mac         # what causes the load over there
 devcmd top --on mac -n 30 -w   # 30 processes, refreshed every 2 seconds
+devcmd top -m               # %CPU as the share of the whole device, like a task manager
 ```
+
+How the numbers compare with a task manager: CPU is measured over the last
+second (the service samples once a second). `%CPU` of a process is per core
+like `top` – 100 % is one full core, so 20 cores go up to 2000 %; `-m` (`%` in
+the Monitor tool) divides by the cores, as GNOME's System Monitor does. The
+load average is a queue length, not a share: `load 1.47 (≈ 7 % of 20 cores)`.
+Memory counts as used what Linux does not report as available
+(`MemTotal − MemAvailable`).
 
 Shows the processes with the highest CPU usage (then memory), with user and command. Another device answers only to paired devices; it needs devcmd 0.5 or newer.
 

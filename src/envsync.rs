@@ -48,16 +48,26 @@ pub fn portable_url(cfg: &Config, url: &str) -> Option<String> {
     let strip = |p: &str| p.trim_matches('/').trim_end_matches(".git").to_string();
     if let Some(rest) = url.strip_prefix(peers::SCHEME) {
         let (slug, path) = rest.split_once('/')?;
-        let p = cfg.peers.iter().find(|p| p.slug.eq_ignore_ascii_case(slug))?;
+        let p = cfg
+            .peers
+            .iter()
+            .find(|p| p.slug.eq_ignore_ascii_case(slug))?;
         return Some(format!("dev:{}/{}", p.id, strip(path)));
     }
     let own = cfg.self_url();
     if let Some(path) = url.strip_prefix(&format!("{own}/")) {
         if let Some((slug, path)) = path.strip_prefix("~peer/").and_then(|r| r.split_once('/')) {
-            let p = cfg.peers.iter().find(|p| p.slug.eq_ignore_ascii_case(slug))?;
+            let p = cfg
+                .peers
+                .iter()
+                .find(|p| p.slug.eq_ignore_ascii_case(slug))?;
             return Some(format!("dev:{}/{}", p.id, strip(path)));
         }
-        return Some(format!("dev:{}/{}", cfg.device.id.clone().unwrap_or_default(), strip(path)));
+        return Some(format!(
+            "dev:{}/{}",
+            cfg.device.id.clone().unwrap_or_default(),
+            strip(path)
+        ));
     }
     Some(normalize_url(url))
 }
@@ -88,7 +98,11 @@ fn normalize_url(url: &str) -> String {
 pub fn project_ref(cfg: &Config, dir: &Path) -> ProjectRef {
     let name = util::slug(&dir.file_name().unwrap_or_default().to_string_lossy());
     let raw = git::run(dir, &["config", "--get-regexp", r"^remote\..*\.url$"]).unwrap_or_default();
-    let mut ids: Vec<String> = raw.lines().filter_map(|l| l.split_whitespace().nth(1)).filter_map(|u| portable_url(cfg, u)).collect();
+    let mut ids: Vec<String> = raw
+        .lines()
+        .filter_map(|l| l.split_whitespace().nth(1))
+        .filter_map(|u| portable_url(cfg, u))
+        .collect();
     ids.sort();
     ids.dedup();
     ProjectRef { name, ids }
@@ -107,7 +121,24 @@ fn matches(want: &ProjectRef, have: &ProjectRef) -> bool {
 fn search_roots(cfg: &Config) -> Vec<PathBuf> {
     let mut v = cfg.clean.paths.clone();
     if let Some(home) = dirs::home_dir() {
-        for d in ["Projects", "projects", "code", "Code", "src", "dev", "Developer", "workspace", "Workspace", "repos", "git", "GitHub", "github", "Sites", "work", "Work"] {
+        for d in [
+            "Projects",
+            "projects",
+            "code",
+            "Code",
+            "src",
+            "dev",
+            "Developer",
+            "workspace",
+            "Workspace",
+            "repos",
+            "git",
+            "GitHub",
+            "github",
+            "Sites",
+            "work",
+            "Work",
+        ] {
             let p = home.join(d);
             if p.is_dir() && !v.contains(&p) {
                 v.push(p);
@@ -127,7 +158,12 @@ fn git_dirs(root: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     }
     for e in fs::read_dir(root).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') || matches!(name.as_str(), "node_modules" | "target" | "vendor" | "build" | "dist") {
+        if name.starts_with('.')
+            || matches!(
+                name.as_str(),
+                "node_modules" | "target" | "vendor" | "build" | "dist"
+            )
+        {
             continue;
         }
         if e.file_type().is_ok_and(|t| t.is_dir()) {
@@ -175,17 +211,38 @@ pub fn is_env_name(base: &str) -> bool {
     if base == ".env" || base == ".envrc" {
         return true;
     }
-    base.starts_with(".env.") && ![".example", ".sample", ".template", ".dist", ".defaults", ".schema"].iter().any(|s| base.ends_with(s))
+    base.starts_with(".env.")
+        && ![
+            ".example",
+            ".sample",
+            ".template",
+            ".dist",
+            ".defaults",
+            ".schema",
+        ]
+        .iter()
+        .any(|s| base.ends_with(s))
 }
 
 fn walk_env(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().to_string();
         let Ok(ft) = e.file_type() else { continue };
-        let r = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+        let r = if rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel}/{name}")
+        };
         if ft.is_file() && is_env_name(&name) {
             out.push(r);
-        } else if ft.is_dir() && depth > 0 && !name.starts_with('.') && !matches!(name.as_str(), "node_modules" | "target" | "vendor" | "dist" | "build" | "venv" | "__pycache__") {
+        } else if ft.is_dir()
+            && depth > 0
+            && !name.starts_with('.')
+            && !matches!(
+                name.as_str(),
+                "node_modules" | "target" | "vendor" | "dist" | "build" | "venv" | "__pycache__"
+            )
+        {
             walk_env(&e.path(), &r, depth - 1, out);
         }
     }
@@ -201,7 +258,12 @@ pub fn env_files(dir: &Path) -> Vec<String> {
     }
     let mut args = vec!["ls-files", "-z", "--"];
     args.extend(found.iter().map(String::as_str));
-    let tracked: Vec<String> = git::run(dir, &args).unwrap_or_default().split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect();
+    let tracked: Vec<String> = git::run(dir, &args)
+        .unwrap_or_default()
+        .split('\0')
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
     found.retain(|f| !tracked.contains(f));
     found.sort();
     found
@@ -210,7 +272,10 @@ pub fn env_files(dir: &Path) -> Vec<String> {
 /// A path another device may write: relative, inside the project, an env file name.
 fn valid_rel(rel: &str) -> bool {
     let p = Path::new(rel);
-    let base = p.file_name().map(|b| b.to_string_lossy().to_string()).unwrap_or_default();
+    let base = p
+        .file_name()
+        .map(|b| b.to_string_lossy().to_string())
+        .unwrap_or_default();
     !rel.is_empty()
         && is_env_name(&base)
         && p.components().all(|c| matches!(c, Component::Normal(n) if !n.to_string_lossy().starts_with(".git") && n != "node_modules"))
@@ -218,15 +283,27 @@ fn valid_rel(rel: &str) -> bool {
 }
 
 fn sha(data: &[u8]) -> String {
-    ring::digest::digest(&ring::digest::SHA256, data).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+    ring::digest::digest(&ring::digest::SHA256, data)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn mtime(p: &Path) -> u64 {
-    fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0)
+    fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -252,7 +329,13 @@ fn read_files(dir: &Path) -> Vec<EnvFile> {
                 return None;
             }
             let data = fs::read(&p).ok()?;
-            Some(EnvFile { hash: sha(&data), mtime: mtime(&p), data: B64.encode(&data), path: rel, base: None })
+            Some(EnvFile {
+                hash: sha(&data),
+                mtime: mtime(&p),
+                data: B64.encode(&data),
+                path: rel,
+                base: None,
+            })
         })
         .collect()
 }
@@ -262,7 +345,13 @@ fn read_files(dir: &Path) -> Vec<EnvFile> {
 /// version it is).
 pub fn conflict_name(rel: &str, device: &str, ts: u64) -> String {
     let (d, t) = util::local_datetime(ts);
-    format!("{rel}.conflict-{}-{}-{}{:02}", util::slug(device).to_lowercase(), d.replace('-', ""), t.replace(':', ""), ts % 60)
+    format!(
+        "{rel}.conflict-{}-{}-{}{:02}",
+        util::slug(device).to_lowercase(),
+        d.replace('-', ""),
+        t.replace(':', ""),
+        ts % 60
+    )
 }
 
 /// A conflict copy name that is not taken yet.
@@ -279,7 +368,17 @@ fn free_conflict_name(dir: &Path, rel: &str, device: &str) -> String {
 
 /// Git must never pick up conflict copies (they hold secrets).
 fn exclude_conflicts(dir: &Path) {
-    let Ok(p) = git::run(dir, &["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"]) else { return };
+    let Ok(p) = git::run(
+        dir,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "info/exclude",
+        ],
+    ) else {
+        return;
+    };
     let p = PathBuf::from(p.trim());
     let text = fs::read_to_string(&p).unwrap_or_default();
     if text.lines().any(|l| l.trim() == ".env*.conflict-*") {
@@ -298,7 +397,10 @@ fn write_private(p: &Path, data: &[u8]) -> Result<()> {
     if let Some(d) = p.parent() {
         fs::create_dir_all(d)?;
     }
-    let tmp = p.with_file_name(format!(".{}.devcmd-tmp", p.file_name().unwrap_or_default().to_string_lossy()));
+    let tmp = p.with_file_name(format!(
+        ".{}.devcmd-tmp",
+        p.file_name().unwrap_or_default().to_string_lossy()
+    ));
     fs::write(&tmp, data)?;
     #[cfg(unix)]
     {
@@ -316,7 +418,9 @@ fn apply(dir: &Path, f: &EnvFile, own: &str) -> Result<Option<String>> {
     if !valid_rel(&f.path) {
         bail!("refusing to write {:?}", f.path);
     }
-    let data = B64.decode(&f.data).map_err(|_| anyhow!("invalid data for {}", f.path))?;
+    let data = B64
+        .decode(&f.data)
+        .map_err(|_| anyhow!("invalid data for {}", f.path))?;
     if sha(&data) != f.hash {
         bail!("{} arrived damaged", f.path);
     }
@@ -356,11 +460,17 @@ struct State {
 }
 
 fn state_path() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("devcmd").join("env-sync.json")
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("devcmd")
+        .join("env-sync.json")
 }
 
 fn load_state() -> State {
-    fs::read(state_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    fs::read(state_path())
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
 }
 
 fn save_state(s: &State) {
@@ -393,15 +503,38 @@ struct Request {
 pub fn handle(path: &str, body: &str, peer_id: &str, log: &dyn Fn(String)) -> (u16, String) {
     let cfg = Config::load().unwrap_or_default();
     if !cfg.allows(ShareKind::Env, peer_id) {
-        return (403, format!("{} does not share .env files – run `devcmd allow env` there\n", cfg.device_name()));
+        return (
+            403,
+            format!(
+                "{} does not share .env files – run `devcmd allow env` there\n",
+                cfg.device_name()
+            ),
+        );
     }
-    let Ok(req) = serde_json::from_str::<Request>(body) else { return (400, "invalid request\n".into()) };
-    let Some(dir) = find_project(&cfg, &req.project) else {
-        return (404, format!("{} has no project '{}' (looked for its git remote in the project folders) – run `devcmd env sync on` in it there\n", cfg.device_name(), req.project.name));
+    let Ok(req) = serde_json::from_str::<Request>(body) else {
+        return (400, "invalid request\n".into());
     };
-    let who = cfg.peers.iter().find(|p| p.id == peer_id).map(|p| p.name.clone()).unwrap_or_else(|| peer_id.to_string());
+    let Some(dir) = find_project(&cfg, &req.project) else {
+        return (
+            404,
+            format!(
+                "{} has no project '{}' (looked for its git remote in the project folders) – run `devcmd env sync on` in it there\n",
+                cfg.device_name(),
+                req.project.name
+            ),
+        );
+    };
+    let who = cfg
+        .peers
+        .iter()
+        .find(|p| p.id == peer_id)
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| peer_id.to_string());
     match path {
-        "/api/env/files" => (200, serde_json::json!({ "files": read_files(&dir) }).to_string()),
+        "/api/env/files" => (
+            200,
+            serde_json::json!({ "files": read_files(&dir) }).to_string(),
+        ),
         "/api/env/put" => {
             let mut st = load_state();
             let k = key(&dir, peer_id);
@@ -425,13 +558,23 @@ pub fn handle(path: &str, body: &str, peer_id: &str, log: &dyn Fn(String)) -> (u
             st.ok.insert(k, now());
             save_state(&st);
             if !written.is_empty() {
-                let name = dir.file_name().unwrap_or_default().to_string_lossy().to_string();
+                let name = dir
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
                 log(format!("env: {} of {name} from {who}", written.join(", ")));
             }
             if !copies.is_empty() {
-                crate::notify::send(&format!(".env conflict from {who}"), &format!("Your version was kept as {}", copies.join(", ")));
+                crate::notify::send(
+                    &format!(".env conflict from {who}"),
+                    &format!("Your version was kept as {}", copies.join(", ")),
+                );
             }
-            (200, serde_json::json!({ "written": written, "conflicts": copies }).to_string())
+            (
+                200,
+                serde_json::json!({ "written": written, "conflicts": copies }).to_string(),
+            )
         }
         _ => (404, "not found\n".into()),
     }
@@ -458,16 +601,30 @@ pub struct Outcome {
 
 fn call(cfg: &Config, p: &Peer, path: &str, body: &Request, timeout: Duration) -> Result<String> {
     let body = serde_json::to_string(body)?;
-    match server::http("POST", &peers::endpoint(cfg, Some(p)), path, Some(&body), timeout) {
+    match server::http(
+        "POST",
+        &peers::endpoint(cfg, Some(p)),
+        path,
+        Some(&body),
+        timeout,
+    ) {
         Ok((200, text)) => Ok(text),
-        Ok((404, text)) if text.starts_with("not found") => bail!("{} runs an older devcmd without env sync – update it (devcmd update --all)", p.name),
+        Ok((404, text)) if text.starts_with("not found") => bail!(
+            "{} runs an older devcmd without env sync – update it (devcmd update --all)",
+            p.name
+        ),
         Ok((_, text)) => bail!("{}", text.trim()),
         Err(e) => Err(e.context(format!("{} is not reachable", p.name))),
     }
 }
 
 /// Decides per file what goes where. `base`: hash both had after the last sync.
-fn plan(mode: Mode, local: &HashMap<String, EnvFile>, remote: &HashMap<String, EnvFile>, base: &dyn Fn(&str) -> Option<String>) -> (Vec<String>, Vec<String>, Vec<String>) {
+fn plan(
+    mode: Mode,
+    local: &HashMap<String, EnvFile>,
+    remote: &HashMap<String, EnvFile>,
+    base: &dyn Fn(&str) -> Option<String>,
+) -> (Vec<String>, Vec<String>, Vec<String>) {
     let (mut send, mut take, mut same) = (Vec::new(), Vec::new(), Vec::new());
     let mut paths: Vec<&String> = local.keys().chain(remote.keys()).collect();
     paths.sort();
@@ -501,13 +658,30 @@ fn plan(mode: Mode, local: &HashMap<String, EnvFile>, remote: &HashMap<String, E
 pub fn sync_with(cfg: &Config, dir: &Path, p: &Peer, mode: Mode) -> Result<Outcome> {
     let project = project_ref(cfg, dir);
     let timeout = Duration::from_secs(20);
-    let listing = call(cfg, p, "/api/env/files", &Request { project: project.clone(), ..Default::default() }, timeout)?;
+    let listing = call(
+        cfg,
+        p,
+        "/api/env/files",
+        &Request {
+            project: project.clone(),
+            ..Default::default()
+        },
+        timeout,
+    )?;
     #[derive(Deserialize)]
     struct Listing {
         files: Vec<EnvFile>,
     }
-    let remote: HashMap<String, EnvFile> = serde_json::from_str::<Listing>(&listing)?.files.into_iter().filter(|f| valid_rel(&f.path)).map(|f| (f.path.clone(), f)).collect();
-    let local: HashMap<String, EnvFile> = read_files(dir).into_iter().map(|f| (f.path.clone(), f)).collect();
+    let remote: HashMap<String, EnvFile> = serde_json::from_str::<Listing>(&listing)?
+        .files
+        .into_iter()
+        .filter(|f| valid_rel(&f.path))
+        .map(|f| (f.path.clone(), f))
+        .collect();
+    let local: HashMap<String, EnvFile> = read_files(dir)
+        .into_iter()
+        .map(|f| (f.path.clone(), f))
+        .collect();
     let mut st = load_state();
     let k = key(dir, &p.id);
     let base_of = |path: &str| st.base.get(&format!("{k}|{path}")).cloned();
@@ -518,7 +692,11 @@ pub fn sync_with(cfg: &Config, dir: &Path, p: &Peer, mode: Mode) -> Result<Outco
     for path in &take {
         let mut f = remote[path].clone();
         // Pull: ours is replaced on purpose – keep a copy of it.
-        f.base = if mode == Mode::Pull { None } else { base_of(path) };
+        f.base = if mode == Mode::Pull {
+            None
+        } else {
+            base_of(path)
+        };
         if let Some(c) = apply(dir, &f, &cfg.device_name())? {
             out.conflicts.push(format!("your version is kept as {c}"));
         }
@@ -536,11 +714,31 @@ pub fn sync_with(cfg: &Config, dir: &Path, p: &Peer, mode: Mode) -> Result<Outco
             f
         })
         .collect();
-    let mut synced: Vec<(String, String)> = same.iter().map(|p| (p.clone(), local[p].hash.clone())).collect();
+    let mut synced: Vec<(String, String)> = same
+        .iter()
+        .map(|p| (p.clone(), local[p].hash.clone()))
+        .collect();
     synced.extend(take.iter().map(|p| (p.clone(), remote[p].hash.clone())));
-    let reply = call(cfg, p, "/api/env/put", &Request { project, files: files.clone(), synced: synced.clone() }, timeout)?;
+    let reply = call(
+        cfg,
+        p,
+        "/api/env/put",
+        &Request {
+            project,
+            files: files.clone(),
+            synced: synced.clone(),
+        },
+        timeout,
+    )?;
     if let Ok(v) = serde_json::from_str::<serde_json::Value>(&reply) {
-        out.conflicts.extend(v["conflicts"].as_array().into_iter().flatten().filter_map(|c| c.as_str()).map(|c| format!("{}'s version is kept there as {c}", p.name)));
+        out.conflicts.extend(
+            v["conflicts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|c| c.as_str())
+                .map(|c| format!("{}'s version is kept there as {c}", p.name)),
+        );
     }
     out.sent = send;
     for f in &files {
@@ -556,7 +754,11 @@ pub fn sync_with(cfg: &Config, dir: &Path, p: &Peer, mode: Mode) -> Result<Outco
 }
 
 fn targets(cfg: &Config, devices: &[String]) -> Vec<Peer> {
-    cfg.peers.iter().filter(|p| !p.fp.is_empty() && (devices.is_empty() || devices.contains(&p.id))).cloned().collect()
+    cfg.peers
+        .iter()
+        .filter(|p| !p.fp.is_empty() && (devices.is_empty() || devices.contains(&p.id)))
+        .cloned()
+        .collect()
 }
 
 /// Background sync of all projects that have it on.
@@ -573,12 +775,25 @@ pub fn watch(log: fn(String)) {
                         let k = key(&proj.path, &p.id);
                         match sync_with(&cfg, &proj.path, &p, Mode::Sync) {
                             Ok(o) => {
-                                let name = proj.path.file_name().unwrap_or_default().to_string_lossy().to_string();
+                                let name = proj
+                                    .path
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .to_string();
                                 if !o.sent.is_empty() || !o.received.is_empty() {
-                                    log(format!("env {name} ↔ {}: sent {}, received {}", p.name, o.sent.len(), o.received.len()));
+                                    log(format!(
+                                        "env {name} ↔ {}: sent {}, received {}",
+                                        p.name,
+                                        o.sent.len(),
+                                        o.received.len()
+                                    ));
                                 }
                                 if !o.conflicts.is_empty() {
-                                    crate::notify::send(&format!(".env conflict in {name}"), &o.conflicts.join(", "));
+                                    crate::notify::send(
+                                        &format!(".env conflict in {name}"),
+                                        &o.conflicts.join(", "),
+                                    );
                                 }
                             }
                             Err(e) => {
@@ -637,7 +852,11 @@ pub fn run(a: Action) -> Result<()> {
             let dir = here()?;
             let mut ids = Vec::new();
             for w in &with {
-                ids.push(cfg.peer(w).map(|p| p.id.clone()).ok_or_else(|| anyhow!("'{w}' is not paired – see `devcmd devices`"))?);
+                ids.push(
+                    cfg.peer(w)
+                        .map(|p| p.id.clone())
+                        .ok_or_else(|| anyhow!("'{w}' is not paired – see `devcmd devices`"))?,
+                );
             }
             if !on {
                 let before = cfg.env.projects.clone();
@@ -656,7 +875,15 @@ pub fn run(a: Action) -> Result<()> {
                     println!("The .env files of this project are not synced.");
                 } else {
                     cfg.save()?;
-                    println!("Stopped syncing the .env files of {}{}.", dir.display(), if ids.is_empty() { String::new() } else { format!(" with {}", with.join(", ")) });
+                    println!(
+                        "Stopped syncing the .env files of {}{}.",
+                        dir.display(),
+                        if ids.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" with {}", with.join(", "))
+                        }
+                    );
                 }
                 return Ok(());
             }
@@ -674,15 +901,47 @@ pub fn run(a: Action) -> Result<()> {
                         }
                     }
                 }
-                None => cfg.env.projects.push(EnvProject { path: dir.clone(), devices: ids }),
+                None => cfg.env.projects.push(EnvProject {
+                    path: dir.clone(),
+                    devices: ids,
+                }),
             }
             cfg.save()?;
             let files = env_files(&dir);
-            println!("Syncing {} of {} with {}", if files.is_empty() { "the .env files".to_string() } else { files.join(", ") }, dir.display(), {
-                let p = cfg.env.projects.iter().find(|p| p.path == dir).cloned().unwrap_or_default();
-                if p.devices.is_empty() { "all paired devices".to_string() } else { targets(&cfg, &p.devices).iter().map(|p| p.name.clone()).collect::<Vec<_>>().join(", ") }
-            });
-            let proj = cfg.env.projects.iter().find(|p| p.path == dir).cloned().unwrap_or_default();
+            println!(
+                "Syncing {} of {} with {}",
+                if files.is_empty() {
+                    "the .env files".to_string()
+                } else {
+                    files.join(", ")
+                },
+                dir.display(),
+                {
+                    let p = cfg
+                        .env
+                        .projects
+                        .iter()
+                        .find(|p| p.path == dir)
+                        .cloned()
+                        .unwrap_or_default();
+                    if p.devices.is_empty() {
+                        "all paired devices".to_string()
+                    } else {
+                        targets(&cfg, &p.devices)
+                            .iter()
+                            .map(|p| p.name.clone())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    }
+                }
+            );
+            let proj = cfg
+                .env
+                .projects
+                .iter()
+                .find(|p| p.path == dir)
+                .cloned()
+                .unwrap_or_default();
             peers::refresh(&mut cfg);
             for p in targets(&cfg, &proj.devices) {
                 match sync_with(&cfg, &dir, &p, Mode::Sync) {
@@ -690,32 +949,58 @@ pub fn run(a: Action) -> Result<()> {
                     Err(e) => println!("  \x1b[33m!\x1b[0m {}: {e:#}", p.name),
                 }
             }
-            println!("  \x1b[2mThe background service keeps them in sync every 2 minutes. The other device needs `devcmd allow env` – and the project.\x1b[0m");
+            println!(
+                "  \x1b[2mThe background service keeps them in sync every 2 minutes. The other device needs `devcmd allow env` – and the project.\x1b[0m"
+            );
             if !crate::sync::service::installed() {
-                println!("  \x1b[33m!\x1b[0m That runs in the background service: devcmd service install");
+                println!(
+                    "  \x1b[33m!\x1b[0m That runs in the background service: devcmd service install"
+                );
             }
         }
         Action::Push { to } => {
             let dir = here()?;
             peers::refresh(&mut cfg);
-            let p = cfg.peer(&to).cloned().ok_or_else(|| anyhow!("'{to}' is not paired – see `devcmd devices`"))?;
+            let p = cfg
+                .peer(&to)
+                .cloned()
+                .ok_or_else(|| anyhow!("'{to}' is not paired – see `devcmd devices`"))?;
             let o = sync_with(&cfg, &dir, &p, Mode::Push)?;
             print_outcome(&p, &o);
         }
         Action::Pull { from } => {
             let dir = here()?;
             peers::refresh(&mut cfg);
-            let p = cfg.peer(&from).cloned().ok_or_else(|| anyhow!("'{from}' is not paired – see `devcmd devices`"))?;
+            let p = cfg
+                .peer(&from)
+                .cloned()
+                .ok_or_else(|| anyhow!("'{from}' is not paired – see `devcmd devices`"))?;
             let o = sync_with(&cfg, &dir, &p, Mode::Pull)?;
             print_outcome(&p, &o);
         }
         Action::Status => {
             let st = load_state();
-            let dir = std::env::current_dir().ok().and_then(|d| git::repo_root(&d).ok());
+            let dir = std::env::current_dir()
+                .ok()
+                .and_then(|d| git::repo_root(&d).ok());
             let shared = cfg.share(ShareKind::Env).0;
-            println!("Other devices may {}read and write .env files here{}", if shared { "" } else { "not " }, if shared { "" } else { " (devcmd allow env)" });
+            println!(
+                "Other devices may {}read and write .env files here{}",
+                if shared { "" } else { "not " },
+                if shared { "" } else { " (devcmd allow env)" }
+            );
             let list: Vec<EnvProject> = match &dir {
-                Some(d) => vec![cfg.env.projects.iter().find(|p| &p.path == d).cloned().unwrap_or(EnvProject { path: d.clone(), devices: vec!["-".into()] })],
+                Some(d) => vec![
+                    cfg.env
+                        .projects
+                        .iter()
+                        .find(|p| &p.path == d)
+                        .cloned()
+                        .unwrap_or(EnvProject {
+                            path: d.clone(),
+                            devices: vec!["-".into()],
+                        }),
+                ],
                 None => cfg.env.projects.clone(),
             };
             if list.is_empty() {
@@ -723,9 +1008,24 @@ pub fn run(a: Action) -> Result<()> {
             }
             for proj in list {
                 let off = proj.devices == ["-"];
-                println!("\n\x1b[1m{}\x1b[0m  {}", proj.path.display(), if off { "\x1b[2mnot synced (devcmd env sync on)\x1b[0m" } else { "synced" });
+                println!(
+                    "\n\x1b[1m{}\x1b[0m  {}",
+                    proj.path.display(),
+                    if off {
+                        "\x1b[2mnot synced (devcmd env sync on)\x1b[0m"
+                    } else {
+                        "synced"
+                    }
+                );
                 let files = env_files(&proj.path);
-                println!("  files: {}", if files.is_empty() { "none".into() } else { files.join(", ") });
+                println!(
+                    "  files: {}",
+                    if files.is_empty() {
+                        "none".into()
+                    } else {
+                        files.join(", ")
+                    }
+                );
                 if off {
                     continue;
                 }
@@ -735,7 +1035,10 @@ pub fn run(a: Action) -> Result<()> {
                         (Some(e), _) => println!("  \x1b[31m✗\x1b[0m {:<16} {e}", p.name),
                         (None, Some(t)) => {
                             let (d, tm) = util::local_datetime(*t);
-                            println!("  \x1b[32m✓\x1b[0m {:<16} \x1b[2mlast sync {d} {tm}\x1b[0m", p.name)
+                            println!(
+                                "  \x1b[32m✓\x1b[0m {:<16} \x1b[2mlast sync {d} {tm}\x1b[0m",
+                                p.name
+                            )
                         }
                         (None, None) => println!("  · {:<16} \x1b[2mnot synced yet\x1b[0m", p.name),
                     }
@@ -755,43 +1058,101 @@ mod tests {
         for ok in [".env", ".envrc", ".env.local", ".env.production"] {
             assert!(is_env_name(ok), "{ok}");
         }
-        for no in [".env.example", ".env.sample", ".env.template", "env", ".environment", ".env.local.conflict-mac-20261218-0915", "x.env"] {
+        for no in [
+            ".env.example",
+            ".env.sample",
+            ".env.template",
+            "env",
+            ".environment",
+            ".env.local.conflict-mac-20261218-0915",
+            "x.env",
+        ] {
             assert!(!is_env_name(no), "{no}");
         }
         assert!(valid_rel("apps/web/.env.local"));
-        assert!(!valid_rel("../.env") && !valid_rel("/etc/.env") && !valid_rel(".git/.env") && !valid_rel("src/main.rs"));
+        assert!(
+            !valid_rel("../.env")
+                && !valid_rel("/etc/.env")
+                && !valid_rel(".git/.env")
+                && !valid_rel("src/main.rs")
+        );
     }
 
     #[test]
     fn conflict_copies_are_not_synced() {
         let c = conflict_name(".env.local", "My Mac", 0);
-        assert!(c.starts_with(".env.local.conflict-my-mac-") && c.len() == ".env.local.conflict-my-mac-19700101-010000".len(), "{c}");
-        assert!(!is_env_name(Path::new(&c).file_name().unwrap().to_str().unwrap()));
+        assert!(
+            c.starts_with(".env.local.conflict-my-mac-")
+                && c.len() == ".env.local.conflict-my-mac-19700101-010000".len(),
+            "{c}"
+        );
+        assert!(!is_env_name(
+            Path::new(&c).file_name().unwrap().to_str().unwrap()
+        ));
     }
 
     #[test]
     fn urls_are_portable() {
-        assert_eq!(normalize_url("git@github.com:me/app.git"), "github.com/me/app");
-        assert_eq!(normalize_url("https://user@GitHub.com/me/app"), "github.com/me/app");
-        assert_eq!(normalize_url("ssh://git@github.com:22/me/app.git"), "github.com/me/app");
+        assert_eq!(
+            normalize_url("git@github.com:me/app.git"),
+            "github.com/me/app"
+        );
+        assert_eq!(
+            normalize_url("https://user@GitHub.com/me/app"),
+            "github.com/me/app"
+        );
+        assert_eq!(
+            normalize_url("ssh://git@github.com:22/me/app.git"),
+            "github.com/me/app"
+        );
         let mut cfg = Config::default();
         cfg.device.id = Some("own".into());
-        cfg.peers.push(Peer { id: "p1".into(), slug: "mac".into(), ..Default::default() });
-        assert_eq!(portable_url(&cfg, "devcmd://mac/team/app.git").as_deref(), Some("dev:p1/team/app"));
+        cfg.peers.push(Peer {
+            id: "p1".into(),
+            slug: "mac".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            portable_url(&cfg, "devcmd://mac/team/app.git").as_deref(),
+            Some("dev:p1/team/app")
+        );
         let own = format!("{}/team/app.git", cfg.self_url());
-        assert_eq!(portable_url(&cfg, &own).as_deref(), Some("dev:own/team/app"));
+        assert_eq!(
+            portable_url(&cfg, &own).as_deref(),
+            Some("dev:own/team/app")
+        );
         let via = format!("{}/~peer/mac/app.git", cfg.self_url());
         assert_eq!(portable_url(&cfg, &via).as_deref(), Some("dev:p1/app"));
     }
 
     fn f(path: &str, hash: &str, mtime: u64) -> (String, EnvFile) {
-        (path.into(), EnvFile { path: path.into(), hash: hash.into(), mtime, ..Default::default() })
+        (
+            path.into(),
+            EnvFile {
+                path: path.into(),
+                hash: hash.into(),
+                mtime,
+                ..Default::default()
+            },
+        )
     }
 
     #[test]
     fn planning() {
-        let local: HashMap<_, _> = [f(".env", "a", 10), f(".env.l", "x", 5), f(".env.new", "n", 1), f(".env.both", "l2", 30)].into();
-        let remote: HashMap<_, _> = [f(".env", "a", 1), f(".env.l", "y", 50), f(".env.r", "r", 1), f(".env.both", "r2", 20)].into();
+        let local: HashMap<_, _> = [
+            f(".env", "a", 10),
+            f(".env.l", "x", 5),
+            f(".env.new", "n", 1),
+            f(".env.both", "l2", 30),
+        ]
+        .into();
+        let remote: HashMap<_, _> = [
+            f(".env", "a", 1),
+            f(".env.l", "y", 50),
+            f(".env.r", "r", 1),
+            f(".env.both", "r2", 20),
+        ]
+        .into();
         // .env.l: only they changed (ours is the base) → take; .env.both: both changed, ours newer → send.
         let base = |p: &str| match p {
             ".env.l" => Some("x".to_string()),
@@ -814,7 +1175,13 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("web/node_modules/x")).unwrap();
         git::run(&dir, &["init", "-q"]).unwrap();
-        for (p, t) in [(".env", "A=1"), (".env.example", "A="), ("web/.env.local", "B=2"), ("web/node_modules/x/.env", "no"), (".env.tracked", "T=1")] {
+        for (p, t) in [
+            (".env", "A=1"),
+            (".env.example", "A="),
+            ("web/.env.local", "B=2"),
+            ("web/node_modules/x/.env", "no"),
+            (".env.tracked", "T=1"),
+        ] {
             fs::write(dir.join(p), t).unwrap();
         }
         git::run(&dir, &["add", "-f", ".env.tracked"]).unwrap();
@@ -822,20 +1189,47 @@ mod tests {
 
         // Applying: a different version that was not the base becomes a conflict copy.
         let data = b"A=2";
-        let file = EnvFile { path: ".env".into(), hash: sha(data), data: B64.encode(data), mtime: 0, base: None };
+        let file = EnvFile {
+            path: ".env".into(),
+            hash: sha(data),
+            data: B64.encode(data),
+            mtime: 0,
+            base: None,
+        };
         let copy = apply(&dir, &file, "mac").unwrap().expect("conflict copy");
         assert_eq!(fs::read_to_string(dir.join(".env")).unwrap(), "A=2");
         assert_eq!(fs::read_to_string(dir.join(&copy)).unwrap(), "A=1");
         let status = git::run(&dir, &["status", "--porcelain", "--ignored=no"]).unwrap();
-        assert!(!status.contains("conflict"), "conflict copy must be ignored: {status}");
+        assert!(
+            !status.contains("conflict"),
+            "conflict copy must be ignored: {status}"
+        );
         // With the right base: replaced without a copy.
         let data = b"A=3";
-        let file = EnvFile { path: ".env".into(), hash: sha(data), data: B64.encode(data), mtime: 0, base: Some(sha(b"A=2")) };
+        let file = EnvFile {
+            path: ".env".into(),
+            hash: sha(data),
+            data: B64.encode(data),
+            mtime: 0,
+            base: Some(sha(b"A=2")),
+        };
         assert!(apply(&dir, &file, "mac").unwrap().is_none());
         // Tracked files and other paths are refused.
-        let tracked = EnvFile { path: ".env.tracked".into(), hash: sha(data), data: B64.encode(data), mtime: 0, base: None };
+        let tracked = EnvFile {
+            path: ".env.tracked".into(),
+            hash: sha(data),
+            data: B64.encode(data),
+            mtime: 0,
+            base: None,
+        };
         assert!(apply(&dir, &tracked, "mac").is_err());
-        let evil = EnvFile { path: "../.env".into(), hash: sha(data), data: B64.encode(data), mtime: 0, base: None };
+        let evil = EnvFile {
+            path: "../.env".into(),
+            hash: sha(data),
+            data: B64.encode(data),
+            mtime: 0,
+            base: None,
+        };
         assert!(apply(&dir, &evil, "mac").is_err());
         fs::remove_dir_all(&dir).unwrap();
     }

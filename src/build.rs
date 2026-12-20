@@ -50,7 +50,13 @@ pub enum Lang {
     #[value(name = "xcode", alias = "xcodebuild")]
     Xcode,
     #[serde(rename = "node")]
-    #[value(name = "node", alias = "js", alias = "ts", alias = "bun", alias = "npm")]
+    #[value(
+        name = "node",
+        alias = "js",
+        alias = "ts",
+        alias = "bun",
+        alias = "npm"
+    )]
     Node,
     #[serde(rename = "python")]
     #[value(name = "python", alias = "py")]
@@ -61,7 +67,21 @@ pub enum Lang {
 }
 
 /// All toolchains `devcmd builder status` and `/api/info` report.
-const TOOLS: [&str; 13] = ["go", "cargo", "dotnet", "swift", "xcodebuild", "node", "bun", "python3", "uv", "java", "gradle", "mvn", "npm"];
+const TOOLS: [&str; 13] = [
+    "go",
+    "cargo",
+    "dotnet",
+    "swift",
+    "xcodebuild",
+    "node",
+    "bun",
+    "python3",
+    "uv",
+    "java",
+    "gradle",
+    "mvn",
+    "npm",
+];
 
 fn has_file(dir: &Path, name: &str) -> bool {
     dir.join(name).is_file()
@@ -121,23 +141,47 @@ impl Lang {
         match self {
             Lang::Go => dir.join("go.mod").is_file(),
             Lang::Rust => dir.join("Cargo.toml").is_file(),
-            Lang::CSharp => fs::read_dir(dir).map(|rd| {
-                rd.flatten().any(|e| {
-                    let n = e.file_name().to_string_lossy().to_lowercase();
-                    [".csproj", ".fsproj", ".sln", ".slnx"].iter().any(|x| n.ends_with(x))
+            Lang::CSharp => fs::read_dir(dir)
+                .map(|rd| {
+                    rd.flatten().any(|e| {
+                        let n = e.file_name().to_string_lossy().to_lowercase();
+                        [".csproj", ".fsproj", ".sln", ".slnx"]
+                            .iter()
+                            .any(|x| n.ends_with(x))
+                    })
                 })
-            })
-            .unwrap_or(false),
+                .unwrap_or(false),
             Lang::Swift => has_file(dir, "Package.swift"),
             Lang::Xcode => has_ext(dir, &[".xcodeproj", ".xcworkspace"]),
             Lang::Node => has_file(dir, "package.json"),
-            Lang::Python => ["pyproject.toml", "requirements.txt", "setup.py"].iter().any(|f| has_file(dir, f)),
-            Lang::Java => ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml"].iter().any(|f| has_file(dir, f)),
+            Lang::Python => ["pyproject.toml", "requirements.txt", "setup.py"]
+                .iter()
+                .any(|f| has_file(dir, f)),
+            Lang::Java => [
+                "build.gradle",
+                "build.gradle.kts",
+                "settings.gradle",
+                "settings.gradle.kts",
+                "pom.xml",
+            ]
+            .iter()
+            .any(|f| has_file(dir, f)),
         }
     }
 
     pub(crate) fn detect(dir: &Path) -> Option<Lang> {
-        [Lang::Rust, Lang::Go, Lang::CSharp, Lang::Xcode, Lang::Swift, Lang::Java, Lang::Python, Lang::Node].into_iter().find(|l| l.marks(dir))
+        [
+            Lang::Rust,
+            Lang::Go,
+            Lang::CSharp,
+            Lang::Xcode,
+            Lang::Swift,
+            Lang::Java,
+            Lang::Python,
+            Lang::Node,
+        ]
+        .into_iter()
+        .find(|l| l.marks(dir))
     }
 }
 
@@ -209,7 +253,11 @@ pub fn local_info(accept: bool) -> BuildInfo {
         accept,
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
-        tools: TOOLS.iter().filter(|t| which(t).is_some()).map(|t| t.to_string()).collect(),
+        tools: TOOLS
+            .iter()
+            .filter(|t| which(t).is_some())
+            .map(|t| t.to_string())
+            .collect(),
     }
 }
 
@@ -306,7 +354,13 @@ pub(crate) fn entry_len(name: &str, size: u64) -> u64 {
     4 + name.len() as u64 + 1 + 8 + size
 }
 
-pub(crate) fn write_entry(w: &mut impl Write, name: &str, exec: bool, size: u64, mut data: impl Read) -> Result<()> {
+pub(crate) fn write_entry(
+    w: &mut impl Write,
+    name: &str,
+    exec: bool,
+    size: u64,
+    mut data: impl Read,
+) -> Result<()> {
     w.write_all(&(name.len() as u32).to_be_bytes())?;
     w.write_all(name.as_bytes())?;
     w.write_all(&[exec as u8])?;
@@ -342,11 +396,21 @@ pub(crate) fn read_entry_header(r: &mut impl Read) -> Result<Option<(String, boo
     r.read_exact(&mut flags)?;
     let mut size = [0u8; 8];
     r.read_exact(&mut size)?;
-    Ok(Some((String::from_utf8(name).map_err(|_| anyhow!("invalid file name"))?, flags[0] & 1 == 1, u64::from_be_bytes(size))))
+    Ok(Some((
+        String::from_utf8(name).map_err(|_| anyhow!("invalid file name"))?,
+        flags[0] & 1 == 1,
+        u64::from_be_bytes(size),
+    )))
 }
 
 /// Writes one archive entry below `dir`; returns the content hash.
-pub(crate) fn extract_entry(r: &mut impl Read, dir: &Path, name: &str, exec: bool, size: u64) -> Result<u64> {
+pub(crate) fn extract_entry(
+    r: &mut impl Read,
+    dir: &Path,
+    name: &str,
+    exec: bool,
+    size: u64,
+) -> Result<u64> {
     let rel = safe_rel(name).ok_or_else(|| anyhow!("invalid path {name:?}"))?;
     let path = dir.join(rel);
     if let Some(parent) = path.parent() {
@@ -359,7 +423,10 @@ pub(crate) fn extract_entry(r: &mut impl Read, dir: &Path, name: &str, exec: boo
         let _ = fs::remove_file(&path);
     }
     let mut file = File::create(&path).with_context(|| format!("writing {}", path.display()))?;
-    let mut hasher = HashWriter { inner: &mut file, hash: 0xcbf29ce484222325 };
+    let mut hasher = HashWriter {
+        inner: &mut file,
+        hash: 0xcbf29ce484222325,
+    };
     let n = io::copy(&mut r.take(size), &mut hasher)?;
     let hash = hasher.hash;
     if n != size {
@@ -406,7 +473,10 @@ pub(crate) fn walk_files(dir: &Path, skip_dir: &dyn Fn(&str) -> bool, out: &mut 
 
 pub(crate) fn rel_name(base: &Path, path: &Path) -> Option<String> {
     let rel = path.strip_prefix(base).ok()?;
-    let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
+    let parts: Vec<String> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().to_string())
+        .collect();
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
@@ -422,9 +492,17 @@ pub(crate) fn tool_path() -> &'static std::ffi::OsString {
         if let Some(p) = login_shell_path() {
             dirs.extend(std::env::split_paths(&p));
         }
-        dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+        dirs.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
         if let Some(h) = dirs::home_dir() {
-            for d in [".cargo/bin", "go/bin", ".dotnet", ".dotnet/tools", ".local/bin"] {
+            for d in [
+                ".cargo/bin",
+                "go/bin",
+                ".dotnet",
+                ".dotnet/tools",
+                ".local/bin",
+            ] {
                 dirs.push(h.join(d));
             }
         }
@@ -454,7 +532,10 @@ pub(crate) fn tool_path() -> &'static std::ffi::OsString {
 
 #[cfg(unix)]
 fn login_shell_path() -> Option<String> {
-    let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
+    let shell = std::env::var("SHELL")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "/bin/sh".into());
     let mut child = Command::new(shell)
         .args(["-l", "-c", "printf %s \"$PATH\""])
         .stdin(Stdio::null())
@@ -466,7 +547,9 @@ fn login_shell_path() -> Option<String> {
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
-            Ok(None) if start.elapsed() < Duration::from_secs(3) => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) if start.elapsed() < Duration::from_secs(3) => {
+                std::thread::sleep(Duration::from_millis(20))
+            }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -495,11 +578,18 @@ fn which(tool: &str) -> Option<PathBuf> {
 // ---------------------------------------------------------------- server side
 
 fn builds_dir() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("devcmd").join("builds")
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("devcmd")
+        .join("builds")
 }
 
 fn valid_key(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 100 && !s.starts_with('.') && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    !s.is_empty()
+        && s.len() <= 100
+        && !s.starts_with('.')
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
 }
 
 struct Workspace {
@@ -527,7 +617,10 @@ impl Workspace {
         self.dir.join("artifacts.bin")
     }
     fn load(&self, name: &str) -> Manifest {
-        fs::read(self.dir.join(name)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        fs::read(self.dir.join(name))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
     }
     fn store(&self, name: &str, m: &Manifest) -> Result<()> {
         fs::write(self.dir.join(name), serde_json::to_vec(m)?)?;
@@ -553,7 +646,9 @@ impl Busy {
 
 impl Drop for Busy {
     fn drop(&mut self) {
-        BUSY.lock().unwrap_or_else(|e| e.into_inner()).retain(|k| *k != self.0);
+        BUSY.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|k| *k != self.0);
     }
 }
 
@@ -568,7 +663,9 @@ fn reply(req: Request, code: u16, text: impl Into<String>) -> Result<()> {
 }
 
 fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
-    query.split('&').find_map(|kv| kv.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
+    query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
 }
 
 /// Who is asking: `local` for this device's own token, else the peer id.
@@ -578,36 +675,80 @@ pub(crate) fn requester(own_token: Option<&str>, password: Option<&str>) -> Opti
         return Some("local".into());
     }
     let cfg = Config::load().ok()?;
-    cfg.peers.into_iter().find(|p| !p.grant.is_empty() && util::secure_eq(&p.grant, pass)).map(|p| p.id).filter(|id| valid_key(id))
+    cfg.peers
+        .into_iter()
+        .find(|p| !p.grant.is_empty() && util::secure_eq(&p.grant, pass))
+        .map(|p| p.id)
+        .filter(|id| valid_key(id))
 }
 
 /// Entry point for `/api/build/*` (the request is already authenticated).
-pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>, password: Option<String>, log: &dyn Fn(String)) -> Result<()> {
+pub fn serve(
+    mut req: Request,
+    path: &str,
+    query: &str,
+    own_token: Option<&str>,
+    password: Option<String>,
+    log: &dyn Fn(String),
+) -> Result<()> {
     let Some(client) = requester(own_token, password.as_deref()) else {
-        return reply(req, 403, "remote builds are only available to paired devices\n");
+        return reply(
+            req,
+            403,
+            "remote builds are only available to paired devices\n",
+        );
     };
     // Removing one's own workspaces is always allowed (also after builds were turned off).
     if path == "/api/build/clean" && *req.method() == Method::Post {
         let (count, bytes) = prune_workspaces(Some(&client), None);
         if count > 0 {
-            log(format!("removed {count} build workspace(s) on request ({})", human(bytes)));
+            log(format!(
+                "removed {count} build workspace(s) on request ({})",
+                human(bytes)
+            ));
         }
-        return req.respond(Response::from_string(serde_json::json!({ "count": count, "bytes": bytes }).to_string())).map_err(Into::into);
+        return req
+            .respond(Response::from_string(
+                serde_json::json!({ "count": count, "bytes": bytes }).to_string(),
+            ))
+            .map_err(Into::into);
     }
     let cfg = Config::load().unwrap_or_default();
     if !cfg.allows(crate::config::ShareKind::Builds, &client) {
-        return reply(req, 403, format!("{} does not accept builds – run `devcmd builder on` there\n", cfg.device_name()));
+        return reply(
+            req,
+            403,
+            format!(
+                "{} does not accept builds – run `devcmd builder on` there\n",
+                cfg.device_name()
+            ),
+        );
     }
-    let peer_name = cfg.peers.iter().find(|p| p.id == client).map(|p| p.name.clone()).unwrap_or_else(|| client.clone());
+    let peer_name = cfg
+        .peers
+        .iter()
+        .find(|p| p.id == client)
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| client.clone());
     let denied = |project: &str| !cfg.build.allows_project(project);
     let not_allowed = |project: &str| {
-        let name = project.rsplit_once('-').map(|(n, _)| n).unwrap_or(project).to_string();
-        format!("{} accepts builds only for {} – not for {name} (there: devcmd allow builds --project {name})\n", cfg.device_name(), cfg.build.projects.join(", "))
+        let name = project
+            .rsplit_once('-')
+            .map(|(n, _)| n)
+            .unwrap_or(project)
+            .to_string();
+        format!(
+            "{} accepts builds only for {} – not for {name} (there: devcmd allow builds --project {name})\n",
+            cfg.device_name(),
+            cfg.build.projects.join(", ")
+        )
     };
     match (req.method().clone(), path) {
         (Method::Post, "/api/build/sync") => {
             let mut body = Vec::new();
-            req.as_reader().take(256 * 1024 * 1024).read_to_end(&mut body)?;
+            req.as_reader()
+                .take(256 * 1024 * 1024)
+                .read_to_end(&mut body)?;
             match serde_json::from_slice::<SyncRequest>(&body) {
                 Ok(sr) if denied(&sr.project) => reply(req, 403, not_allowed(&sr.project)),
                 Ok(sr) => {
@@ -615,7 +756,9 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
                         return reply(req, 409, "a build of this project is running\n");
                     };
                     match sync_manifest(&client, sr) {
-                        Ok(r) => req.respond(Response::from_string(serde_json::to_string(&r)?)).map_err(Into::into),
+                        Ok(r) => req
+                            .respond(Response::from_string(serde_json::to_string(&r)?))
+                            .map_err(Into::into),
                         Err(e) => reply(req, 400, format!("{e:#}\n")),
                     }
                 }
@@ -623,7 +766,9 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
             }
         }
         (Method::Post, "/api/build/upload") => {
-            let project = query_param(query, "project").unwrap_or_default().to_string();
+            let project = query_param(query, "project")
+                .unwrap_or_default()
+                .to_string();
             if denied(&project) {
                 return reply(req, 403, not_allowed(&project));
             }
@@ -637,7 +782,9 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
         }
         // `devcmd dev`: changed files while the dev server runs (no build lock).
         (Method::Post, "/api/build/patch") => {
-            let project = query_param(query, "project").unwrap_or_default().to_string();
+            let project = query_param(query, "project")
+                .unwrap_or_default()
+                .to_string();
             if denied(&project) {
                 return reply(req, 403, not_allowed(&project));
             }
@@ -659,8 +806,24 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
             let Some(_busy) = Busy::take(format!("{client}/{}", job.project)) else {
                 return reply(req, 409, "a build of this project is already running\n");
             };
-            log(format!("{peer_name}: {} {} ({})", job.action.verb(), job.project, job.lang.map(|l| l.label()).unwrap_or("command")));
-            crate::audit::record(&client, "builds", &format!("{} {}", job.action.verb(), job.project.rsplit_once('-').map(|(n, _)| n).unwrap_or(&job.project)));
+            log(format!(
+                "{peer_name}: {} {} ({})",
+                job.action.verb(),
+                job.project,
+                job.lang.map(|l| l.label()).unwrap_or("command")
+            ));
+            crate::audit::record(
+                &client,
+                "builds",
+                &format!(
+                    "{} {}",
+                    job.action.verb(),
+                    job.project
+                        .rsplit_once('-')
+                        .map(|(n, _)| n)
+                        .unwrap_or(&job.project)
+                ),
+            );
             run_job(req, &client, job, log)
         }
         (Method::Get, "/api/build/artifacts") => {
@@ -682,7 +845,9 @@ fn sync_manifest(client: &str, sr: SyncRequest) -> Result<SyncReply> {
     let mut need = Vec::new();
     for (name, meta) in &sr.files {
         let rel = safe_rel(name).ok_or_else(|| anyhow!("invalid path {name:?}"))?;
-        let on_disk = fs::metadata(src.join(rel)).map(|m| m.is_file() && m.len() == meta.size).unwrap_or(false);
+        let on_disk = fs::metadata(src.join(rel))
+            .map(|m| m.is_file() && m.len() == meta.size)
+            .unwrap_or(false);
         if old.get(name) != Some(meta) || !on_disk {
             need.push(name.clone());
         }
@@ -693,7 +858,10 @@ fn sync_manifest(client: &str, sr: SyncRequest) -> Result<SyncReply> {
 
 fn upload(client: &str, project: &str, body: &mut dyn Read) -> Result<usize> {
     let ws = Workspace::open(client, project)?;
-    let pending: Manifest = fs::read(ws.dir.join("pending.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(|| anyhow!("send the file list first"))?;
+    let pending: Manifest = fs::read(ws.dir.join("pending.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .ok_or_else(|| anyhow!("send the file list first"))?;
     let old = ws.load("manifest.json");
     let src = ws.src();
     let mut body = BufReader::with_capacity(256 * 1024, body);
@@ -747,12 +915,17 @@ fn patch(client: &str, project: &str, body: &mut dyn Read) -> Result<usize> {
     }
     let mut body = BufReader::with_capacity(256 * 1024, body);
     let mut line = Vec::new();
-    (&mut body).take(16 * 1024 * 1024).read_until(b'\n', &mut line)?;
-    let head: PatchHead = serde_json::from_slice(&line).map_err(|e| anyhow!("invalid patch: {e}"))?;
+    (&mut body)
+        .take(16 * 1024 * 1024)
+        .read_until(b'\n', &mut line)?;
+    let head: PatchHead =
+        serde_json::from_slice(&line).map_err(|e| anyhow!("invalid patch: {e}"))?;
     let mut manifest = ws.load("manifest.json");
     let mut n = 0;
     for name in &head.delete {
-        let Some(rel) = safe_rel(name) else { bail!("invalid path {name:?}") };
+        let Some(rel) = safe_rel(name) else {
+            bail!("invalid path {name:?}")
+        };
         let _ = fs::remove_file(src.join(rel));
         manifest.remove(name);
         n += 1;
@@ -767,7 +940,11 @@ fn patch(client: &str, project: &str, body: &mut dyn Read) -> Result<usize> {
 }
 
 fn has_flag(args: &[String], names: &[&str]) -> bool {
-    args.iter().any(|a| names.iter().any(|n| a == n || a.starts_with(&format!("{n}="))))
+    args.iter().any(|a| {
+        names
+            .iter()
+            .any(|n| a == n || a.starts_with(&format!("{n}=")))
+    })
 }
 
 fn flag_value(args: &[String], names: &[&str]) -> Option<String> {
@@ -798,7 +975,11 @@ fn command_for(job: &Job, lang: Option<Lang>, out: &Path, workdir: &Path) -> Res
         }
         if a.len() == 1 {
             #[cfg(unix)]
-            return Ok((PathBuf::from("/bin/sh"), vec!["-c".into(), a[0].clone()], env));
+            return Ok((
+                PathBuf::from("/bin/sh"),
+                vec!["-c".into(), a[0].clone()],
+                env,
+            ));
             #[cfg(windows)]
             return Ok((PathBuf::from("cmd"), vec!["/C".into(), a[0].clone()], env));
         }
@@ -812,7 +993,8 @@ fn command_for(job: &Job, lang: Option<Lang>, out: &Path, workdir: &Path) -> Res
         #[cfg(windows)]
         return Ok((PathBuf::from("cmd"), vec!["/C".into(), script], env));
     }
-    let tool = which(lang.tool()).ok_or_else(|| anyhow!("{} is not installed on this device", lang.tool()))?;
+    let tool = which(lang.tool())
+        .ok_or_else(|| anyhow!("{} is not installed on this device", lang.tool()))?;
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     let mut args: Vec<String> = Vec::new();
     match lang {
@@ -886,7 +1068,10 @@ fn command_for(job: &Job, lang: Option<Lang>, out: &Path, workdir: &Path) -> Res
 
 /// Single-quotes `s` for /bin/sh.
 pub(crate) fn sh_quote(s: &str) -> String {
-    if !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./=:,@+".contains(&b)) {
+    if !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./=:,@+".contains(&b))
+    {
         return s.to_string();
     }
     format!("'{}'", s.replace('\'', "'\\''"))
@@ -900,7 +1085,11 @@ pub(crate) fn sh_args(a: &[String]) -> String {
 /// dependencies, pick the package manager, …). `None`: run the tool directly.
 fn script_for(job: &Job, lang: Lang, dir: &Path) -> Result<Option<String>> {
     let a = sh_args(&job.args);
-    let need = |t: &str| which(t).map(|_| ()).ok_or_else(|| anyhow!("{t} is not installed on this device"));
+    let need = |t: &str| {
+        which(t)
+            .map(|_| ())
+            .ok_or_else(|| anyhow!("{t} is not installed on this device"))
+    };
     let script = match lang {
         Lang::Go | Lang::Rust | Lang::CSharp => return Ok(None),
         Lang::Swift => {
@@ -915,13 +1104,19 @@ fn script_for(job: &Job, lang: Lang, dir: &Path) -> Result<Option<String>> {
         Lang::Xcode => {
             need("xcodebuild")?;
             let conf = if job.release { "Release" } else { "Debug" };
-            let conf_arg = if job.args.iter().any(|x| x == "-configuration") { String::new() } else { format!(" -configuration {conf}") };
+            let conf_arg = if job.args.iter().any(|x| x == "-configuration") {
+                String::new()
+            } else {
+                format!(" -configuration {conf}")
+            };
             // Build products stay in the workspace (incremental, found afterwards).
             let base = format!("xcodebuild -derivedDataPath .devcmd-xcode{conf_arg}");
             match job.action {
                 Action::Build => format!("{base} build {a}"),
                 Action::Test => format!("{base} test {a}"),
-                _ => bail!("Xcode projects can be built and tested remotely; run the app on the Mac itself"),
+                _ => bail!(
+                    "Xcode projects can be built and tested remotely; run the app on the Mac itself"
+                ),
             }
         }
         Lang::Node => {
@@ -938,7 +1133,11 @@ fn script_for(job: &Job, lang: Lang, dir: &Path) -> Result<Option<String>> {
             let scripts: Vec<String> = fs::read(dir.join("package.json"))
                 .ok()
                 .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-                .and_then(|v| v.get("scripts").and_then(|s| s.as_object()).map(|o| o.keys().cloned().collect()))
+                .and_then(|v| {
+                    v.get("scripts")
+                        .and_then(|s| s.as_object())
+                        .map(|o| o.keys().cloned().collect())
+                })
                 .unwrap_or_default();
             let has = |n: &str| scripts.iter().any(|s| s == n);
             let install = match pm {
@@ -948,10 +1147,23 @@ fn script_for(job: &Job, lang: Lang, dir: &Path) -> Result<Option<String>> {
                 "yarn" => "yarn install --frozen-lockfile",
                 _ => "bun install",
             };
-            let run = |script: &str| format!("{pm} run {script}{}", if a.is_empty() { String::new() } else if pm == "npm" { format!(" -- {a}") } else { format!(" {a}") });
+            let run = |script: &str| {
+                format!(
+                    "{pm} run {script}{}",
+                    if a.is_empty() {
+                        String::new()
+                    } else if pm == "npm" {
+                        format!(" -- {a}")
+                    } else {
+                        format!(" {a}")
+                    }
+                )
+            };
             let step = match job.action {
                 Action::Build if has("build") => run("build"),
-                Action::Build => "echo 'no build script in package.json – dependencies installed'".into(),
+                Action::Build => {
+                    "echo 'no build script in package.json – dependencies installed'".into()
+                }
                 Action::Test if has("test") => run("test"),
                 Action::Test => bail!("package.json has no test script"),
                 _ if has("start") => run("start"),
@@ -973,25 +1185,44 @@ fn script_for(job: &Job, lang: Lang, dir: &Path) -> Result<Option<String>> {
                 };
                 format!("{{ [ -x .venv/bin/python ] || python3 -m venv .venv; }} && {deps}")
             };
-            let py = if uv { "uv run python" } else { ".venv/bin/python" };
+            let py = if uv {
+                "uv run python"
+            } else {
+                ".venv/bin/python"
+            };
             let step = match job.action {
                 Action::Build if uv => format!("uv build {a}"),
-                Action::Build => format!(".venv/bin/pip install --quiet build && .venv/bin/python -m build {a}"),
+                Action::Build => {
+                    format!(".venv/bin/pip install --quiet build && .venv/bin/python -m build {a}")
+                }
                 Action::Test if uv => format!("uv run --with pytest pytest {a}"),
-                Action::Test => format!(".venv/bin/pip install --quiet pytest && .venv/bin/python -m pytest {a}"),
+                Action::Test => format!(
+                    ".venv/bin/pip install --quiet pytest && .venv/bin/python -m pytest {a}"
+                ),
                 _ if !job.args.is_empty() => format!("{py} {a}"),
                 _ => {
-                    let entry = ["main.py", "app.py", "__main__.py"].into_iter().find(|f| has_file(dir, f));
+                    let entry = ["main.py", "app.py", "__main__.py"]
+                        .into_iter()
+                        .find(|f| has_file(dir, f));
                     match entry {
                         Some(f) => format!("{py} {f}"),
-                        None => bail!("no main.py/app.py – pass the program: devcmd run -- <script.py | -m module>"),
+                        None => bail!(
+                            "no main.py/app.py – pass the program: devcmd run -- <script.py | -m module>"
+                        ),
                     }
                 }
             };
             format!("{setup} && {step}")
         }
         Lang::Java => {
-            let gradle = ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"].iter().any(|f| has_file(dir, f));
+            let gradle = [
+                "build.gradle",
+                "build.gradle.kts",
+                "settings.gradle",
+                "settings.gradle.kts",
+            ]
+            .iter()
+            .any(|f| has_file(dir, f));
             if gradle {
                 let g = if has_file(dir, "gradlew") {
                     "sh ./gradlew".to_string()
@@ -1004,7 +1235,11 @@ fn script_for(job: &Job, lang: Lang, dir: &Path) -> Result<Option<String>> {
                     Action::Test => "test",
                     _ => "run",
                 };
-                let extra = if job.action == Action::Run && !a.is_empty() { format!(" --args={}", sh_quote(&job.args.join(" "))) } else { format!(" {a}") };
+                let extra = if job.action == Action::Run && !a.is_empty() {
+                    format!(" --args={}", sh_quote(&job.args.join(" ")))
+                } else {
+                    format!(" {a}")
+                };
                 format!("{g} --console=plain {task}{extra}")
             } else {
                 let m = if has_file(dir, "mvnw") {
@@ -1055,7 +1290,9 @@ impl Drop for JobGuard {
             }
         }
         #[cfg(windows)]
-        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &self.child.id().to_string()]).output();
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &self.child.id().to_string()])
+            .output();
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -1081,7 +1318,14 @@ fn run_job(req: Request, client: &str, job: Job, log: &dyn Fn(String)) -> Result
         }
     };
     if !workdir.is_dir() {
-        return reply(req, 400, format!("{} does not exist on the build device – send the project first\n", job.workdir));
+        return reply(
+            req,
+            400,
+            format!(
+                "{} does not exist on the build device – send the project first\n",
+                job.workdir
+            ),
+        );
     }
     let lang = job.lang.or_else(|| Lang::detect(&workdir));
     let (program, args, env) = match command_for(&job, lang, &ws.out(), &workdir) {
@@ -1092,7 +1336,12 @@ fn run_job(req: Request, client: &str, job: Job, log: &dyn Fn(String)) -> Result
 
     let (reader, writer) = io::pipe()?;
     let mut cmd = Command::new(&program);
-    cmd.args(&args).current_dir(&workdir).env("PATH", tool_path()).stdin(Stdio::null()).stdout(writer.try_clone()?).stderr(writer);
+    cmd.args(&args)
+        .current_dir(&workdir)
+        .env("PATH", tool_path())
+        .stdin(Stdio::null())
+        .stdout(writer.try_clone()?)
+        .stderr(writer);
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -1119,9 +1368,16 @@ fn run_job(req: Request, client: &str, job: Job, log: &dyn Fn(String)) -> Result
         let _ = fs::create_dir_all(ws.out());
         cmd.env("DEVCMD_OUT", ws.out());
     }
-    let limit = job.memory.as_deref().and_then(crate::procguard::resolve_limit);
+    let limit = job
+        .memory
+        .as_deref()
+        .and_then(crate::procguard::resolve_limit);
     if let Some(limit) = limit
-        && let Some(opts) = crate::procguard::node_options(std::env::var("NODE_OPTIONS").ok().as_deref(), &args.join(" "), limit)
+        && let Some(opts) = crate::procguard::node_options(
+            std::env::var("NODE_OPTIONS").ok().as_deref(),
+            &args.join(" "),
+            limit,
+        )
     {
         cmd.env("NODE_OPTIONS", opts);
     }
@@ -1134,31 +1390,57 @@ fn run_job(req: Request, client: &str, job: Job, log: &dyn Fn(String)) -> Result
     // What an earlier service left running in this workspace (killed, updated).
     let record = ws.dir.join("job.json");
     if let Some(old) = crate::procguard::reap(&record) {
-        log(format!("ended a left-over job of {client} (pid {}: {})", old.pid, old.command));
+        log(format!(
+            "ended a left-over job of {client} (pid {}: {})",
+            old.pid, old.command
+        ));
     }
     let child = match cmd.spawn() {
         Ok(c) => c,
-        Err(e) => return reply(req, 500, format!("cannot start {}: {e}\n", program.display())),
+        Err(e) => {
+            return reply(
+                req,
+                500,
+                format!("cannot start {}: {e}\n", program.display()),
+            );
+        }
     };
     // Close our copies of the pipe's write end: EOF arrives when the job ends.
     drop(cmd);
-    let shown_cmd = args.last().map(|a| a.rsplit("exec ").next().unwrap_or(a).to_string()).unwrap_or_default();
+    let shown_cmd = args
+        .last()
+        .map(|a| a.rsplit("exec ").next().unwrap_or(a).to_string())
+        .unwrap_or_default();
     crate::procguard::record(&record, child.id(), &shown_cmd);
     let pgid = child.id();
-    let mut guard = JobGuard { child, done: false, record };
+    let mut guard = JobGuard {
+        child,
+        done: false,
+        record,
+    };
     let mut mem = limit.map(crate::procguard::MemGuard::new);
     let mut over = false;
 
-    let tool = program.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let tool = program
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
     let ws_dir = ws.dir.to_string_lossy().to_string();
-    let shown = std::iter::once(tool.trim_end_matches(".exe").to_string()).chain(args.iter().map(|a| {
-        let a = a.replace(&ws_dir, "<workspace>");
-        if a.contains(' ') { format!("'{a}'") } else { a }
-    })).collect::<Vec<_>>().join(" ");
+    let shown = std::iter::once(tool.trim_end_matches(".exe").to_string())
+        .chain(args.iter().map(|a| {
+            let a = a.replace(&ws_dir, "<workspace>");
+            if a.contains(' ') { format!("'{a}'") } else { a }
+        }))
+        .collect::<Vec<_>>()
+        .join(" ");
 
     let mut out = req.into_writer();
     out.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n")?;
-    let start = Start { command: shown, platform: local_info(true).platform(), dir: workdir.to_string_lossy().to_string() };
+    let start = Start {
+        command: shown,
+        platform: local_info(true).platform(),
+        dir: workdir.to_string_lossy().to_string(),
+    };
     frame(&mut out, b's', &serde_json::to_vec(&start)?)?;
 
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
@@ -1194,14 +1476,38 @@ fn run_job(req: Request, client: &str, job: Job, log: &dyn Fn(String)) -> Result
             && let Some(m) = mem.as_mut()
             && let Some(too_big) = m.check(pgid)
         {
-            frame(&mut out, b'm', &serde_json::to_vec(&MemReport { rss: m.rss, limit: m.limit, restart: too_big })?)?;
+            frame(
+                &mut out,
+                b'm',
+                &serde_json::to_vec(&MemReport {
+                    rss: m.rss,
+                    limit: m.limit,
+                    restart: too_big,
+                })?,
+            )?;
             if too_big {
                 over = true;
-                let (rss, lim) = (crate::sysinfo::human_bytes(m.rss), crate::sysinfo::human_bytes(m.limit));
-                frame(&mut out, b'o', format!("\r\ndevcmd: the dev server uses {rss} (limit {lim}) – ending it\r\n").as_bytes())?;
+                let (rss, lim) = (
+                    crate::sysinfo::human_bytes(m.rss),
+                    crate::sysinfo::human_bytes(m.limit),
+                );
+                frame(
+                    &mut out,
+                    b'o',
+                    format!("\r\ndevcmd: the dev server uses {rss} (limit {lim}) – ending it\r\n")
+                        .as_bytes(),
+                )?;
                 crate::procguard::kill_group(pgid, Duration::from_secs(10));
                 if let Some(freed) = crate::procguard::trim_next_cache(&workdir) {
-                    frame(&mut out, b'o', format!("devcmd: removed .next/cache/webpack ({})\r\n", crate::sysinfo::human_bytes(freed)).as_bytes())?;
+                    frame(
+                        &mut out,
+                        b'o',
+                        format!(
+                            "devcmd: removed .next/cache/webpack ({})\r\n",
+                            crate::sysinfo::human_bytes(freed)
+                        )
+                        .as_bytes(),
+                    )?;
                 }
             }
         }
@@ -1213,8 +1519,13 @@ fn run_job(req: Request, client: &str, job: Job, log: &dyn Fn(String)) -> Result
     };
     guard.done = true;
 
-    let mut exit = Exit { code: status.code().unwrap_or(-1), secs: began.elapsed().as_secs_f64(), ..Default::default() };
-    let has_out = job.action == Action::Exec && fs::read_dir(ws.out()).is_ok_and(|mut d| d.next().is_some());
+    let mut exit = Exit {
+        code: status.code().unwrap_or(-1),
+        secs: began.elapsed().as_secs_f64(),
+        ..Default::default()
+    };
+    let has_out =
+        job.action == Action::Exec && fs::read_dir(ws.out()).is_ok_and(|mut d| d.next().is_some());
     if (exit.code == 0 && job.action == Action::Build) || has_out {
         match pack_artifacts(&job, lang, &workdir, &ws) {
             Ok((n, bytes)) => {
@@ -1229,12 +1540,20 @@ fn run_job(req: Request, client: &str, job: Job, log: &dyn Fn(String)) -> Result
 }
 
 /// Binaries of a successful build: `(name, path)`.
-fn find_artifacts(job: &Job, lang: Option<Lang>, workdir: &Path, ws: &Workspace) -> Vec<(String, PathBuf)> {
+fn find_artifacts(
+    job: &Job,
+    lang: Option<Lang>,
+    workdir: &Path,
+    ws: &Workspace,
+) -> Vec<(String, PathBuf)> {
     let mut found = Vec::new();
     if job.action == Action::Exec {
         let mut files = Vec::new();
         walk_files(&ws.out(), &|_| false, &mut files);
-        return files.into_iter().filter_map(|f| rel_name(&ws.out(), &f).map(|n| (n, f))).collect();
+        return files
+            .into_iter()
+            .filter_map(|f| rel_name(&ws.out(), &f).map(|n| (n, f)))
+            .collect();
     }
     match lang {
         Some(Lang::Go) => {
@@ -1255,7 +1574,11 @@ fn find_artifacts(job: &Job, lang: Option<Lang>, workdir: &Path, ws: &Workspace)
             };
             let triple = flag_value(&job.args, &["--target"]);
             let src = ws.src();
-            let target = workdir.ancestors().take_while(|d| d.starts_with(&src)).map(|d| d.join("target")).find(|t| t.is_dir());
+            let target = workdir
+                .ancestors()
+                .take_while(|d| d.starts_with(&src))
+                .map(|d| d.join("target"))
+                .find(|t| t.is_dir());
             if let Some(t) = target {
                 let dir = match &triple {
                     Some(tr) => t.join(tr).join(&profile),
@@ -1265,18 +1588,32 @@ fn find_artifacts(job: &Job, lang: Option<Lang>, workdir: &Path, ws: &Workspace)
                     let p = e.path();
                     let Ok(meta) = e.metadata() else { continue };
                     let name = e.file_name().to_string_lossy().to_string();
-                    let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
-                    if !meta.is_file() || name.starts_with('.') || ["d", "rlib", "rmeta", "pdb"].contains(&ext.as_str()) {
+                    let ext = p
+                        .extension()
+                        .map(|x| x.to_string_lossy().to_lowercase())
+                        .unwrap_or_default();
+                    if !meta.is_file()
+                        || name.starts_with('.')
+                        || ["d", "rlib", "rmeta", "pdb"].contains(&ext.as_str())
+                    {
                         continue;
                     }
-                    if is_exec(&meta) || ["exe", "dll", "so", "dylib", "wasm"].contains(&ext.as_str()) {
+                    if is_exec(&meta)
+                        || ["exe", "dll", "so", "dylib", "wasm"].contains(&ext.as_str())
+                    {
                         found.push((name, p));
                     }
                 }
             }
         }
         Some(Lang::CSharp) => {
-            let config = flag_value(&job.args, &["-c", "--configuration"]).unwrap_or_else(|| if job.release { "Release".into() } else { "Debug".into() });
+            let config = flag_value(&job.args, &["-c", "--configuration"]).unwrap_or_else(|| {
+                if job.release {
+                    "Release".into()
+                } else {
+                    "Debug".into()
+                }
+            });
             let mut bins = Vec::new();
             find_bin_dirs(workdir, &config, &mut bins);
             for (project, dir) in bins {
@@ -1295,8 +1632,16 @@ fn find_artifacts(job: &Job, lang: Option<Lang>, workdir: &Path, ws: &Workspace)
             for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
                 let Ok(meta) = e.metadata() else { continue };
                 let name = e.file_name().to_string_lossy().to_string();
-                let ext = e.path().extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
-                if meta.is_file() && !name.starts_with('.') && (is_exec(&meta) || ["dylib", "so", "a"].contains(&ext.as_str())) && !["o", "json"].contains(&ext.as_str()) {
+                let ext = e
+                    .path()
+                    .extension()
+                    .map(|x| x.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                if meta.is_file()
+                    && !name.starts_with('.')
+                    && (is_exec(&meta) || ["dylib", "so", "a"].contains(&ext.as_str()))
+                    && !["o", "json"].contains(&ext.as_str())
+                {
                     found.push((name, e.path()));
                 }
             }
@@ -1315,7 +1660,11 @@ fn find_artifacts(job: &Job, lang: Option<Lang>, workdir: &Path, ws: &Workspace)
             }
         }
         Some(Lang::Node) => {
-            if let Some(d) = ["dist", "build", "out"].iter().map(|d| workdir.join(d)).find(|d| d.is_dir()) {
+            if let Some(d) = ["dist", "build", "out"]
+                .iter()
+                .map(|d| workdir.join(d))
+                .find(|d| d.is_dir())
+            {
                 let mut files = Vec::new();
                 walk_files(&d, &|_| false, &mut files);
                 for f in files {
@@ -1326,7 +1675,11 @@ fn find_artifacts(job: &Job, lang: Option<Lang>, workdir: &Path, ws: &Workspace)
             }
         }
         Some(Lang::Python) => {
-            for e in fs::read_dir(workdir.join("dist")).into_iter().flatten().flatten() {
+            for e in fs::read_dir(workdir.join("dist"))
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
                 if e.metadata().is_ok_and(|m| m.is_file()) {
                     found.push((e.file_name().to_string_lossy().to_string(), e.path()));
                 }
@@ -1345,7 +1698,9 @@ fn find_artifacts(job: &Job, lang: Option<Lang>, workdir: &Path, ws: &Workspace)
                 for e in fs::read_dir(&d).into_iter().flatten().flatten() {
                     let p = e.path();
                     if p.extension().is_some_and(|x| x == "jar" || x == "war") {
-                        let prefix = rel_name(workdir, &d).map(|r| format!("{}/", r.replace('/', "-"))).unwrap_or_default();
+                        let prefix = rel_name(workdir, &d)
+                            .map(|r| format!("{}/", r.replace('/', "-")))
+                            .unwrap_or_default();
                         found.push((format!("{prefix}{}", e.file_name().to_string_lossy()), p));
                     }
                 }
@@ -1372,7 +1727,10 @@ fn find_bin_dirs(dir: &Path, config: &str, out: &mut Vec<(String, PathBuf)>) {
                     .flatten()
                     .flatten()
                     .map(|e| e.path())
-                    .find(|p| p.extension().is_some_and(|x| x == "csproj" || x == "fsproj"))
+                    .find(|p| {
+                        p.extension()
+                            .is_some_and(|x| x == "csproj" || x == "fsproj")
+                    })
                     .and_then(|p| p.file_stem().map(|n| n.to_string_lossy().to_string()))
                     .or_else(|| dir.file_name().map(|n| n.to_string_lossy().to_string()))
                     .unwrap_or_else(|| "app".into());
@@ -1384,7 +1742,12 @@ fn find_bin_dirs(dir: &Path, config: &str, out: &mut Vec<(String, PathBuf)>) {
     }
 }
 
-fn pack_artifacts(job: &Job, lang: Option<Lang>, workdir: &Path, ws: &Workspace) -> Result<(usize, u64)> {
+fn pack_artifacts(
+    job: &Job,
+    lang: Option<Lang>,
+    workdir: &Path,
+    ws: &Workspace,
+) -> Result<(usize, u64)> {
     let files = find_artifacts(job, lang, workdir, ws);
     let mut w = io::BufWriter::new(File::create(ws.artifacts())?);
     let mut bytes = 0;
@@ -1404,7 +1767,10 @@ pub fn reap_jobs(log: fn(String)) {
     for client in fs::read_dir(builds_dir()).into_iter().flatten().flatten() {
         for ws in fs::read_dir(client.path()).into_iter().flatten().flatten() {
             if let Some(old) = crate::procguard::reap(&ws.path().join("job.json")) {
-                log(format!("ended a left-over job (pid {}: {})", old.pid, old.command));
+                log(format!(
+                    "ended a left-over job (pid {}: {})",
+                    old.pid, old.command
+                ));
             }
         }
     }
@@ -1426,13 +1792,24 @@ pub fn prune_workspaces(client: Option<&str>, max_age: Option<Duration>) -> (usi
     let clients: Vec<PathBuf> = match client {
         Some(c) if valid_key(c) => vec![builds_dir().join(c)],
         Some(_) => return (0, 0),
-        None => fs::read_dir(builds_dir()).into_iter().flatten().flatten().map(|e| e.path()).collect(),
+        None => fs::read_dir(builds_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .collect(),
     };
     for cdir in clients {
-        let cname = cdir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let cname = cdir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
         for e in fs::read_dir(&cdir).into_iter().flatten().flatten() {
             let ws = e.path();
-            let used = fs::metadata(ws.join(".used")).or_else(|_| fs::metadata(&ws)).and_then(|m| m.modified()).ok();
+            let used = fs::metadata(ws.join(".used"))
+                .or_else(|_| fs::metadata(&ws))
+                .and_then(|m| m.modified())
+                .ok();
             let old = match (max_age, used) {
                 (None, _) => true,
                 (Some(max), Some(t)) => t.elapsed().is_ok_and(|age| age > max),
@@ -1441,7 +1818,10 @@ pub fn prune_workspaces(client: Option<&str>, max_age: Option<Duration>) -> (usi
             if !old {
                 continue;
             }
-            let Some(_busy) = Busy::take(format!("{cname}/{}", e.file_name().to_string_lossy())) else { continue };
+            let Some(_busy) = Busy::take(format!("{cname}/{}", e.file_name().to_string_lossy()))
+            else {
+                continue;
+            };
             let size = dir_size(&ws);
             if fs::remove_dir_all(&ws).is_ok() {
                 count += 1;
@@ -1462,8 +1842,15 @@ pub fn prune_for_space(min_free: u64) -> (usize, u64) {
         let cname = c.file_name().to_string_lossy().to_string();
         for e in fs::read_dir(c.path()).into_iter().flatten().flatten() {
             let ws = e.path();
-            let used = fs::metadata(ws.join(".used")).or_else(|_| fs::metadata(&ws)).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
-            all.push((used, format!("{cname}/{}", e.file_name().to_string_lossy()), ws));
+            let used = fs::metadata(ws.join(".used"))
+                .or_else(|_| fs::metadata(&ws))
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            all.push((
+                used,
+                format!("{cname}/{}", e.file_name().to_string_lossy()),
+                ws,
+            ));
         }
     }
     all.sort_by_key(|(t, _, _)| *t);
@@ -1473,10 +1860,18 @@ pub fn prune_for_space(min_free: u64) -> (usize, u64) {
             break;
         }
         // Not while a build uses it; at least an hour unused.
-        if fs::metadata(ws.join(".used")).or_else(|_| fs::metadata(&ws)).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a < Duration::from_secs(3600)) {
+        if fs::metadata(ws.join(".used"))
+            .or_else(|_| fs::metadata(&ws))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|a| a < Duration::from_secs(3600))
+        {
             continue;
         }
-        let Some(_busy) = Busy::take(key) else { continue };
+        let Some(_busy) = Busy::take(key) else {
+            continue;
+        };
         let size = dir_size(&ws);
         if fs::remove_dir_all(&ws).is_ok() {
             count += 1;
@@ -1490,11 +1885,18 @@ pub fn prune_loop(log: fn(String)) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(120));
         loop {
-            let days = Config::load().ok().and_then(|c| c.build.keep_days).unwrap_or(14);
+            let days = Config::load()
+                .ok()
+                .and_then(|c| c.build.keep_days)
+                .unwrap_or(14);
             if days > 0 {
-                let (n, bytes) = prune_workspaces(None, Some(Duration::from_secs(days as u64 * 86400)));
+                let (n, bytes) =
+                    prune_workspaces(None, Some(Duration::from_secs(days as u64 * 86400)));
                 if n > 0 {
-                    log(format!("removed {n} build workspace(s) unused for {days} days ({})", human(bytes)));
+                    log(format!(
+                        "removed {n} build workspace(s) unused for {days} days ({})",
+                        human(bytes)
+                    ));
                 }
             }
             std::thread::sleep(Duration::from_secs(6 * 3600));
@@ -1504,14 +1906,23 @@ pub fn prune_loop(log: fn(String)) {
 
 pub fn workspace_usage() -> (usize, u64) {
     let dir = builds_dir();
-    let count = fs::read_dir(&dir).into_iter().flatten().flatten().map(|c| fs::read_dir(c.path()).into_iter().flatten().count()).sum();
+    let count = fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|c| fs::read_dir(c.path()).into_iter().flatten().count())
+        .sum();
     (count, dir_size(&dir))
 }
 
 pub(crate) fn dir_size(dir: &Path) -> u64 {
     let mut files = Vec::new();
     walk_files(dir, &|_| false, &mut files);
-    files.iter().filter_map(|f| fs::metadata(f).ok()).map(|m| m.len()).sum()
+    files
+        .iter()
+        .filter_map(|f| fs::metadata(f).ok())
+        .map(|m| m.len())
+        .sum()
 }
 
 // ---------------------------------------------------------------- client side
@@ -1523,7 +1934,11 @@ pub(crate) struct Http {
 }
 
 pub(crate) enum Body {
-    Chunked { r: BufReader<Stream>, left: u64, done: bool },
+    Chunked {
+        r: BufReader<Stream>,
+        left: u64,
+        done: bool,
+    },
     Length(io::Take<BufReader<Stream>>),
     Eof(BufReader<Stream>),
 }
@@ -1541,7 +1956,8 @@ impl Read for Body {
                     let mut line = String::new();
                     r.read_line(&mut line)?;
                     let size = line.trim().split(';').next().unwrap_or("");
-                    *left = u64::from_str_radix(size, 16).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid chunk"))?;
+                    *left = u64::from_str_radix(size, 16)
+                        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid chunk"))?;
                     if *left == 0 {
                         // Trailer section up to the empty line.
                         loop {
@@ -1576,7 +1992,9 @@ impl Http {
         let host_port = &self.ep.addr;
         let (mut stream, _) = crate::tls::connect(&self.ep, Duration::from_secs(300))?;
         stream.tcp().set_write_timeout(None)?;
-        let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {host_port}\r\nUser-Agent: devcmd\r\nConnection: close\r\nContent-Type: {ctype}\r\nContent-Length: {len}\r\n");
+        let mut head = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {host_port}\r\nUser-Agent: devcmd\r\nConnection: close\r\nContent-Type: {ctype}\r\nContent-Length: {len}\r\n"
+        );
         if let Some(t) = &self.ep.token {
             let cred = base64::engine::general_purpose::STANDARD.encode(format!("devcmd:{t}"));
             head.push_str(&format!("Authorization: Basic {cred}\r\n"));
@@ -1592,7 +2010,11 @@ impl Http {
         let mut r = BufReader::with_capacity(64 * 1024, stream);
         let mut line = String::new();
         r.read_line(&mut line)?;
-        let status: u16 = line.split_whitespace().nth(1).and_then(|s| s.parse().ok()).ok_or_else(|| anyhow!("invalid response"))?;
+        let status: u16 = line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| anyhow!("invalid response"))?;
         let (mut chunked, mut length) = (false, None);
         loop {
             line.clear();
@@ -1609,7 +2031,11 @@ impl Http {
             }
         }
         let body = if chunked {
-            Body::Chunked { r, left: 0, done: false }
+            Body::Chunked {
+                r,
+                left: 0,
+                done: false,
+            }
         } else if let Some(l) = length {
             Body::Length(r.take(l))
         } else {
@@ -1618,7 +2044,12 @@ impl Http {
         Ok((status, body))
     }
 
-    pub(crate) fn json<T: for<'de> Deserialize<'de>>(&self, method: &str, path: &str, body: &[u8]) -> Result<T> {
+    pub(crate) fn json<T: for<'de> Deserialize<'de>>(
+        &self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+    ) -> Result<T> {
         let mut s = self.send(method, path, "application/json", body.len() as u64)?;
         s.write_all(body)?;
         let (status, mut resp) = Self::receive(s, Duration::from_secs(120))?;
@@ -1635,7 +2066,9 @@ pub(crate) fn error_text(status: u16, body: &[u8]) -> String {
     let t = String::from_utf8_lossy(body).trim().to_string();
     match status {
         401 => "not paired with this device any more – pair again".into(),
-        404 if t == "not found" => "the device runs an older devcmd without remote builds – update it".into(),
+        404 if t == "not found" => {
+            "the device runs an older devcmd without remote builds – update it".into()
+        }
         _ if t.is_empty() => format!("HTTP {status}"),
         _ => t,
     }
@@ -1658,13 +2091,31 @@ pub(crate) struct Target {
 }
 
 fn git_root(dir: &Path) -> Option<PathBuf> {
-    let out = Command::new("git").arg("-C").arg(dir).args(["rev-parse", "--show-toplevel"]).stderr(Stdio::null()).output().ok()?;
-    out.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--show-toplevel"])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
 }
 
 /// Files that make up the project: everything git would not ignore.
 pub(crate) fn project_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
-    const SKIP: &[&str] = &[".git", ".devcmd", "target", "bin", "obj", "node_modules", ".next", ".vs", ".idea"];
+    const SKIP: &[&str] = &[
+        ".git",
+        ".devcmd",
+        "target",
+        "bin",
+        "obj",
+        "node_modules",
+        ".next",
+        ".vs",
+        ".idea",
+    ];
     let mut files = Vec::new();
     let add_walk = |dir: &Path, files: &mut Vec<(String, PathBuf)>, skip: &dyn Fn(&str) -> bool| {
         let mut found = Vec::new();
@@ -1676,7 +2127,12 @@ pub(crate) fn project_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
         }
     };
     let git = root.join(".git").exists().then(|| {
-        Command::new("git").arg("-C").arg(root).args(["ls-files", "-z", "-co", "--exclude-standard"]).stderr(Stdio::null()).output()
+        Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["ls-files", "-z", "-co", "--exclude-standard"])
+            .stderr(Stdio::null())
+            .output()
     });
     match git {
         Some(Ok(out)) if out.status.success() => {
@@ -1715,7 +2171,12 @@ fn fingerprint(root: &Path) -> u64 {
         eat(name.as_bytes());
         if let Ok(m) = fs::metadata(&path) {
             eat(&m.len().to_le_bytes());
-            let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+            let t = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
             eat(&t.to_le_bytes());
         }
     }
@@ -1725,7 +2186,9 @@ fn fingerprint(root: &Path) -> u64 {
 /// `devcmd build|test --watch`: run, then again after every change.
 pub fn watch(opts: Opts) -> Result<()> {
     let cwd = std::env::current_dir()?.canonicalize()?;
-    let root = git_root(&cwd).and_then(|r| r.canonicalize().ok()).unwrap_or(cwd);
+    let root = git_root(&cwd)
+        .and_then(|r| r.canonicalize().ok())
+        .unwrap_or(cwd);
     loop {
         let before = fingerprint(&root);
         match run(opts.clone()) {
@@ -1734,7 +2197,10 @@ pub fn watch(opts: Opts) -> Result<()> {
             Err(e) => eprintln!("\x1b[31merror:\x1b[0m {e:#}"),
         }
         if fingerprint(&root) == before {
-            eprintln!("\x1b[2mWatching {} for changes… (Ctrl-C stops)\x1b[0m", root.display());
+            eprintln!(
+                "\x1b[2mWatching {} for changes… (Ctrl-C stops)\x1b[0m",
+                root.display()
+            );
             loop {
                 std::thread::sleep(Duration::from_millis(500));
                 if fingerprint(&root) != before {
@@ -1767,7 +2233,12 @@ fn human(bytes: u64) -> String {
 
 fn fetch_build_info(http: &Http) -> Result<BuildInfo> {
     let info = crate::server::fetch_info(&http.ep)?;
-    info.build.ok_or_else(|| anyhow!("{} runs an older devcmd without remote builds – update it", info.name))
+    info.build.ok_or_else(|| {
+        anyhow!(
+            "{} runs an older devcmd without remote builds – update it",
+            info.name
+        )
+    })
 }
 
 /// How busy a device is for `--on auto`: lower is better. Devices on
@@ -1776,9 +2247,14 @@ fn busyness(st: Option<&crate::sysinfo::Stats>) -> f64 {
     match st {
         None => 0.75,
         Some(st) => {
-            let mem = if st.mem_total > 0 { st.mem_used() as f64 / st.mem_total as f64 } else { 0.5 };
+            let mem = if st.mem_total > 0 {
+                st.mem_used() as f64 / st.mem_total as f64
+            } else {
+                0.5
+            };
             // Many cores make the same load lighter; running jobs weigh in.
-            let mut score = st.cpu_share() + 0.5 * mem + 0.5 * st.jobs as f64 - 0.01 * (st.cpus as f64).min(32.0);
+            let mut score = st.cpu_share() + 0.5 * mem + 0.5 * st.jobs as f64
+                - 0.01 * (st.cpus as f64).min(32.0);
             if st.on_battery {
                 score += 10.0;
             }
@@ -1803,36 +2279,64 @@ fn auto_target(cfg: &mut Config, lang: Option<Lang>) -> Result<Target> {
             .into_iter()
             .map(|t| {
                 s.spawn(move || {
-                    let st = crate::server::fetch_info(&t.http.ep).ok().and_then(|i| i.stats);
+                    let st = crate::server::fetch_info(&t.http.ep)
+                        .ok()
+                        .and_then(|i| i.stats);
                     (busyness(st.as_ref()), t)
                 })
             })
             .collect();
         hs.into_iter().filter_map(|h| h.join().ok()).collect()
     });
-    let best = scored.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).ok_or_else(|| anyhow!("no device can build this"))?;
+    let best = scored
+        .into_iter()
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .ok_or_else(|| anyhow!("no device can build this"))?;
     if best.0 >= 10.0 {
-        eprintln!("\x1b[33m!\x1b[0m every build device runs on battery – using {}", best.1.name);
+        eprintln!(
+            "\x1b[33m!\x1b[0m every build device runs on battery – using {}",
+            best.1.name
+        );
     }
     Ok(best.1)
 }
 
-pub(crate) fn choose_target(cfg: &mut Config, on: Option<&str>, lang: Option<Lang>) -> Result<Target> {
+pub(crate) fn choose_target(
+    cfg: &mut Config,
+    on: Option<&str>,
+    lang: Option<Lang>,
+) -> Result<Target> {
     if on.is_some_and(|o| o.eq_ignore_ascii_case("auto")) {
         return auto_target(cfg, lang);
     }
-    let is_self = |s: &str| ["self", "this", "local"].contains(&s) || s.eq_ignore_ascii_case(&cfg.device_name()) || s.eq_ignore_ascii_case(&util::slug(&cfg.device_name()));
+    let is_self = |s: &str| {
+        ["self", "this", "local"].contains(&s)
+            || s.eq_ignore_ascii_case(&cfg.device_name())
+            || s.eq_ignore_ascii_case(&util::slug(&cfg.device_name()))
+    };
     if let Some(s) = on
         && is_self(s)
     {
         cfg.ensure_token()?;
-        let http = Http { ep: peers::endpoint(cfg, None) };
-        let info = fetch_build_info(&http).context("the devcmd server of this device is not running – devcmd service install")?;
-        return Ok(Target { name: cfg.device_name(), slug: util::slug(&cfg.device_name()), http, info });
+        let http = Http {
+            ep: peers::endpoint(cfg, None),
+        };
+        let info = fetch_build_info(&http)
+            .context("the devcmd server of this device is not running – devcmd service install")?;
+        return Ok(Target {
+            name: cfg.device_name(),
+            slug: util::slug(&cfg.device_name()),
+            http,
+            info,
+        });
     }
     let candidates: Vec<crate::config::Peer> = match on {
-        Some(s) => vec![cfg.peer(s).cloned().ok_or_else(|| anyhow!("'{s}' is not paired – run `devcmd pair` on it and enter the code here"))?],
-        None if cfg.peers.is_empty() => bail!("no paired device – run `devcmd pair` on the build device and `devcmd pair <code>` here"),
+        Some(s) => vec![cfg.peer(s).cloned().ok_or_else(|| {
+            anyhow!("'{s}' is not paired – run `devcmd pair` on it and enter the code here")
+        })?],
+        None if cfg.peers.is_empty() => bail!(
+            "no paired device – run `devcmd pair` on the build device and `devcmd pair <code>` here"
+        ),
         None => cfg.peers.clone(),
     };
     let probe = |cfg: &Config, p: &crate::config::Peer| -> Result<(Http, BuildInfo)> {
@@ -1840,15 +2344,24 @@ pub(crate) fn choose_target(cfg: &mut Config, on: Option<&str>, lang: Option<Lan
         if p.addr.is_empty() {
             bail!("address unknown");
         }
-        let http = Http { ep: peers::endpoint(cfg, Some(p)) };
+        let http = Http {
+            ep: peers::endpoint(cfg, Some(p)),
+        };
         let info = fetch_build_info(&http)?;
         Ok((http, info))
     };
-    let mut results: Vec<(crate::config::Peer, Result<(Http, BuildInfo)>)> = std::thread::scope(|s| {
-        let cfg = &*cfg;
-        let handles: Vec<_> = candidates.iter().map(|p| (p.clone(), s.spawn(move || probe(cfg, p)))).collect();
-        handles.into_iter().map(|(p, h)| (p, h.join().unwrap_or_else(|_| Err(anyhow!("failed"))))).collect()
-    });
+    let mut results: Vec<(crate::config::Peer, Result<(Http, BuildInfo)>)> =
+        std::thread::scope(|s| {
+            let cfg = &*cfg;
+            let handles: Vec<_> = candidates
+                .iter()
+                .map(|p| (p.clone(), s.spawn(move || probe(cfg, p))))
+                .collect();
+            handles
+                .into_iter()
+                .map(|(p, h)| (p, h.join().unwrap_or_else(|_| Err(anyhow!("failed")))))
+                .collect()
+        });
     // Unreachable devices may have moved: look them up once and retry.
     if results.iter().any(|(_, r)| r.is_err()) {
         peers::refresh(cfg);
@@ -1867,32 +2380,57 @@ pub(crate) fn choose_target(cfg: &mut Config, on: Option<&str>, lang: Option<Lan
         }
         let (http, info) = r.with_context(|| format!("{} is not reachable", p.name))?;
         if !info.accept {
-            bail!("{} does not accept builds – run `devcmd builder on` there", p.name);
+            bail!(
+                "{} does not accept builds – run `devcmd builder on` there",
+                p.name
+            );
         }
         if let Some(l) = lang
             && !l.available(&info.tools)
         {
-            bail!("{} is not installed on {} ({})", l.tool(), p.name, info.platform());
+            bail!(
+                "{} is not installed on {} ({})",
+                l.tool(),
+                p.name,
+                info.platform()
+            );
         }
-        return Ok(Target { name: p.name.clone(), slug: p.slug.clone(), http, info });
+        return Ok(Target {
+            name: p.name.clone(),
+            slug: p.slug.clone(),
+            http,
+            info,
+        });
     }
-    let mut ok: Vec<_> = results.into_iter().filter_map(|(p, r)| r.ok().map(|(h, i)| (p, h, i))).collect();
+    let mut ok: Vec<_> = results
+        .into_iter()
+        .filter_map(|(p, r)| r.ok().map(|(h, i)| (p, h, i)))
+        .collect();
     let online = ok.len();
     ok.retain(|(_, _, i)| fits(i));
     match ok.len() {
         1 => {
             let (p, http, info) = ok.pop().expect("one");
-            Ok(Target { name: p.name, slug: p.slug, http, info })
+            Ok(Target {
+                name: p.name,
+                slug: p.slug,
+                http,
+                info,
+            })
         }
         0 if online == 0 => bail!("no paired device is online"),
         0 => bail!(
             "no online device accepts {}builds – run `devcmd builder on` on the device that should build{}",
             lang.map(|l| format!("{} ", l.label())).unwrap_or_default(),
-            lang.map(|l| format!(" (it needs {})", l.tool())).unwrap_or_default()
+            lang.map(|l| format!(" (it needs {})", l.tool()))
+                .unwrap_or_default()
         ),
         _ => bail!(
             "several devices can build ({}) – choose one with --on <device>",
-            ok.iter().map(|(p, _, i)| format!("{} {}", p.slug, i.platform())).collect::<Vec<_>>().join(", ")
+            ok.iter()
+                .map(|(p, _, i)| format!("{} {}", p.slug, i.platform()))
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
     }
 }
@@ -1923,38 +2461,71 @@ pub(crate) fn prepare(opts: &Opts) -> Result<Prepared> {
 
 /// Like `prepare`, for the project at `cwd` instead of the current directory.
 pub(crate) fn prepare_in(cwd: &Path, opts: &Opts) -> Result<Prepared> {
-    let cwd = cwd.canonicalize().with_context(|| format!("{} is gone", cwd.display()))?;
-    let root = git_root(&cwd).and_then(|r| r.canonicalize().ok()).unwrap_or_else(|| cwd.clone());
+    let cwd = cwd
+        .canonicalize()
+        .with_context(|| format!("{} is gone", cwd.display()))?;
+    let root = git_root(&cwd)
+        .and_then(|r| r.canonicalize().ok())
+        .unwrap_or_else(|| cwd.clone());
 
     // The project directory: nearest directory with a go.mod / Cargo.toml / *.csproj.
     let (workdir, lang) = if opts.action == Action::Exec {
         (cwd.clone(), opts.lang)
     } else {
-        let hit = cwd.ancestors().take_while(|d| d.starts_with(&root)).find_map(|d| match opts.lang {
-            Some(l) => l.marks(d).then_some((d.to_path_buf(), l)),
-            None => Lang::detect(d).map(|l| (d.to_path_buf(), l)),
-        });
+        let hit = cwd
+            .ancestors()
+            .take_while(|d| d.starts_with(&root))
+            .find_map(|d| match opts.lang {
+                Some(l) => l.marks(d).then_some((d.to_path_buf(), l)),
+                None => Lang::detect(d).map(|l| (d.to_path_buf(), l)),
+            });
         match hit {
             Some((d, l)) => (d, Some(l)),
             None => bail!(
                 "no {} found here – remote builds support Go (go.mod), Rust (Cargo.toml), C# (*.csproj, *.sln), Swift (Package.swift),\n  Xcode (*.xcodeproj), Node.js (package.json), Python (pyproject.toml, requirements.txt) and Java/Kotlin (Gradle, Maven).\n  Anything else: devcmd remote --on <device> -- <command>",
-                opts.lang.map(|l| format!("{} project", l.label())).unwrap_or_else(|| "project".into())
+                opts.lang
+                    .map(|l| format!("{} project", l.label()))
+                    .unwrap_or_else(|| "project".into())
             ),
         }
     };
     let rel = rel_name(&root, &workdir).unwrap_or_default();
-    let root_name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "project".into());
-    let project = format!("{}-{:08x}", util::slug(&root_name).chars().take(60).collect::<String>(), fnv(root.to_string_lossy().as_bytes())? as u32);
+    let root_name = root
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "project".into());
+    let project = format!(
+        "{}-{:08x}",
+        util::slug(&root_name).chars().take(60).collect::<String>(),
+        fnv(root.to_string_lossy().as_bytes())? as u32
+    );
     let mut manifest = Manifest::new();
     let mut paths = BTreeMap::new();
     for (name, path) in project_files(&root)? {
-        let Ok(meta) = fs::metadata(&path) else { continue };
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
         let Ok(f) = File::open(&path) else { continue };
         let hash = fnv(BufReader::new(f))?;
-        manifest.insert(name.clone(), FileMeta { size: meta.len(), hash, exec: is_exec(&meta) });
+        manifest.insert(
+            name.clone(),
+            FileMeta {
+                size: meta.len(),
+                hash,
+                exec: is_exec(&meta),
+            },
+        );
         paths.insert(name, path);
     }
-    Ok(Prepared { root, rel, lang, memory: None, project, manifest, paths })
+    Ok(Prepared {
+        root,
+        rel,
+        lang,
+        memory: None,
+        project,
+        manifest,
+        paths,
+    })
 }
 
 fn describe(lang: Option<Lang>, action: Action) -> String {
@@ -1967,12 +2538,21 @@ fn describe(lang: Option<Lang>, action: Action) -> String {
 
 pub fn run(opts: Opts) -> Result<i32> {
     let mut cfg = Config::load()?;
-    if opts.on.as_deref().is_some_and(|o| o.eq_ignore_ascii_case("all")) {
+    if opts
+        .on
+        .as_deref()
+        .is_some_and(|o| o.eq_ignore_ascii_case("all"))
+    {
         return run_all(&mut cfg, opts);
     }
     let p = prepare(&opts)?;
     let target = choose_target(&mut cfg, opts.on.as_deref(), p.lang)?;
-    eprintln!("\x1b[1;34m▶\x1b[0m \x1b[1m{}\x1b[0m on \x1b[1m{}\x1b[0m \x1b[2m({})\x1b[0m", describe(p.lang, opts.action), target.name, target.info.platform());
+    eprintln!(
+        "\x1b[1;34m▶\x1b[0m \x1b[1m{}\x1b[0m on \x1b[1m{}\x1b[0m \x1b[2m({})\x1b[0m",
+        describe(p.lang, opts.action),
+        target.name,
+        target.info.platform()
+    );
     run_on(&target, &p, &opts, &Console::Direct, &|_| {})
 }
 
@@ -2026,7 +2606,9 @@ impl Console {
     fn output(&self, pending: &mut Vec<u8>, data: &[u8]) -> io::Result<()> {
         match self {
             Console::Capture(_, buf) => {
-                buf.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(data);
+                buf.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .extend_from_slice(data);
                 Ok(())
             }
             Console::Direct => {
@@ -2040,7 +2622,9 @@ impl Console {
             }
             Console::Tagged(tag) => {
                 pending.extend_from_slice(data);
-                let Some(last) = pending.iter().rposition(|b| *b == b'\n') else { return Ok(()) };
+                let Some(last) = pending.iter().rposition(|b| *b == b'\n') else {
+                    return Ok(());
+                };
                 let lines: Vec<u8> = pending.drain(..=last).collect();
                 let _g = CONSOLE.lock().unwrap();
                 let mut out = io::stdout().lock();
@@ -2087,23 +2671,57 @@ impl Console {
 }
 
 /// Sends the project to `target`, runs the job there and fetches the binaries.
-pub(crate) fn run_on(target: &Target, p: &Prepared, opts: &Opts, con: &Console, on_start: &dyn Fn(&str)) -> Result<i32> {
+pub(crate) fn run_on(
+    target: &Target,
+    p: &Prepared,
+    opts: &Opts,
+    con: &Console,
+    on_start: &dyn Fn(&str),
+) -> Result<i32> {
     run_on_timed(target, p, opts, con, on_start).map(|(code, _)| code)
 }
 
 /// Like `run_on`; also the seconds the command ran on the device.
-pub(crate) fn run_on_timed(target: &Target, p: &Prepared, opts: &Opts, con: &Console, on_start: &dyn Fn(&str)) -> Result<(i32, f64)> {
+pub(crate) fn run_on_timed(
+    target: &Target,
+    p: &Prepared,
+    opts: &Opts,
+    con: &Console,
+    on_start: &dyn Fn(&str),
+) -> Result<(i32, f64)> {
     // 1. Which files does the build device need?
-    let sync: SyncReply = target.http.json("POST", "/api/build/sync", &serde_json::to_vec(&SyncRequest { project: p.project.clone(), files: p.manifest.clone() })?)?;
+    let sync: SyncReply = target.http.json(
+        "POST",
+        "/api/build/sync",
+        &serde_json::to_vec(&SyncRequest {
+            project: p.project.clone(),
+            files: p.manifest.clone(),
+        })?,
+    )?;
 
     // 2. Send them.
-    let len: u64 = sync.need.iter().map(|n| entry_len(n, p.manifest[n].size)).sum();
-    let mut s = target.http.send("POST", &format!("/api/build/upload?project={}", p.project), "application/octet-stream", len)?;
+    let len: u64 = sync
+        .need
+        .iter()
+        .map(|n| entry_len(n, p.manifest[n].size))
+        .sum();
+    let mut s = target.http.send(
+        "POST",
+        &format!("/api/build/upload?project={}", p.project),
+        "application/octet-stream",
+        len,
+    )?;
     {
         let mut w = io::BufWriter::with_capacity(256 * 1024, &mut s);
         for name in &sync.need {
             let meta = p.manifest[name];
-            write_entry(&mut w, name, meta.exec, meta.size, File::open(&p.paths[name])?)?;
+            write_entry(
+                &mut w,
+                name,
+                meta.exec,
+                meta.size,
+                File::open(&p.paths[name])?,
+            )?;
         }
         w.flush()?;
     }
@@ -2114,9 +2732,18 @@ pub(crate) fn run_on_timed(target: &Target, p: &Prepared, opts: &Opts, con: &Con
         bail!("{}", error_text(status, &text));
     }
     if sync.need.is_empty() {
-        con.status(&format!("\x1b[2m  project up to date on {} ({} files)\x1b[0m", target.name, p.manifest.len()));
+        con.status(&format!(
+            "\x1b[2m  project up to date on {} ({} files)\x1b[0m",
+            target.name,
+            p.manifest.len()
+        ));
     } else {
-        con.status(&format!("\x1b[2m  sent {} of {} files ({})\x1b[0m", sync.need.len(), p.manifest.len(), human(len)));
+        con.status(&format!(
+            "\x1b[2m  sent {} of {} files ({})\x1b[0m",
+            sync.need.len(),
+            p.manifest.len(),
+            human(len)
+        ));
     }
 
     // 3. Run and stream the output.
@@ -2131,7 +2758,12 @@ pub(crate) fn run_on_timed(target: &Target, p: &Prepared, opts: &Opts, con: &Con
         memory: p.memory.clone(),
     };
     let body = serde_json::to_vec(&job)?;
-    let mut s = target.http.send("POST", "/api/build/run", "application/json", body.len() as u64)?;
+    let mut s = target.http.send(
+        "POST",
+        "/api/build/run",
+        "application/json",
+        body.len() as u64,
+    )?;
     s.write_all(&body)?;
     let (status, mut stream) = Http::receive(s, Duration::from_secs(60))?;
     if status != 200 {
@@ -2146,9 +2778,13 @@ pub(crate) fn run_on_timed(target: &Target, p: &Prepared, opts: &Opts, con: &Con
             bail!("stopped");
         }
         let mut head = [0u8; 5];
-        stream.read_exact(&mut head).context("connection to the build device lost")?;
+        stream
+            .read_exact(&mut head)
+            .context("connection to the build device lost")?;
         let mut data = vec![0u8; u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize];
-        stream.read_exact(&mut data).context("connection to the build device lost")?;
+        stream
+            .read_exact(&mut data)
+            .context("connection to the build device lost")?;
         match head[0] {
             b'o' => con.output(&mut pending, &data)?,
             b's' => {
@@ -2179,31 +2815,49 @@ pub(crate) fn run_on_timed(target: &Target, p: &Prepared, opts: &Opts, con: &Con
     }
     let secs = exit.secs;
     if exit.code == 0 {
-        con.status(&format!("\x1b[32m✓\x1b[0m done on {} in {secs:.1}s", target.name));
+        con.status(&format!(
+            "\x1b[32m✓\x1b[0m done on {} in {secs:.1}s",
+            target.name
+        ));
     } else {
-        con.status(&format!("\x1b[31m✗\x1b[0m failed on {} (exit code {}) after {secs:.1}s", target.name, exit.code));
+        con.status(&format!(
+            "\x1b[31m✗\x1b[0m failed on {} (exit code {}) after {secs:.1}s",
+            target.name, exit.code
+        ));
     }
     Ok((exit.code, secs))
 }
 
 /// Every device that can run the job: paired devices that accept builds and
 /// have the toolchain, and this device if it has the toolchain.
-pub(crate) fn all_targets(cfg: &mut Config, lang: Option<Lang>, quiet: bool) -> Result<Vec<Target>> {
+pub(crate) fn all_targets(
+    cfg: &mut Config,
+    lang: Option<Lang>,
+    quiet: bool,
+) -> Result<Vec<Target>> {
     cfg.ensure_token()?;
     let probe = |cfg: &Config, p: &crate::config::Peer| -> Result<(Http, BuildInfo)> {
         if p.addr.is_empty() {
             bail!("offline");
         }
-        let http = Http { ep: peers::endpoint(cfg, Some(p)) };
+        let http = Http {
+            ep: peers::endpoint(cfg, Some(p)),
+        };
         let info = fetch_build_info(&http)?;
         Ok((http, info))
     };
     let peers_now = cfg.peers.clone();
-    let mut results: Vec<(crate::config::Peer, Result<(Http, BuildInfo)>)> = std::thread::scope(|s| {
-        let cfg = &*cfg;
-        let hs: Vec<_> = peers_now.iter().map(|p| (p.clone(), s.spawn(move || probe(cfg, p)))).collect();
-        hs.into_iter().map(|(p, h)| (p, h.join().unwrap_or_else(|_| Err(anyhow!("failed"))))).collect()
-    });
+    let mut results: Vec<(crate::config::Peer, Result<(Http, BuildInfo)>)> =
+        std::thread::scope(|s| {
+            let cfg = &*cfg;
+            let hs: Vec<_> = peers_now
+                .iter()
+                .map(|p| (p.clone(), s.spawn(move || probe(cfg, p))))
+                .collect();
+            hs.into_iter()
+                .map(|(p, h)| (p, h.join().unwrap_or_else(|_| Err(anyhow!("failed")))))
+                .collect()
+        });
     if results.iter().any(|(_, r)| r.is_err()) {
         peers::refresh(cfg);
         for (p, r) in results.iter_mut().filter(|(_, r)| r.is_err()) {
@@ -2215,17 +2869,43 @@ pub(crate) fn all_targets(cfg: &mut Config, lang: Option<Lang>, quiet: bool) -> 
     let mut targets = Vec::new();
     let mut skipped = Vec::new();
     // This device first.
-    let me = Http { ep: peers::endpoint(cfg, None) };
+    let me = Http {
+        ep: peers::endpoint(cfg, None),
+    };
     match fetch_build_info(&me) {
-        Ok(info) if lang.is_none_or(|l| l.available(&info.tools)) => targets.push(Target { name: cfg.device_name(), slug: util::slug(&cfg.device_name()), http: me, info }),
-        Ok(info) => skipped.push(format!("{} (no {} on {})", cfg.device_name(), lang.map(|l| l.tool()).unwrap_or_default(), info.platform())),
+        Ok(info) if lang.is_none_or(|l| l.available(&info.tools)) => targets.push(Target {
+            name: cfg.device_name(),
+            slug: util::slug(&cfg.device_name()),
+            http: me,
+            info,
+        }),
+        Ok(info) => skipped.push(format!(
+            "{} (no {} on {})",
+            cfg.device_name(),
+            lang.map(|l| l.tool()).unwrap_or_default(),
+            info.platform()
+        )),
         Err(_) => skipped.push(format!("{} (devcmd server not running)", cfg.device_name())),
     }
     for (p, r) in results {
         match r {
-            Ok((http, info)) if info.accept && lang.is_none_or(|l| l.available(&info.tools)) => targets.push(Target { name: p.name.clone(), slug: p.slug.clone(), http, info }),
-            Ok((_, info)) if !info.accept => skipped.push(format!("{} (does not accept builds)", p.name)),
-            Ok((_, info)) => skipped.push(format!("{} (no {} on {})", p.name, lang.map(|l| l.tool()).unwrap_or_default(), info.platform())),
+            Ok((http, info)) if info.accept && lang.is_none_or(|l| l.available(&info.tools)) => {
+                targets.push(Target {
+                    name: p.name.clone(),
+                    slug: p.slug.clone(),
+                    http,
+                    info,
+                })
+            }
+            Ok((_, info)) if !info.accept => {
+                skipped.push(format!("{} (does not accept builds)", p.name))
+            }
+            Ok((_, info)) => skipped.push(format!(
+                "{} (no {} on {})",
+                p.name,
+                lang.map(|l| l.tool()).unwrap_or_default(),
+                info.platform()
+            )),
             Err(_) => skipped.push(format!("{} (offline)", p.name)),
         }
     }
@@ -2233,7 +2913,17 @@ pub(crate) fn all_targets(cfg: &mut Config, lang: Option<Lang>, quiet: bool) -> 
     if !quiet {
         let mut on_battery = Vec::new();
         let infos: Vec<bool> = std::thread::scope(|s| {
-            let hs: Vec<_> = targets.iter().map(|t| s.spawn(move || crate::server::fetch_info(&t.http.ep).ok().and_then(|i| i.stats).is_some_and(|st| st.on_battery))).collect();
+            let hs: Vec<_> = targets
+                .iter()
+                .map(|t| {
+                    s.spawn(move || {
+                        crate::server::fetch_info(&t.http.ep)
+                            .ok()
+                            .and_then(|i| i.stats)
+                            .is_some_and(|st| st.on_battery)
+                    })
+                })
+                .collect();
             hs.into_iter().map(|h| h.join().unwrap_or(false)).collect()
         });
         if infos.iter().any(|b| !b) {
@@ -2260,13 +2950,21 @@ pub(crate) fn all_targets(cfg: &mut Config, lang: Option<Lang>, quiet: bool) -> 
 
 /// `--on` for commands that use several devices: none/`all` → every build
 /// device, `a,b` → these.
-pub(crate) fn select_targets(cfg: &mut Config, on: Option<&str>, lang: Option<Lang>) -> Result<Vec<Target>> {
+pub(crate) fn select_targets(
+    cfg: &mut Config,
+    on: Option<&str>,
+    lang: Option<Lang>,
+) -> Result<Vec<Target>> {
     let mut targets = all_targets(cfg, lang, false)?;
     if let Some(on) = on.filter(|o| !o.eq_ignore_ascii_case("all")) {
         let want: Vec<String> = on.split(',').map(|s| s.trim().to_lowercase()).collect();
-        targets.retain(|t| want.contains(&t.name.to_lowercase()) || want.contains(&t.slug.to_lowercase()));
+        targets.retain(|t| {
+            want.contains(&t.name.to_lowercase()) || want.contains(&t.slug.to_lowercase())
+        });
         if targets.is_empty() {
-            bail!("none of {on} can run this (paired, online, accepting builds, toolchain installed?)");
+            bail!(
+                "none of {on} can run this (paired, online, accepting builds, toolchain installed?)"
+            );
         }
     }
     Ok(targets)
@@ -2281,25 +2979,43 @@ fn run_all(cfg: &mut Config, opts: Opts) -> Result<i32> {
     }
     let p = prepare(&opts)?;
     let targets = all_targets(cfg, p.lang, false)?;
-    let width = targets.iter().map(|t| t.name.chars().count()).max().unwrap_or(0);
+    let width = targets
+        .iter()
+        .map(|t| t.name.chars().count())
+        .max()
+        .unwrap_or(0);
     eprintln!(
         "\x1b[1;34m▶\x1b[0m \x1b[1m{}\x1b[0m on \x1b[1m{} device{}\x1b[0m \x1b[2m({})\x1b[0m",
         describe(p.lang, opts.action),
         targets.len(),
         if targets.len() == 1 { "" } else { "s" },
-        targets.iter().map(|t| format!("{} {}", t.name, t.info.platform())).collect::<Vec<_>>().join(", ")
+        targets
+            .iter()
+            .map(|t| format!("{} {}", t.name, t.info.platform()))
+            .collect::<Vec<_>>()
+            .join(", ")
     );
     let results: Vec<(String, String, Result<i32>)> = std::thread::scope(|s| {
         let hs: Vec<_> = targets
             .iter()
             .enumerate()
             .map(|(i, t)| {
-                let con = Console::Tagged(format!("\x1b[{}m{:<width$} │", TAG_COLORS[i % TAG_COLORS.len()], t.name));
+                let con = Console::Tagged(format!(
+                    "\x1b[{}m{:<width$} │",
+                    TAG_COLORS[i % TAG_COLORS.len()],
+                    t.name
+                ));
                 let (p, opts) = (&p, &opts);
-                (t.name.clone(), t.info.platform(), s.spawn(move || run_on(t, p, opts, &con, &|_| {})))
+                (
+                    t.name.clone(),
+                    t.info.platform(),
+                    s.spawn(move || run_on(t, p, opts, &con, &|_| {})),
+                )
             })
             .collect();
-        hs.into_iter().map(|(n, pl, h)| (n, pl, h.join().unwrap_or_else(|_| Err(anyhow!("crashed"))))).collect()
+        hs.into_iter()
+            .map(|(n, pl, h)| (n, pl, h.join().unwrap_or_else(|_| Err(anyhow!("crashed")))))
+            .collect()
     });
 
     eprintln!();
@@ -2308,7 +3024,9 @@ fn run_all(cfg: &mut Config, opts: Opts) -> Result<i32> {
         match r {
             Ok(0) => eprintln!("  \x1b[32m✓\x1b[0m {name:<width$}  \x1b[2m{platform}\x1b[0m"),
             Ok(c) => {
-                eprintln!("  \x1b[31m✗\x1b[0m {name:<width$}  \x1b[2m{platform:<16}\x1b[0m exit code {c}");
+                eprintln!(
+                    "  \x1b[31m✗\x1b[0m {name:<width$}  \x1b[2m{platform:<16}\x1b[0m exit code {c}"
+                );
                 if code == 0 {
                     code = *c;
                 }
@@ -2331,15 +3049,31 @@ pub(crate) fn exclude_devcmd_dir(root: &Path) {
         let text = fs::read_to_string(&exclude).unwrap_or_default();
         if !text.lines().any(|l| l.trim() == ".devcmd/") {
             let _ = fs::create_dir_all(exclude.parent().unwrap_or(root));
-            let sep = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+            let sep = if text.is_empty() || text.ends_with('\n') {
+                ""
+            } else {
+                "\n"
+            };
             let _ = fs::write(&exclude, format!("{text}{sep}.devcmd/\n"));
         }
     }
 }
 
-fn fetch_artifacts(http: &Http, project: &str, root: &Path, dest: &Path, bytes: u64, con: &Console) -> Result<()> {
+fn fetch_artifacts(
+    http: &Http,
+    project: &str,
+    root: &Path,
+    dest: &Path,
+    bytes: u64,
+    con: &Console,
+) -> Result<()> {
     exclude_devcmd_dir(root);
-    let s = http.send("GET", &format!("/api/build/artifacts?project={project}"), "application/octet-stream", 0)?;
+    let s = http.send(
+        "GET",
+        &format!("/api/build/artifacts?project={project}"),
+        "application/octet-stream",
+        0,
+    )?;
     let (status, body) = Http::receive(s, Duration::from_secs(300))?;
     if status != 200 {
         bail!("fetching the binaries failed (HTTP {status})");
@@ -2354,10 +3088,21 @@ fn fetch_artifacts(http: &Http, project: &str, root: &Path, dest: &Path, bytes: 
         extract_entry(&mut r, dest, &name, exec, size)?;
         names.push((name, exec, size));
     }
-    let shown = dest.strip_prefix(root).unwrap_or(dest).display().to_string();
-    con.status(&format!("\x1b[32m↓\x1b[0m {} file(s), {} → {shown}/", names.len(), human(bytes)));
+    let shown = dest
+        .strip_prefix(root)
+        .unwrap_or(dest)
+        .display()
+        .to_string();
+    con.status(&format!(
+        "\x1b[32m↓\x1b[0m {} file(s), {} → {shown}/",
+        names.len(),
+        human(bytes)
+    ));
     // List the programs (executables, .exe); everything else is in the folder.
-    let mut list: Vec<_> = names.iter().filter(|(n, x, _)| *x || n.ends_with(".exe")).collect();
+    let mut list: Vec<_> = names
+        .iter()
+        .filter(|(n, x, _)| *x || n.ends_with(".exe"))
+        .collect();
     if list.is_empty() {
         list = names.iter().collect();
     }
@@ -2379,7 +3124,10 @@ mod tests {
         let mut buf = Vec::new();
         write_entry(&mut buf, "a/b.txt", false, 5, &b"hello"[..]).unwrap();
         write_entry(&mut buf, "run.sh", true, 2, &b"hi"[..]).unwrap();
-        assert_eq!(buf.len() as u64, entry_len("a/b.txt", 5) + entry_len("run.sh", 2));
+        assert_eq!(
+            buf.len() as u64,
+            entry_len("a/b.txt", 5) + entry_len("run.sh", 2)
+        );
         let dir = std::env::temp_dir().join(format!("devcmd-build-test-{}", std::process::id()));
         let mut r = &buf[..];
         let mut names = Vec::new();
@@ -2408,8 +3156,14 @@ mod tests {
 
     #[test]
     fn flags() {
-        let a: Vec<String> = ["--target", "x86_64-pc-windows-gnu", "--profile=dist"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(flag_value(&a, &["--target"]).as_deref(), Some("x86_64-pc-windows-gnu"));
+        let a: Vec<String> = ["--target", "x86_64-pc-windows-gnu", "--profile=dist"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            flag_value(&a, &["--target"]).as_deref(),
+            Some("x86_64-pc-windows-gnu")
+        );
         assert_eq!(flag_value(&a, &["--profile"]).as_deref(), Some("dist"));
         assert!(has_flag(&a, &["--profile"]) && !has_flag(&a, &["-o"]));
     }

@@ -103,12 +103,27 @@ pub static GLOBAL_DEFS: &[Def] = &[
     d(":", "palette", "command palette", ""),
     d("<C-p>", "palette", "command palette", ""),
     d("/", "launcher", "tool launcher", ""),
-    d("<C-f>", "search", "search the Log / filter the Security log", ""),
+    d(
+        "<C-f>",
+        "search",
+        "search the Log / filter the Security log",
+        "",
+    ),
     d("N", "notifications", "notification center", ""),
     d("]", "toolbar.next", "next tool on the toolbar", "]"),
     d("[", "toolbar.prev", "previous tool on the toolbar", "["),
-    d("<Tab>", "pane.switch", "switch between list and detail", "<Tab>"),
-    d("<S-Tab>", "pane.switch", "switch between list and detail", "<Tab>"),
+    d(
+        "<Tab>",
+        "pane.switch",
+        "switch between list and detail",
+        "<Tab>",
+    ),
+    d(
+        "<S-Tab>",
+        "pane.switch",
+        "switch between list and detail",
+        "<Tab>",
+    ),
     d("h", "pane.list", "focus the list", "h"),
     d("<Left>", "pane.list", "focus the list", "h"),
     d("l", "pane.detail", "focus the detail", "l"),
@@ -117,7 +132,12 @@ pub static GLOBAL_DEFS: &[Def] = &[
     d("R", "refresh", "refresh", "R"),
     d("J", "detail.down", "scroll the detail down", "J"),
     d("K", "detail.up", "scroll the detail up", "K"),
-    d("<C-d>", "detail.half_down", "detail half a page down", "<C-d>"),
+    d(
+        "<C-d>",
+        "detail.half_down",
+        "detail half a page down",
+        "<C-d>",
+    ),
     d("<C-u>", "detail.half_up", "detail half a page up", "<C-u>"),
     d("j", "move.down", "down", "j"),
     d("<Down>", "move.down", "down", "j"),
@@ -141,11 +161,26 @@ pub static GLOBAL_DEFS: &[Def] = &[
     d("<C-w><lt>", "win.shrink", "shrink the focused pane", ""),
     d("<C-w>-", "win.shrink", "shrink the focused pane", ""),
     d("<C-w>=", "win.equal", "reset the layout of this tool", ""),
-    d("<C-w>o", "win.only", "maximise / restore the focused pane", ""),
+    d(
+        "<C-w>o",
+        "win.only",
+        "maximise / restore the focused pane",
+        "",
+    ),
     d("<C-w>z", "win.zen", "zen: hide the bars", ""),
     d("<C-b>", "win.sidebar", "sidebar: expanded / icons", ""),
-    d("<C-w>b", "win.sidebar_cycle", "sidebar: expanded → icons → hidden", ""),
-    d("<C-w>e", "win.explorer", "keyboard into the sidebar and back", ""),
+    d(
+        "<C-w>b",
+        "win.sidebar_cycle",
+        "sidebar: expanded → icons → hidden",
+        "",
+    ),
+    d(
+        "<C-w>e",
+        "win.explorer",
+        "keyboard into the sidebar and back",
+        "",
+    ),
     d("<C-w>c", "win.fold", "fold / unfold the Git panel", ""),
     d("<C-w>a", "win.aside", "the Keys column on / off", ""),
     // Leader: tools and git.
@@ -193,17 +228,44 @@ pub static GLOBAL_DEFS: &[Def] = &[
 ];
 
 const fn d(lhs: &'static str, action: &'static str, desc: &'static str, key: &'static str) -> Def {
-    Def { mode: "normal", lhs, action, desc, key }
+    Def {
+        mode: "normal",
+        lhs,
+        action,
+        desc,
+        key,
+    }
 }
 
 /// Git remote keys of the git tools (`f`/`p`/`P` there; `<leader>g…` everywhere).
 const GIT_MODES: [&str; 5] = ["status", "log", "branches", "worktrees", "stash"];
 
 /// Names of key groups for the which-key popup.
-const GROUPS: [(&str, &str); 4] = [("<leader>", "leader"), ("<leader>g", "+git"), ("<leader>e", "+extra commands"), ("<C-w>", "+window")];
+const GROUPS: [(&str, &str); 4] = [
+    ("<leader>", "leader"),
+    ("<leader>g", "+git"),
+    ("<leader>e", "+extra commands"),
+    ("<C-w>", "+window"),
+];
 
 /// Overlay modes: typing goes to the input, only explicit mappings apply.
-pub const OVERLAYS: [&str; 15] = ["palette", "launcher", "picker", "prompt", "help", "form", "editor", "filter", "hunks", "rebase", "conflicts", "reflog", "tags", "prs", "text"];
+pub const OVERLAYS: [&str; 15] = [
+    "palette",
+    "launcher",
+    "picker",
+    "prompt",
+    "help",
+    "form",
+    "editor",
+    "filter",
+    "hunks",
+    "rebase",
+    "conflicts",
+    "reflog",
+    "tags",
+    "prs",
+    "text",
+];
 
 /// Actions implemented by name (not by a key of a tool).
 pub const NAMED: [(&str, &str); 7] = [
@@ -218,7 +280,10 @@ pub const NAMED: [(&str, &str); 7] = [
 
 /// The definition of a built-in action (first row with that name).
 pub fn def(action: &str) -> Option<&'static Def> {
-    GLOBAL_DEFS.iter().chain(TOOL_DEFS).find(|d| d.action == action && (d.mode != "normal" || !d.key.is_empty()))
+    GLOBAL_DEFS
+        .iter()
+        .chain(TOOL_DEFS)
+        .find(|d| d.action == action && (d.mode != "normal" || !d.key.is_empty()))
 }
 
 /// Every built-in action name with its mode and description (palette, docs).
@@ -240,7 +305,9 @@ pub fn actions() -> Vec<(&'static str, &'static str, &'static str)> {
 
 /// Whether `name` is something a mapping can run.
 pub fn known_action(name: &str) -> bool {
-    name.strip_prefix("tool.open:").is_some_and(|id| super::tools::find(id).is_some()) || actions().iter().any(|a| a.1 == name)
+    name.strip_prefix("tool.open:")
+        .is_some_and(|id| super::tools::find(id).is_some())
+        || actions().iter().any(|a| a.1 == name)
 }
 
 /// The mapping store: built-in defaults, then `[tui.keys]`, then user changes.
@@ -274,9 +341,19 @@ pub struct Next {
 impl Keymaps {
     /// The built-in defaults with `leader` (vim notation, e.g. `" "` or `","`).
     pub fn builtin(leader: &str) -> Keymaps {
-        let leader = parse_seq(leader, &[]).ok().filter(|l| !l.is_empty()).unwrap_or(vec![Key::new(KeyCode::Char(' '), KeyModifiers::NONE)]);
-        let mut k = Keymaps { leader, ..Default::default() };
-        for d in GLOBAL_DEFS.iter().chain(TOOL_DEFS).filter(|d| !d.lhs.is_empty()) {
+        let leader = parse_seq(leader, &[])
+            .ok()
+            .filter(|l| !l.is_empty())
+            .unwrap_or(vec![Key::new(KeyCode::Char(' '), KeyModifiers::NONE)]);
+        let mut k = Keymaps {
+            leader,
+            ..Default::default()
+        };
+        for d in GLOBAL_DEFS
+            .iter()
+            .chain(TOOL_DEFS)
+            .filter(|d| !d.lhs.is_empty())
+        {
             k.put(d.mode, d.lhs, d.action, d.desc);
         }
         for m in GIT_MODES {
@@ -291,19 +368,29 @@ impl Keymaps {
         }
         for (lhs, name) in GROUPS {
             let seq = parse_seq(lhs, &k.leader.clone()).unwrap_or_default();
-            k.groups.entry("normal".into()).or_default().insert(seq, name.into());
+            k.groups
+                .entry("normal".into())
+                .or_default()
+                .insert(seq, name.into());
         }
         k
     }
 
     fn put(&mut self, mode: &str, lhs: &str, action: &str, desc: &str) {
         let seq = parse_seq(lhs, &self.leader).expect("built-in lhs parses");
-        let m = Mapping { rhs: Rhs::Action(action.into()), desc: desc.into(), source: Source::Builtin };
+        let m = Mapping {
+            rhs: Rhs::Action(action.into()),
+            desc: desc.into(),
+            source: Source::Builtin,
+        };
         self.maps.entry(mode.into()).or_default().insert(seq, m);
     }
 
     /// `[tui.keys]`: old action names and `ctrl+k` style keys, in mode normal.
-    pub fn apply_config(&mut self, keys: &std::collections::BTreeMap<String, String>) -> Vec<String> {
+    pub fn apply_config(
+        &mut self,
+        keys: &std::collections::BTreeMap<String, String>,
+    ) -> Vec<String> {
         let mut warnings = Vec::new();
         for (name, key) in keys {
             let n = name.trim().to_lowercase().replace('_', "-");
@@ -345,17 +432,26 @@ impl Keymaps {
 
     /// Adds or replaces a mapping.
     pub fn set(&mut self, mode: &str, lhs: &[Key], m: Mapping) {
-        self.maps.entry(mode.into()).or_default().insert(lhs.to_vec(), m);
+        self.maps
+            .entry(mode.into())
+            .or_default()
+            .insert(lhs.to_vec(), m);
     }
 
     /// Removes a mapping; false if there was none.
     pub fn del(&mut self, mode: &str, lhs: &[Key]) -> bool {
-        self.maps.get_mut(mode).and_then(|m| m.remove(lhs)).is_some()
+        self.maps
+            .get_mut(mode)
+            .and_then(|m| m.remove(lhs))
+            .is_some()
     }
 
     /// Names a prefix for the which-key popup.
     pub fn group(&mut self, mode: &str, lhs: &[Key], name: &str) {
-        self.groups.entry(mode.into()).or_default().insert(lhs.to_vec(), name.into());
+        self.groups
+            .entry(mode.into())
+            .or_default()
+            .insert(lhs.to_vec(), name.into());
     }
 
     /// The mappings in effect for a chain of modes, with the mode they come from.
@@ -369,7 +465,9 @@ impl Keymaps {
                 }
             }
         }
-        out.into_iter().map(|(k, (m, mode, _))| (k, (m, mode))).collect()
+        out.into_iter()
+            .map(|(k, (m, mode, _))| (k, (m, mode)))
+            .collect()
     }
 
     /// Feeds one key; `buf` holds the keys typed so far (empty when idle).
@@ -409,7 +507,8 @@ impl Keymaps {
             prefix.push(key);
             let group = lhs.len() > prefix.len();
             let desc = if group {
-                self.group_name(&prefix, chain).unwrap_or_else(|| "+more".into())
+                self.group_name(&prefix, chain)
+                    .unwrap_or_else(|| "+more".into())
             } else {
                 m.desc.clone()
             };
@@ -428,7 +527,9 @@ impl Keymaps {
     }
 
     pub fn group_name(&self, prefix: &[Key], chain: &[&str]) -> Option<String> {
-        chain.iter().find_map(|m| self.groups.get(*m).and_then(|g| g.get(prefix)).cloned())
+        chain
+            .iter()
+            .find_map(|m| self.groups.get(*m).and_then(|g| g.get(prefix)).cloned())
     }
 
     /// The first key sequence running `action` in the chain (shortest first).
@@ -444,7 +545,15 @@ impl Keymaps {
                 out.push((mode.clone(), self.notation(lhs), m.clone()));
             }
         }
-        let order = |m: &str| if m == "normal" { 0 } else if OVERLAYS.contains(&m) { 2 } else { 1 };
+        let order = |m: &str| {
+            if m == "normal" {
+                0
+            } else if OVERLAYS.contains(&m) {
+                2
+            } else {
+                1
+            }
+        };
         out.sort_by(|a, b| (order(&a.0), &a.0, &a.1).cmp(&(order(&b.0), &b.0, &b.1)));
         out
     }
@@ -465,14 +574,24 @@ impl Keymaps {
     /// Whether `key` is the internal key of a tool action in `mode` (its
     /// action was unmapped or moved, so the key itself does nothing).
     pub fn claimed(mode: &str, key: Key) -> bool {
-        TOOL_DEFS.iter().any(|d| d.mode == mode && parse_seq(d.key, &[]).is_ok_and(|s| s == [key]))
+        TOOL_DEFS
+            .iter()
+            .any(|d| d.mode == mode && parse_seq(d.key, &[]).is_ok_and(|s| s == [key]))
     }
 }
 
-fn resolve(eff: &HashMap<Vec<Key>, (Mapping, String)>, buf: &mut Vec<Key>, out: &mut Vec<Out>, flush: bool) {
+fn resolve(
+    eff: &HashMap<Vec<Key>, (Mapping, String)>,
+    buf: &mut Vec<Key>,
+    out: &mut Vec<Out>,
+    flush: bool,
+) {
     let mut flush = flush;
     while !buf.is_empty() {
-        let longer = !flush && eff.keys().any(|l| l.len() > buf.len() && l.starts_with(buf));
+        let longer = !flush
+            && eff
+                .keys()
+                .any(|l| l.len() > buf.len() && l.starts_with(buf));
         if longer {
             out.push(Out::Wait);
             return;
@@ -506,7 +625,10 @@ fn resolve(eff: &HashMap<Vec<Key>, (Mapping, String)>, buf: &mut Vec<Key>, out: 
 /// Order in the which-key popup: letters (lower before upper), then the rest.
 fn sort_key(k: Key) -> (u8, String) {
     match k.code {
-        KeyCode::Char(c) if c.is_ascii_alphabetic() => (0, format!("{}{}", c.to_ascii_lowercase(), u8::from(c.is_uppercase()))),
+        KeyCode::Char(c) if c.is_ascii_alphabetic() => (
+            0,
+            format!("{}{}", c.to_ascii_lowercase(), u8::from(c.is_uppercase())),
+        ),
         KeyCode::Char(c) => (1, c.to_string()),
         _ => (2, fmt_key(k)),
     }
@@ -515,9 +637,15 @@ fn sort_key(k: Key) -> (u8, String) {
 /// The description of an action for mappings that have none.
 pub fn describe(action: &str) -> String {
     if let Some(id) = action.strip_prefix("tool.open:") {
-        return super::tools::find(id).map(|t| t.title.to_string()).unwrap_or_else(|| id.to_string());
+        return super::tools::find(id)
+            .map(|t| t.title.to_string())
+            .unwrap_or_else(|| id.to_string());
     }
-    actions().into_iter().find(|a| a.1 == action).map(|a| a.2.to_string()).unwrap_or_else(|| action.to_string())
+    actions()
+        .into_iter()
+        .find(|a| a.1 == action)
+        .map(|a| a.2.to_string())
+        .unwrap_or_else(|| action.to_string())
 }
 
 /// Parses vim notation: `gg`, `<leader>gs`, `<C-w>l`, `<A-1>`, `<CR>`, `<S-Tab>`, `<F5>`, `<lt>`.
@@ -541,7 +669,9 @@ pub fn parse_seq(s: &str, leader: &[Key]) -> Result<Vec<Key>, String> {
                     i += len + 2;
                     continue;
                 }
-                None if !name.is_empty() && name.chars().count() > 1 => return Err(format!("unknown key <{name}> in \"{s}\"")),
+                None if !name.is_empty() && name.chars().count() > 1 => {
+                    return Err(format!("unknown key <{name}> in \"{s}\""));
+                }
                 None => {}
             }
         }
@@ -572,7 +702,13 @@ fn special(name: &str) -> Option<Key> {
     }
     let code = if rest.chars().count() == 1 {
         let c = rest.chars().next()?;
-        KeyCode::Char(if mods.contains(KeyModifiers::SHIFT) && !mods.contains(KeyModifiers::CONTROL) { c.to_ascii_uppercase() } else { c })
+        KeyCode::Char(
+            if mods.contains(KeyModifiers::SHIFT) && !mods.contains(KeyModifiers::CONTROL) {
+                c.to_ascii_uppercase()
+            } else {
+                c
+            },
+        )
     } else {
         match rest.to_ascii_lowercase().as_str() {
             "cr" | "enter" | "return" => KeyCode::Enter,
@@ -595,7 +731,9 @@ fn special(name: &str) -> Option<Key> {
             "gt" => KeyCode::Char('>'),
             "bar" => KeyCode::Char('|'),
             "bslash" => KeyCode::Char('\\'),
-            f if f.starts_with('f') => KeyCode::F(f[1..].parse().ok().filter(|n| (1..=24).contains(n))?),
+            f if f.starts_with('f') => {
+                KeyCode::F(f[1..].parse().ok().filter(|n| (1..=24).contains(n))?)
+            }
             _ => return None,
         }
     };
@@ -662,13 +800,21 @@ pub fn pretty(k: Key) -> String {
         KeyCode::Right => "→".into(),
         _ => return fmt_key(k),
     };
-    format!("{}{}{base}", if ctrl { "^" } else { "" }, if alt { "M-" } else { "" })
+    format!(
+        "{}{}{base}",
+        if ctrl { "^" } else { "" },
+        if alt { "M-" } else { "" }
+    )
 }
 
 /// The shortest sequence running `action` among mappings from [`Keymaps::effective`]
 /// (compute those once when asking for many actions).
 pub fn lhs_in(eff: &HashMap<Vec<Key>, (Mapping, String)>, action: &str) -> Option<Vec<Key>> {
-    let mut found: Vec<&Vec<Key>> = eff.iter().filter(|(_, (m, _))| matches!(&m.rhs, Rhs::Action(a) if a == action)).map(|(k, _)| k).collect();
+    let mut found: Vec<&Vec<Key>> = eff
+        .iter()
+        .filter(|(_, (m, _))| matches!(&m.rhs, Rhs::Action(a) if a == action))
+        .map(|(k, _)| k)
+        .collect();
     found.sort_by_key(|k| (k.len(), k.iter().map(|k| sort_key(*k)).collect::<Vec<_>>()));
     found.first().map(|k| (*k).clone())
 }
@@ -684,18 +830,36 @@ mod tests {
     #[test]
     fn notation_round_trips() {
         let sp = [k(' ')];
-        assert_eq!(parse_seq("<leader>gs", &sp).unwrap(), vec![k(' '), k('g'), k('s')]);
-        assert_eq!(parse_seq("<C-w>l", &sp).unwrap(), vec![Key::new(KeyCode::Char('w'), KeyModifiers::CONTROL), k('l')]);
-        assert_eq!(parse_seq("<S-Tab>", &sp).unwrap(), vec![Key::new(KeyCode::BackTab, KeyModifiers::NONE)]);
+        assert_eq!(
+            parse_seq("<leader>gs", &sp).unwrap(),
+            vec![k(' '), k('g'), k('s')]
+        );
+        assert_eq!(
+            parse_seq("<C-w>l", &sp).unwrap(),
+            vec![Key::new(KeyCode::Char('w'), KeyModifiers::CONTROL), k('l')]
+        );
+        assert_eq!(
+            parse_seq("<S-Tab>", &sp).unwrap(),
+            vec![Key::new(KeyCode::BackTab, KeyModifiers::NONE)]
+        );
         assert_eq!(parse_seq("<S-a>", &sp).unwrap(), vec![k('A')]);
         assert_eq!(parse_seq("<A-1><F5><lt>x", &sp).unwrap().len(), 4);
         assert_eq!(parse_seq("a<b", &sp).unwrap().len(), 3);
         assert!(parse_seq("<Bogus>", &sp).is_err());
-        for s in ["gg", "<C-w>l", "<CR>", "<Esc>", "<S-Tab>", "<F5>", "<BS>", "<Up>", "<A-1>", "<Space>", "<lt>", "<C-S-Up>"] {
+        for s in [
+            "gg", "<C-w>l", "<CR>", "<Esc>", "<S-Tab>", "<F5>", "<BS>", "<Up>", "<A-1>", "<Space>",
+            "<lt>", "<C-S-Up>",
+        ] {
             assert_eq!(fmt_seq(&parse_seq(s, &sp).unwrap()), s, "{s}");
         }
         // Events as terminals send them.
-        assert_eq!(Key::of(super::super::keys::event(KeyCode::Char('G'), KeyModifiers::SHIFT)), k('G'));
+        assert_eq!(
+            Key::of(super::super::keys::event(
+                KeyCode::Char('G'),
+                KeyModifiers::SHIFT
+            )),
+            k('G')
+        );
     }
 
     #[test]
@@ -706,11 +870,21 @@ mod tests {
             assert!(known_action(a), "{mode} {lhs}: unknown action {a}");
         }
         for t in super::super::tools::TOOLS {
-            assert!(km.lhs_of(&format!("tool.open:{}", t.id), &["normal"]).is_some(), "no leader key for {}", t.id);
+            assert!(
+                km.lhs_of(&format!("tool.open:{}", t.id), &["normal"])
+                    .is_some(),
+                "no leader key for {}",
+                t.id
+            );
         }
         // No tool-local mapping hides the leader.
         for (mode, lhs, _) in km.list() {
-            assert!(OVERLAYS.contains(&mode.as_str()) || !lhs.starts_with("<Space>") || lhs.starts_with("<leader>"), "{mode} {lhs}");
+            assert!(
+                OVERLAYS.contains(&mode.as_str())
+                    || !lhs.starts_with("<Space>")
+                    || lhs.starts_with("<leader>"),
+                "{mode} {lhs}"
+            );
         }
     }
 
@@ -722,7 +896,10 @@ mod tests {
         // <leader>gs: waits twice, then runs.
         assert!(matches!(km.feed(&mut buf, k(' '), &chain)[..], [Out::Wait]));
         let next = km.continuations(&buf, &chain);
-        assert!(next.iter().any(|n| n.key == k('g') && n.group && n.desc == "+git"));
+        assert!(
+            next.iter()
+                .any(|n| n.key == k('g') && n.group && n.desc == "+git")
+        );
         assert!(next.iter().any(|n| n.key == k('d') && n.desc == "Devices"));
         assert!(matches!(km.feed(&mut buf, k('g'), &chain)[..], [Out::Wait]));
         match &km.feed(&mut buf, k('s'), &chain)[..] {
@@ -735,12 +912,22 @@ mod tests {
             [Out::Run(m)] => assert_eq!(m.target(), "ports.forward"),
             _ => panic!(),
         }
-        assert!(matches!(km.feed(&mut buf, k('Z'), &chain)[..], [Out::Pass(_)]));
+        assert!(matches!(
+            km.feed(&mut buf, k('Z'), &chain)[..],
+            [Out::Pass(_)]
+        ));
         // A dead end drops the whole sequence.
         km.feed(&mut buf, k(' '), &chain);
-        assert!(matches!(km.feed(&mut buf, k('Z'), &chain)[..], [Out::Drop(_)]));
+        assert!(matches!(
+            km.feed(&mut buf, k('Z'), &chain)[..],
+            [Out::Drop(_)]
+        ));
         // Ambiguous: `d` (discard) and `dd` (user) – timeout runs `d`; another key runs `d` and goes on.
-        let user = Mapping { rhs: Rhs::Action("quit".into()), desc: "x".into(), source: Source::User("t:1".into()) };
+        let user = Mapping {
+            rhs: Rhs::Action("quit".into()),
+            desc: "x".into(),
+            source: Source::User("t:1".into()),
+        };
         km.set("normal", &[k('d'), k('d')], user);
         assert!(matches!(km.feed(&mut buf, k('d'), &chain)[..], [Out::Wait]));
         assert!(km.ambiguous(&buf, &chain));
@@ -750,7 +937,10 @@ mod tests {
         }
         km.feed(&mut buf, k('d'), &chain);
         match &km.feed(&mut buf, k('j'), &chain)[..] {
-            [Out::Run(a), Out::Run(b)] => assert_eq!((a.target().as_str(), b.target().as_str()), ("status.discard", "move.down")),
+            [Out::Run(a), Out::Run(b)] => assert_eq!(
+                (a.target().as_str(), b.target().as_str()),
+                ("status.discard", "move.down")
+            ),
             _ => panic!(),
         }
         km.feed(&mut buf, k('d'), &chain);
@@ -759,11 +949,21 @@ mod tests {
             _ => panic!(),
         }
         // User mappings in normal beat built-in tool-local ones; del removes.
-        let user = Mapping { rhs: Rhs::Action("tool.open:docker".into()), desc: String::new(), source: Source::Config };
+        let user = Mapping {
+            rhs: Rhs::Action("tool.open:docker".into()),
+            desc: String::new(),
+            source: Source::Config,
+        };
         km.set("normal", &[k('D')], user);
-        assert_eq!(km.effective(&chain)[&vec![k('D')]].0.target(), "tool.open:docker");
+        assert_eq!(
+            km.effective(&chain)[&vec![k('D')]].0.target(),
+            "tool.open:docker"
+        );
         assert!(km.del("normal", &[k('D')]));
-        assert_eq!(km.effective(&chain)[&vec![k('D')]].0.target(), "status.discard_all");
+        assert_eq!(
+            km.effective(&chain)[&vec![k('D')]].0.target(),
+            "status.discard_all"
+        );
         assert!(Keymaps::claimed("clean", k(' ')));
     }
 
@@ -780,7 +980,12 @@ mod tests {
         let w = km.apply_config(&keys);
         assert_eq!(w.len(), 2, "{w:?}");
         let eff = km.effective(&["status", "normal"]);
-        assert_eq!(eff[&vec![Key::new(KeyCode::Char('k'), KeyModifiers::CONTROL)]].0.target(), "palette");
+        assert_eq!(
+            eff[&vec![Key::new(KeyCode::Char('k'), KeyModifiers::CONTROL)]]
+                .0
+                .target(),
+            "palette"
+        );
         assert_eq!(eff[&vec![k('D')]].0.target(), "tool.open:docker");
         assert_eq!(eff[&vec![k(','), k('n')]].0.target(), "toolbar.next");
         assert_eq!(eff[&vec![k('S')]].0.target(), "status.stage");

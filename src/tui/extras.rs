@@ -23,8 +23,14 @@ pub enum ExtraConfirm {
 }
 
 pub enum ExtraJob {
-    Space { device: Option<String>, result: Box<Result<Report, String>> },
-    SpaceFreed { freed: u64, errors: Vec<String> },
+    Space {
+        device: Option<String>,
+        result: Box<Result<Report, String>>,
+    },
+    SpaceFreed {
+        freed: u64,
+        errors: Vec<String>,
+    },
 }
 
 impl App {

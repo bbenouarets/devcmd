@@ -16,17 +16,41 @@ pub struct Def {
 
 /// `lhs` is also the internal key.
 const fn d(mode: &'static str, lhs: &'static str, action: &'static str, desc: &'static str) -> Def {
-    Def { mode, lhs, action, desc, key: lhs }
+    Def {
+        mode,
+        lhs,
+        action,
+        desc,
+        key: lhs,
+    }
 }
 
 /// A default `lhs` that differs from the internal key.
-const fn k(mode: &'static str, lhs: &'static str, action: &'static str, desc: &'static str, key: &'static str) -> Def {
-    Def { mode, lhs, action, desc, key }
+const fn k(
+    mode: &'static str,
+    lhs: &'static str,
+    action: &'static str,
+    desc: &'static str,
+    key: &'static str,
+) -> Def {
+    Def {
+        mode,
+        lhs,
+        action,
+        desc,
+        key,
+    }
 }
 
 /// An action without a default key (`<Esc>` in the list: `pane.back` presses it).
 const fn a(mode: &'static str, action: &'static str, desc: &'static str, key: &'static str) -> Def {
-    Def { mode, lhs: "", action, desc, key }
+    Def {
+        mode,
+        lhs: "",
+        action,
+        desc,
+        key,
+    }
 }
 
 pub static TOOL_DEFS: &[Def] = &[
@@ -53,10 +77,20 @@ pub static TOOL_DEFS: &[Def] = &[
     d("status", "b", "status.blame", "blame"),
     d("status", "H", "status.history", "file history"),
     d("status", "m", "status.conflicts", "merge conflicts"),
-    d("status", "U", "status.submodules", "submodule update --init --recursive"),
+    d(
+        "status",
+        "U",
+        "status.submodules",
+        "submodule update --init --recursive",
+    ),
     // ---- log
     d("log", "<CR>", "log.details", "details"),
-    d("log", "a", "log.toggle_all", "all branches / current branch"),
+    d(
+        "log",
+        "a",
+        "log.toggle_all",
+        "all branches / current branch",
+    ),
     d("log", "b", "log.branch_here", "branch here"),
     d("log", "c", "log.checkout", "checkout"),
     d("log", "r", "log.revert", "revert"),
@@ -67,11 +101,36 @@ pub static TOOL_DEFS: &[Def] = &[
     d("log", "z", "log.reflog", "reflog/undo"),
     d("log", "o", "log.pull_requests", "pull requests"),
     d("log", "F", "log.file_history", "file history"),
-    d("log", "A", "log.amend_message", "amend the last commit (message)"),
-    d("log", "x", "log.fixup", "fixup! commit for this one (staged changes)"),
-    d("log", "X", "log.autosquash", "squash fixup! commits (rebase --autosquash)"),
-    d("log", "v", "log.mark_range", "mark a range start (then C cherry-picks the range)"),
-    d("log", "B", "log.bisect", "bisect: start / good / bad / skip / reset"),
+    d(
+        "log",
+        "A",
+        "log.amend_message",
+        "amend the last commit (message)",
+    ),
+    d(
+        "log",
+        "x",
+        "log.fixup",
+        "fixup! commit for this one (staged changes)",
+    ),
+    d(
+        "log",
+        "X",
+        "log.autosquash",
+        "squash fixup! commits (rebase --autosquash)",
+    ),
+    d(
+        "log",
+        "v",
+        "log.mark_range",
+        "mark a range start (then C cherry-picks the range)",
+    ),
+    d(
+        "log",
+        "B",
+        "log.bisect",
+        "bisect: start / good / bad / skip / reset",
+    ),
     a("log", "log.clear_search", "clear the search", "<Esc>"),
     // ---- branches
     d("branches", "<CR>", "branches.switch", "switch"),
@@ -79,9 +138,19 @@ pub static TOOL_DEFS: &[Def] = &[
     d("branches", "w", "branches.worktree", "as worktree"),
     d("branches", "m", "branches.merge", "merge"),
     d("branches", "r", "branches.rebase", "rebase"),
-    d("branches", "D", "branches.delete", "delete (a remote branch: on the remote)"),
+    d(
+        "branches",
+        "D",
+        "branches.delete",
+        "delete (a remote branch: on the remote)",
+    ),
     d("branches", "X", "branches.force_delete", "force delete"),
-    d("branches", "e", "branches.rename", "rename (also on the remote)"),
+    d(
+        "branches",
+        "e",
+        "branches.rename",
+        "rename (also on the remote)",
+    ),
     d("branches", "u", "branches.upstream", "set upstream"),
     d("branches", "t", "branches.tags", "tags"),
     // ---- worktrees
@@ -101,7 +170,13 @@ pub static TOOL_DEFS: &[Def] = &[
     d("stash", "D", "stash.drop", "drop"),
     // ---- devices
     d("devices", "p", "devices.pair", "pair device (show a code)"),
-    k("devices", "e", "devices.enter_code", "enter pairing code", "j"),
+    k(
+        "devices",
+        "e",
+        "devices.enter_code",
+        "enter pairing code",
+        "j",
+    ),
     d("devices", "u", "devices.unpair", "unpair"),
     d("devices", "r", "devices.rescan", "rescan"),
     d("devices", "t", "devices.toggle_token", "show/hide token"),
@@ -112,9 +187,24 @@ pub static TOOL_DEFS: &[Def] = &[
     d("devices", "H", "devices.handoff", "hand off"),
     d("devices", "O", "devices.pickup", "pick up"),
     d("devices", "s", "devices.send_files", "send files"),
-    d("devices", "v", "devices.clipboard_from", "clipboard from the device"),
-    d("devices", "V", "devices.clipboard_to", "clipboard to the device"),
-    d("devices", "C", "devices.clipboard_sync", "shared clipboard on/off"),
+    d(
+        "devices",
+        "v",
+        "devices.clipboard_from",
+        "clipboard from the device",
+    ),
+    d(
+        "devices",
+        "V",
+        "devices.clipboard_to",
+        "clipboard to the device",
+    ),
+    d(
+        "devices",
+        "C",
+        "devices.clipboard_sync",
+        "shared clipboard on/off",
+    ),
     d("devices", "b", "devices.browse", "browse files"),
     d("devices", "x", "devices.shell", "shell"),
     d("devices", "w", "devices.wake", "wake"),
@@ -131,7 +221,12 @@ pub static TOOL_DEFS: &[Def] = &[
     d("sync", "s", "sync.sync_now", "sync now"),
     d("sync", "v", "sync.jobs", "jobs"),
     // ---- docker (one mode per section: docker = containers)
-    d("docker", "v", "docker.view", "next detail view (logs, stats, info, top, json)"),
+    d(
+        "docker",
+        "v",
+        "docker.view",
+        "next detail view (logs, stats, info, top, json)",
+    ),
     d("docker", "V", "docker.view_back", "previous detail view"),
     d("docker", "<CR>", "docker.details", "focus the detail"),
     d("docker", "s", "docker.start_stop", "start/stop"),
@@ -145,62 +240,227 @@ pub static TOOL_DEFS: &[Def] = &[
     d("docker", "c", "docker.copy_files", "copy files in/out"),
     d("docker", "u", "docker.restart_policy", "restart policy"),
     d("docker", "C", "docker.commit", "commit to an image"),
-    d("docker", "L", "docker.follow_logs", "follow the logs in a Run entry"),
+    d(
+        "docker",
+        "L",
+        "docker.follow_logs",
+        "follow the logs in a Run entry",
+    ),
     d("docker", "F", "docker.follow", "follow/pause the logs"),
     d("docker", "T", "docker.timestamps", "timestamps on/off"),
     d("docker", "S", "docker.since", "logs since …"),
     d("docker", "D", "docker.remove", "remove"),
     d("docker", "X", "docker.prune", "prune stopped containers"),
     d("docker", "y", "docker.copy_id", "copy id"),
-    d("docker_images", "v", "docker_images.view", "next detail view (info, history, json)"),
-    d("docker_images", "V", "docker_images.view_back", "previous detail view"),
-    d("docker_images", "<CR>", "docker_images.details", "focus the detail"),
+    d(
+        "docker_images",
+        "v",
+        "docker_images.view",
+        "next detail view (info, history, json)",
+    ),
+    d(
+        "docker_images",
+        "V",
+        "docker_images.view_back",
+        "previous detail view",
+    ),
+    d(
+        "docker_images",
+        "<CR>",
+        "docker_images.details",
+        "focus the detail",
+    ),
     d("docker_images", "p", "docker_images.pull", "pull"),
     d("docker_images", "r", "docker_images.run", "run"),
     d("docker_images", "t", "docker_images.tag", "tag"),
-    d("docker_images", "P", "docker_images.push", "push to its registry"),
-    d("docker_images", "s", "docker_images.send", "send to / fetch from a device"),
+    d(
+        "docker_images",
+        "P",
+        "docker_images.push",
+        "push to its registry",
+    ),
+    d(
+        "docker_images",
+        "s",
+        "docker_images.send",
+        "send to / fetch from a device",
+    ),
     d("docker_images", "D", "docker_images.remove", "remove"),
     d("docker_images", "X", "docker_images.prune", "prune"),
     d("docker_images", "y", "docker_images.copy_name", "copy name"),
-    d("docker_volumes", "v", "docker_volumes.view", "next detail view (info, files, json)"),
-    d("docker_volumes", "V", "docker_volumes.view_back", "previous detail view"),
-    d("docker_volumes", "<CR>", "docker_volumes.details", "focus the detail"),
+    d(
+        "docker_volumes",
+        "v",
+        "docker_volumes.view",
+        "next detail view (info, files, json)",
+    ),
+    d(
+        "docker_volumes",
+        "V",
+        "docker_volumes.view_back",
+        "previous detail view",
+    ),
+    d(
+        "docker_volumes",
+        "<CR>",
+        "docker_volumes.details",
+        "focus the detail",
+    ),
     d("docker_volumes", "a", "docker_volumes.create", "create"),
-    d("docker_volumes", "f", "docker_volumes.files", "list its files (helper container)"),
-    d("docker_volumes", "b", "docker_volumes.backup", "backup to a tar.gz here"),
-    d("docker_volumes", "B", "docker_volumes.restore", "restore from a tar.gz"),
+    d(
+        "docker_volumes",
+        "f",
+        "docker_volumes.files",
+        "list its files (helper container)",
+    ),
+    d(
+        "docker_volumes",
+        "b",
+        "docker_volumes.backup",
+        "backup to a tar.gz here",
+    ),
+    d(
+        "docker_volumes",
+        "B",
+        "docker_volumes.restore",
+        "restore from a tar.gz",
+    ),
     d("docker_volumes", "D", "docker_volumes.remove", "remove"),
     d("docker_volumes", "X", "docker_volumes.prune", "prune"),
-    d("docker_volumes", "y", "docker_volumes.copy_name", "copy name"),
-    d("docker_networks", "v", "docker_networks.view", "next detail view (info, json)"),
-    d("docker_networks", "V", "docker_networks.view_back", "previous detail view"),
-    d("docker_networks", "<CR>", "docker_networks.details", "focus the detail"),
+    d(
+        "docker_volumes",
+        "y",
+        "docker_volumes.copy_name",
+        "copy name",
+    ),
+    d(
+        "docker_networks",
+        "v",
+        "docker_networks.view",
+        "next detail view (info, json)",
+    ),
+    d(
+        "docker_networks",
+        "V",
+        "docker_networks.view_back",
+        "previous detail view",
+    ),
+    d(
+        "docker_networks",
+        "<CR>",
+        "docker_networks.details",
+        "focus the detail",
+    ),
     d("docker_networks", "a", "docker_networks.create", "create"),
-    d("docker_networks", "c", "docker_networks.connect", "connect a container"),
-    d("docker_networks", "d", "docker_networks.disconnect", "disconnect a container"),
+    d(
+        "docker_networks",
+        "c",
+        "docker_networks.connect",
+        "connect a container",
+    ),
+    d(
+        "docker_networks",
+        "d",
+        "docker_networks.disconnect",
+        "disconnect a container",
+    ),
     d("docker_networks", "D", "docker_networks.remove", "remove"),
     d("docker_networks", "X", "docker_networks.prune", "prune"),
     d("docker_networks", "y", "docker_networks.copy_id", "copy id"),
-    d("docker_compose", "v", "docker_compose.view", "next detail view (status, logs, config)"),
-    d("docker_compose", "V", "docker_compose.view_back", "previous detail view"),
-    d("docker_compose", "<CR>", "docker_compose.details", "focus the detail"),
+    d(
+        "docker_compose",
+        "v",
+        "docker_compose.view",
+        "next detail view (status, logs, config)",
+    ),
+    d(
+        "docker_compose",
+        "V",
+        "docker_compose.view_back",
+        "previous detail view",
+    ),
+    d(
+        "docker_compose",
+        "<CR>",
+        "docker_compose.details",
+        "focus the detail",
+    ),
     d("docker_compose", "u", "docker_compose.up", "up -d"),
-    d("docker_compose", "s", "docker_compose.start_stop", "stop/start"),
+    d(
+        "docker_compose",
+        "s",
+        "docker_compose.start_stop",
+        "stop/start",
+    ),
     d("docker_compose", "r", "docker_compose.restart", "restart"),
-    d("docker_compose", "D", "docker_compose.down", "down (service: remove its containers)"),
-    d("docker_compose", "L", "docker_compose.follow_logs", "follow the logs in a Run entry"),
+    d(
+        "docker_compose",
+        "D",
+        "docker_compose.down",
+        "down (service: remove its containers)",
+    ),
+    d(
+        "docker_compose",
+        "L",
+        "docker_compose.follow_logs",
+        "follow the logs in a Run entry",
+    ),
     d("docker_compose", "p", "docker_compose.pull", "pull"),
     d("docker_compose", "b", "docker_compose.build", "build"),
-    d("docker_compose", "n", "docker_compose.scale", "scale a service"),
-    d("docker_compose", "e", "docker_compose.edit", "edit the compose file"),
-    d("docker_compose", "F", "docker_compose.follow", "follow/pause the logs"),
-    d("docker_compose", "T", "docker_compose.timestamps", "timestamps on/off"),
-    d("docker_compose", "y", "docker_compose.copy_name", "copy project name"),
-    d("docker_system", "v", "docker_system.view", "next detail view (usage, info)"),
-    d("docker_system", "V", "docker_system.view_back", "previous detail view"),
-    d("docker_system", "<CR>", "docker_system.details", "focus the detail"),
-    d("docker_system", "X", "docker_system.prune", "prune (choose what)"),
+    d(
+        "docker_compose",
+        "n",
+        "docker_compose.scale",
+        "scale a service",
+    ),
+    d(
+        "docker_compose",
+        "e",
+        "docker_compose.edit",
+        "edit the compose file",
+    ),
+    d(
+        "docker_compose",
+        "F",
+        "docker_compose.follow",
+        "follow/pause the logs",
+    ),
+    d(
+        "docker_compose",
+        "T",
+        "docker_compose.timestamps",
+        "timestamps on/off",
+    ),
+    d(
+        "docker_compose",
+        "y",
+        "docker_compose.copy_name",
+        "copy project name",
+    ),
+    d(
+        "docker_system",
+        "v",
+        "docker_system.view",
+        "next detail view (usage, info)",
+    ),
+    d(
+        "docker_system",
+        "V",
+        "docker_system.view_back",
+        "previous detail view",
+    ),
+    d(
+        "docker_system",
+        "<CR>",
+        "docker_system.details",
+        "focus the detail",
+    ),
+    d(
+        "docker_system",
+        "X",
+        "docker_system.prune",
+        "prune (choose what)",
+    ),
     // ---- ports
     d("ports", "<CR>", "ports.open", "open"),
     k("ports", "o", "ports.open", "open", "<CR>"),
@@ -239,8 +499,18 @@ pub static TOOL_DEFS: &[Def] = &[
     k("security", "D", "security.revoke", "revoke", "x"),
     d("security", "+", "security.extend", "extend 1h"),
     k("security", "e", "security.extend", "extend 1h", "+"),
-    d("security", "w", "security.kind", "only one kind / all kinds"),
-    d("security", "a", "security.devices", "this device / all devices"),
+    d(
+        "security",
+        "w",
+        "security.kind",
+        "only one kind / all kinds",
+    ),
+    d(
+        "security",
+        "a",
+        "security.devices",
+        "this device / all devices",
+    ),
     d("security", "r", "security.reload", "reload"),
     d("security", "<CR>", "security.details", "details"),
     // ---- repos
@@ -275,7 +545,12 @@ pub static TOOL_DEFS: &[Def] = &[
     d("t3", "x", "t3.proxy", "proxy"),
     d("t3", "<CR>", "t3.open", "run fix / open in T3 chat"),
     // ---- t3chat
-    d("t3chat", "<CR>", "t3chat.open", "open thread / expand entry"),
+    d(
+        "t3chat",
+        "<CR>",
+        "t3chat.open",
+        "open thread / expand entry",
+    ),
     d("t3chat", "i", "t3chat.write", "write a message"),
     d("t3chat", "n", "t3chat.new", "new thread"),
     d("t3chat", "x", "t3chat.stop", "stop the run"),
@@ -285,7 +560,12 @@ pub static TOOL_DEFS: &[Def] = &[
     d("t3chat", "r", "t3chat.rename", "rename"),
     d("t3chat", "M", "t3chat.model", "model"),
     d("t3chat", "p", "t3chat.mode", "runtime mode"),
-    d("t3chat", "w", "t3chat.worktree", "worktree in the Git tools"),
+    d(
+        "t3chat",
+        "w",
+        "t3chat.worktree",
+        "worktree in the Git tools",
+    ),
     d("t3chat", "m", "t3chat.move", "move / pull"),
     d("t3chat", "y", "t3chat.copy", "copy the last answer"),
     d("t3chat", "v", "t3chat.archived", "show archived threads"),
@@ -350,16 +630,43 @@ pub static TOOL_DEFS: &[Def] = &[
     d("jobs", "v", "jobs.conflicts", "conflicts"),
     // ---- hunks
     d("hunks", "<Space>", "hunks.stage_hunk", "stage/unstage hunk"),
-    d("hunks", "d", "hunks.discard", "discard the hunk (asks first)"),
+    d(
+        "hunks",
+        "d",
+        "hunks.discard",
+        "discard the hunk (asks first)",
+    ),
     d("hunks", "s", "hunks.stage_lines", "stage/unstage line(s)"),
-    k("hunks", "<CR>", "hunks.stage_lines", "stage/unstage line(s)", "s"),
-    d("hunks", "v", "hunks.select_range", "select range / end range"),
+    k(
+        "hunks",
+        "<CR>",
+        "hunks.stage_lines",
+        "stage/unstage line(s)",
+        "s",
+    ),
+    d(
+        "hunks",
+        "v",
+        "hunks.select_range",
+        "select range / end range",
+    ),
     d("hunks", "n", "hunks.next_hunk", "next hunk"),
     k("hunks", "<PageDown>", "hunks.next_hunk", "next hunk", "n"),
     d("hunks", "N", "hunks.prev_hunk", "previous hunk"),
     k("hunks", "<PageUp>", "hunks.prev_hunk", "previous hunk", "N"),
-    d("hunks", "<Tab>", "hunks.toggle_staged", "show staged / unstaged"),
-    k("hunks", "<S-Tab>", "hunks.toggle_staged", "show staged / unstaged", "<Tab>"),
+    d(
+        "hunks",
+        "<Tab>",
+        "hunks.toggle_staged",
+        "show staged / unstaged",
+    ),
+    k(
+        "hunks",
+        "<S-Tab>",
+        "hunks.toggle_staged",
+        "show staged / unstaged",
+        "<Tab>",
+    ),
     d("hunks", "j", "hunks.down", "next line"),
     k("hunks", "<Down>", "hunks.down", "next line", "j"),
     d("hunks", "k", "hunks.up", "previous line"),
@@ -378,9 +685,21 @@ pub static TOOL_DEFS: &[Def] = &[
     d("rebase", "f", "rebase.fixup", "fixup"),
     d("rebase", "d", "rebase.drop", "drop"),
     d("rebase", "J", "rebase.move_down", "move the commit down"),
-    k("rebase", "<C-Down>", "rebase.move_down", "move the commit down", "J"),
+    k(
+        "rebase",
+        "<C-Down>",
+        "rebase.move_down",
+        "move the commit down",
+        "J",
+    ),
     d("rebase", "K", "rebase.move_up", "move the commit up"),
-    k("rebase", "<C-Up>", "rebase.move_up", "move the commit up", "K"),
+    k(
+        "rebase",
+        "<C-Up>",
+        "rebase.move_up",
+        "move the commit up",
+        "K",
+    ),
     d("rebase", "<CR>", "rebase.start", "start rebase"),
     d("rebase", "<Esc>", "rebase.cancel", "cancel"),
     k("rebase", "q", "rebase.cancel", "cancel", "<Esc>"),
@@ -410,7 +729,12 @@ pub static TOOL_DEFS: &[Def] = &[
     k("conflicts", "<Down>", "conflicts.down", "next file", "j"),
     d("conflicts", "k", "conflicts.up", "previous file"),
     k("conflicts", "<Up>", "conflicts.up", "previous file", "k"),
-    d("conflicts", "<PageDown>", "conflicts.page_down", "page down"),
+    d(
+        "conflicts",
+        "<PageDown>",
+        "conflicts.page_down",
+        "page down",
+    ),
     d("conflicts", "<PageUp>", "conflicts.page_up", "page up"),
     d("conflicts", "g", "conflicts.top", "top"),
     k("conflicts", "<Home>", "conflicts.top", "top", "g"),
@@ -502,15 +826,39 @@ mod tests {
     use super::*;
 
     /// Modes where `<Space>` is free (the leader is not active there).
-    const OVERLAYS: &[&str] = &["hunks", "rebase", "conflicts", "reflog", "tags", "prs", "text"];
+    const OVERLAYS: &[&str] = &[
+        "hunks",
+        "rebase",
+        "conflicts",
+        "reflog",
+        "tags",
+        "prs",
+        "text",
+    ];
 
     #[test]
     fn defs_are_consistent() {
         let mut seen = std::collections::HashSet::new();
         for d in TOOL_DEFS {
-            assert!(d.lhs.is_empty() || seen.insert((d.mode, d.lhs)), "{} {} mapped twice", d.mode, d.lhs);
-            assert!(OVERLAYS.contains(&d.mode) || d.lhs != "<Space>", "{}: <Space> is the leader", d.action);
-            assert!(d.action.strip_prefix(d.mode).is_some_and(|r| r.starts_with('.') && r.len() > 1), "{} not in mode {}", d.action, d.mode);
+            assert!(
+                d.lhs.is_empty() || seen.insert((d.mode, d.lhs)),
+                "{} {} mapped twice",
+                d.mode,
+                d.lhs
+            );
+            assert!(
+                OVERLAYS.contains(&d.mode) || d.lhs != "<Space>",
+                "{}: <Space> is the leader",
+                d.action
+            );
+            assert!(
+                d.action
+                    .strip_prefix(d.mode)
+                    .is_some_and(|r| r.starts_with('.') && r.len() > 1),
+                "{} not in mode {}",
+                d.action,
+                d.mode
+            );
             assert!(!d.desc.is_empty() && !d.key.is_empty(), "{}", d.action);
         }
     }

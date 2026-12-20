@@ -37,7 +37,13 @@ impl LastRun {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("git").arg("-C").arg(dir).args(args).stdin(Stdio::null()).output().context("git is not installed")?;
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .context("git is not installed")?;
     if !out.status.success() {
         bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -45,7 +51,9 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
 }
 
 fn repo_root(dir: &Path) -> Result<PathBuf> {
-    git(dir, &["rev-parse", "--show-toplevel"]).map(PathBuf::from).map_err(|_| anyhow!("not inside a git repository"))
+    git(dir, &["rev-parse", "--show-toplevel"])
+        .map(PathBuf::from)
+        .map_err(|_| anyhow!("not inside a git repository"))
 }
 
 /// The pre-push hook file (respects core.hooksPath) and whether it is shared
@@ -53,7 +61,8 @@ fn repo_root(dir: &Path) -> Result<PathBuf> {
 fn hook_path(root: &Path) -> Result<(PathBuf, bool)> {
     let p = PathBuf::from(git(root, &["rev-parse", "--git-path", "hooks/pre-push"])?);
     let p = if p.is_absolute() { p } else { root.join(p) };
-    let local = git(root, &["config", "--local", "--get", "core.hooksPath"]).is_ok_and(|v| !v.is_empty());
+    let local =
+        git(root, &["config", "--local", "--get", "core.hooksPath"]).is_ok_and(|v| !v.is_empty());
     let any = git(root, &["config", "--get", "core.hooksPath"]).is_ok_and(|v| !v.is_empty());
     Ok((p, any && !local))
 }
@@ -142,8 +151,13 @@ pub fn install(dir: &Path, device: Option<String>, shared: bool) -> Result<()> {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
     }
     crate::build::exclude_devcmd_dir(&root);
-    println!("\x1b[32m✓\x1b[0m Tests run on {device} after every push ({})", path.display());
-    println!("  \x1b[2mThe push does not wait; the result comes as a notification · devcmd hooks status · devcmd hooks uninstall\x1b[0m");
+    println!(
+        "\x1b[32m✓\x1b[0m Tests run on {device} after every push ({})",
+        path.display()
+    );
+    println!(
+        "  \x1b[2mThe push does not wait; the result comes as a notification · devcmd hooks status · devcmd hooks uninstall\x1b[0m"
+    );
     Ok(())
 }
 
@@ -159,7 +173,10 @@ pub fn uninstall(dir: &Path) -> Result<()> {
         return Ok(());
     }
     let rest = without_block(&text);
-    if rest.lines().all(|l| l.trim().is_empty() || l.starts_with("#!")) {
+    if rest
+        .lines()
+        .all(|l| l.trim().is_empty() || l.starts_with("#!"))
+    {
         fs::remove_file(&path)?;
     } else {
         fs::write(&path, rest)?;
@@ -169,7 +186,9 @@ pub fn uninstall(dir: &Path) -> Result<()> {
 }
 
 pub fn last_run(root: &Path) -> Option<LastRun> {
-    fs::read_to_string(state_dir(root).join("last-test.json")).ok().and_then(|t| serde_json::from_str(&t).ok())
+    fs::read_to_string(state_dir(root).join("last-test.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
 }
 
 /// One line for the TUI: "push tests ✓ passed on ws 3 min ago" (`root`: the repository).
@@ -180,11 +199,18 @@ pub fn summary(root: &Path) -> Option<String> {
         Some(0) => "✓ passed".to_string(),
         Some(c) => format!("✗ failed ({c})"),
     };
-    Some(format!("push tests {state} on {} {}", r.device, ago(r.started)))
+    Some(format!(
+        "push tests {state} on {} {}",
+        r.device,
+        ago(r.started)
+    ))
 }
 
 fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn ago(t: u64) -> String {
@@ -200,9 +226,22 @@ fn ago(t: u64) -> String {
 pub fn status(dir: &Path) -> Result<()> {
     let root = repo_root(dir)?;
     let (path, shared) = hook_path(&root)?;
-    match fs::read_to_string(&path).ok().as_deref().and_then(installed_device) {
-        Some(d) => println!("\x1b[32m●\x1b[0m Tests on push: on {d}{}", if shared { format!(" (shared hook in {}, all repositories)", path.display()) } else { String::new() }),
-        None => println!("\x1b[2m○\x1b[0m Tests on push: off – devcmd hooks install [--on <device>]"),
+    match fs::read_to_string(&path)
+        .ok()
+        .as_deref()
+        .and_then(installed_device)
+    {
+        Some(d) => println!(
+            "\x1b[32m●\x1b[0m Tests on push: on {d}{}",
+            if shared {
+                format!(" (shared hook in {}, all repositories)", path.display())
+            } else {
+                String::new()
+            }
+        ),
+        None => {
+            println!("\x1b[2m○\x1b[0m Tests on push: off – devcmd hooks install [--on <device>]")
+        }
     }
     if let Some(r) = last_run(&root) {
         let state = match r.code {
@@ -211,8 +250,16 @@ pub fn status(dir: &Path) -> Result<()> {
             Some(c) => format!("\x1b[31m✗ failed\x1b[0m (exit code {c})"),
         };
         let short = &r.commit[..r.commit.len().min(8)];
-        println!("  last run: {state} on {} · {} · {}s · {short}", r.device, ago(r.started), r.seconds);
-        println!("  \x1b[2moutput: {}\x1b[0m", state_dir(&root).join("last-test.log").display());
+        println!(
+            "  last run: {state} on {} · {} · {}s · {short}",
+            r.device,
+            ago(r.started),
+            r.seconds
+        );
+        println!(
+            "  \x1b[2moutput: {}\x1b[0m",
+            state_dir(&root).join("last-test.log").display()
+        );
     }
     Ok(())
 }
@@ -231,7 +278,13 @@ pub fn run(dir: &Path, device: String) -> Result<()> {
     }
     let commit = git(&root, &["rev-parse", "HEAD"]).unwrap_or_default();
     let started = now();
-    let mut rec = LastRun { device: device.clone(), started, seconds: 0, code: None, commit };
+    let mut rec = LastRun {
+        device: device.clone(),
+        started,
+        seconds: 0,
+        code: None,
+        commit,
+    };
     fs::write(state.join("last-test.json"), serde_json::to_string(&rec)?)?;
     let log = fs::File::create(state.join("last-test.log"))?;
     let status = Command::new(crate::util::self_exe())
@@ -245,11 +298,23 @@ pub fn run(dir: &Path, device: String) -> Result<()> {
     rec.code = Some(status.ok().and_then(|s| s.code()).unwrap_or(1));
     rec.seconds = now().saturating_sub(started);
     fs::write(state.join("last-test.json"), serde_json::to_string(&rec)?)?;
-    let repo = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let repo = root
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
     if rec.ok() {
-        crate::notify::send(&format!("{repo}: tests passed"), &format!("on {device} after {}s", rec.seconds));
+        crate::notify::send(
+            &format!("{repo}: tests passed"),
+            &format!("on {device} after {}s", rec.seconds),
+        );
     } else {
-        crate::notify::send(&format!("{repo}: tests failed"), &format!("on {device} (exit code {}) – devcmd hooks status", rec.code.unwrap_or(1)));
+        crate::notify::send(
+            &format!("{repo}: tests failed"),
+            &format!(
+                "on {device} (exit code {}) – devcmd hooks status",
+                rec.code.unwrap_or(1)
+            ),
+        );
     }
     Ok(())
 }
@@ -279,11 +344,27 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("devcmd-hooks-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        assert!(Command::new("git").args(["init", "-q"]).current_dir(&dir).status().unwrap().success());
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&dir)
+                .status()
+                .unwrap()
+                .success()
+        );
         // A hooks folder of this repository only – never the user's global core.hooksPath.
         let hooks = dir.join(".git/hooks");
         fs::create_dir_all(&hooks).unwrap();
-        assert!(Command::new("git").arg("config").arg("core.hooksPath").arg(&hooks).current_dir(&dir).status().unwrap().success());
+        assert!(
+            Command::new("git")
+                .arg("config")
+                .arg("core.hooksPath")
+                .arg(&hooks)
+                .current_dir(&dir)
+                .status()
+                .unwrap()
+                .success()
+        );
         let hook = hooks.join("pre-push");
         fs::write(&hook, "#!/bin/sh\necho mine\n").unwrap();
         install(&dir, Some("ws".into()), false).unwrap();

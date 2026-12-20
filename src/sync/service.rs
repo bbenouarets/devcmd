@@ -33,15 +33,28 @@ fn exe() -> Result<PathBuf> {
 }
 
 fn run(cmd: &str, args: &[&str]) -> Result<()> {
-    let out = Command::new(cmd).args(args).stdin(Stdio::null()).output().with_context(|| format!("running {cmd}"))?;
+    let out = Command::new(cmd)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| format!("running {cmd}"))?;
     if !out.status.success() {
-        bail!("`{cmd} {}` failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "`{cmd} {}` failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     Ok(())
 }
 
 fn quiet(cmd: &str, args: &[&str]) {
-    let _ = Command::new(cmd).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let _ = Command::new(cmd)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 fn launch_agent(label: &str) -> Option<PathBuf> {
@@ -57,7 +70,10 @@ pub fn installed() -> bool {
     if cfg!(target_os = "macos") {
         launch_agent(LABEL).is_some_and(|p| p.exists())
     } else if cfg!(windows) {
-        Command::new("schtasks").args(["/Query", "/TN", TASK]).output().is_ok_and(|o| o.status.success())
+        Command::new("schtasks")
+            .args(["/Query", "/TN", TASK])
+            .output()
+            .is_ok_and(|o| o.status.success())
     } else {
         systemd_unit(UNIT).is_some_and(|p| p.exists())
     }
@@ -70,12 +86,20 @@ pub fn ensure() {
     if std::env::var_os("DEVCMD_NO_SERVICE").is_some_and(|v| !v.is_empty() && v != "0") {
         return;
     }
-    if !crate::config::Config::load().map(|c| c.service.auto).unwrap_or(true) || installed() {
+    if !crate::config::Config::load()
+        .map(|c| c.service.auto)
+        .unwrap_or(true)
+        || installed()
+    {
         return;
     }
     match install_quiet() {
-        Ok(()) => eprintln!("\x1b[32m✓\x1b[0m devcmd now runs in the background (git server + sync). Stop it with `devcmd service uninstall`."),
-        Err(e) => eprintln!("\x1b[33m!\x1b[0m Could not set up the background service ({e:#}).\n  Run it manually with `devcmd service run`, or disable this check: [service] auto = false"),
+        Ok(()) => eprintln!(
+            "\x1b[32m✓\x1b[0m devcmd now runs in the background (git server + sync). Stop it with `devcmd service uninstall`."
+        ),
+        Err(e) => eprintln!(
+            "\x1b[33m!\x1b[0m Could not set up the background service ({e:#}).\n  Run it manually with `devcmd service run`, or disable this check: [service] auto = false"
+        ),
     }
 }
 
@@ -136,11 +160,23 @@ fn install_quiet() -> Result<()> {
     if cfg!(windows) {
         quiet("schtasks", &["/Delete", "/F", "/TN", OLD_TASK]);
         let cmdline = format!("\"{}\" {}", exe.display(), args.join(" "));
-        run("schtasks", &["/Create", "/F", "/SC", "ONLOGON", "/RL", "LIMITED", "/TN", TASK, "/TR", &cmdline])?;
+        run(
+            "schtasks",
+            &[
+                "/Create", "/F", "/SC", "ONLOGON", "/RL", "LIMITED", "/TN", TASK, "/TR", &cmdline,
+            ],
+        )?;
         quiet("schtasks", &["/Run", "/TN", TASK]);
         return Ok(());
     }
-    if Command::new("systemctl").args(["--user", "--version"]).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| !s.success()).unwrap_or(true) {
+    if Command::new("systemctl")
+        .args(["--user", "--version"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| !s.success())
+        .unwrap_or(true)
+    {
         bail!("systemd user services are not available");
     }
     if systemd_unit(OLD_UNIT).is_some_and(|p| p.exists()) {
@@ -191,24 +227,50 @@ pub fn uninstall() -> Result<()> {
     let mut cfg = crate::config::Config::load()?;
     cfg.service.auto = false;
     cfg.save()?;
-    println!("✓ Background service removed. devcmd still works; this device is only reachable while the TUI runs.");
+    println!(
+        "✓ Background service removed. devcmd still works; this device is only reachable while the TUI runs."
+    );
     println!("  Re-enable with `devcmd service install`.");
     Ok(())
 }
 
 /// Whether this device's server answers locally (the service, or `devcmd service run`).
 pub fn running() -> bool {
-    let port = crate::config::Config::load().map(|c| c.server.port).unwrap_or(9420);
-    std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), std::time::Duration::from_millis(300)).is_ok()
+    let port = crate::config::Config::load()
+        .map(|c| c.server.port)
+        .unwrap_or(9420);
+    std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        std::time::Duration::from_millis(300),
+    )
+    .is_ok()
 }
 
 /// Prints whether the service and the server are up.
 pub fn status() -> Result<()> {
     let cfg = crate::config::Config::load()?;
-    let up = std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], cfg.server.port)), std::time::Duration::from_millis(300)).is_ok();
+    let up = std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], cfg.server.port)),
+        std::time::Duration::from_millis(300),
+    )
+    .is_ok();
     println!("device    {}", cfg.device_name());
-    println!("service   {}", if installed() { "installed" } else { "not installed (devcmd service install)" });
-    println!("server    {}", if up { format!("running on port {}", cfg.server.port) } else { "not running".into() });
+    println!(
+        "service   {}",
+        if installed() {
+            "installed"
+        } else {
+            "not installed (devcmd service install)"
+        }
+    );
+    println!(
+        "server    {}",
+        if up {
+            format!("running on port {}", cfg.server.port)
+        } else {
+            "not running".into()
+        }
+    );
     println!("devices   {} paired", cfg.peers.len());
     println!("vaults    {}", cfg.vaults.len());
     Ok(())

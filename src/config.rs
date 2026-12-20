@@ -138,7 +138,10 @@ pub fn remaining(secs: u64) -> String {
 }
 
 pub fn unix_now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -202,7 +205,13 @@ pub struct SyncConfig {
 
 impl Default for SyncConfig {
     fn default() -> Self {
-        Self { check_secs: 5, quiet_secs: 4, fetch_secs: 30, notify: true, device: None }
+        Self {
+            check_secs: 5,
+            quiet_secs: 4,
+            fetch_secs: 30,
+            notify: true,
+            device: None,
+        }
     }
 }
 
@@ -276,7 +285,9 @@ impl BuildConfig {
             return true;
         }
         let name = key.rsplit_once('-').map(|(n, _)| n).unwrap_or(key);
-        self.projects.iter().any(|p| crate::util::slug(p).eq_ignore_ascii_case(name))
+        self.projects
+            .iter()
+            .any(|p| crate::util::slug(p).eq_ignore_ascii_case(name))
     }
 }
 
@@ -455,7 +466,11 @@ pub struct T3Proxy {
 
 impl Default for T3Proxy {
     fn default() -> Self {
-        T3Proxy { port: crate::t3proxy::DEFAULT_PORT, upstream: None, names: vec![] }
+        T3Proxy {
+            port: crate::t3proxy::DEFAULT_PORT,
+            upstream: None,
+            names: vec![],
+        }
     }
 }
 
@@ -548,7 +563,11 @@ pub struct FilesConfig {
 
 impl Default for FilesConfig {
     fn default() -> Self {
-        Self { accept: true, devices: Vec::new(), dir: None }
+        Self {
+            accept: true,
+            devices: Vec::new(),
+            dir: None,
+        }
     }
 }
 
@@ -597,7 +616,19 @@ pub enum ShareKind {
 }
 
 impl ShareKind {
-    pub const ALL: [ShareKind; 11] = [ShareKind::Builds, ShareKind::Docker, ShareKind::Ports, ShareKind::Shell, ShareKind::Files, ShareKind::Clipboard, ShareKind::Logs, ShareKind::Browse, ShareKind::Env, ShareKind::Dotfiles, ShareKind::T3];
+    pub const ALL: [ShareKind; 11] = [
+        ShareKind::Builds,
+        ShareKind::Docker,
+        ShareKind::Ports,
+        ShareKind::Shell,
+        ShareKind::Files,
+        ShareKind::Clipboard,
+        ShareKind::Logs,
+        ShareKind::Browse,
+        ShareKind::Env,
+        ShareKind::Dotfiles,
+        ShareKind::T3,
+    ];
 
     pub fn from_name(s: &str) -> Option<ShareKind> {
         Self::ALL.into_iter().find(|k| k.name() == s)
@@ -662,7 +693,14 @@ pub struct Peer {
 
 impl Default for ServerConfig {
     fn default() -> Self {
-        Self { root: None, port: DEFAULT_PORT, token: None, name: None, serve: true, mirror_wip: true }
+        Self {
+            root: None,
+            port: DEFAULT_PORT,
+            token: None,
+            name: None,
+            serve: true,
+            mirror_wip: true,
+        }
     }
 }
 
@@ -748,10 +786,14 @@ impl Config {
 
     /// Ends the timed shares whose time ran out; the ones that ended.
     pub fn expire_shares(&mut self, now: u64) -> Vec<TimedShare> {
-        let (gone, keep): (Vec<TimedShare>, Vec<TimedShare>) = std::mem::take(&mut self.timed).into_iter().partition(|t| t.until <= now);
+        let (gone, keep): (Vec<TimedShare>, Vec<TimedShare>) = std::mem::take(&mut self.timed)
+            .into_iter()
+            .partition(|t| t.until <= now);
         self.timed = keep;
         for t in &gone {
-            let Some(k) = ShareKind::from_name(&t.what) else { continue };
+            let Some(k) = ShareKind::from_name(&t.what) else {
+                continue;
+            };
             if t.peer.is_empty() {
                 let (accept, devices) = self.share_rule(k);
                 match &t.before {
@@ -786,7 +828,9 @@ impl Config {
     /// The config file at `path` as it is (missing: defaults).
     pub fn load_raw_at(path: &std::path::Path) -> Result<Self> {
         match fs::read_to_string(path) {
-            Ok(text) => toml::from_str(&text).with_context(|| format!("invalid config {}", path.display())),
+            Ok(text) => {
+                toml::from_str(&text).with_context(|| format!("invalid config {}", path.display()))
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
         }
@@ -865,7 +909,9 @@ impl Config {
 
     /// Paired device by name, slug or id (case-insensitive).
     pub fn peer(&self, spec: &str) -> Option<&Peer> {
-        self.peers.iter().find(|p| p.id == spec || p.slug.eq_ignore_ascii_case(spec) || p.name.eq_ignore_ascii_case(spec))
+        self.peers.iter().find(|p| {
+            p.id == spec || p.slug.eq_ignore_ascii_case(spec) || p.name.eq_ignore_ascii_case(spec)
+        })
     }
 
     /// Base URL of our own server as used by this machine itself.
@@ -925,12 +971,27 @@ mod tests {
         let mut c = cfg_with(&["a", "b"]);
         // Shell for a only, until t=100; Docker for all until t=200 (was off).
         c.set_share(ShareKind::Shell, true, &["a".to_string()]);
-        c.timed.push(TimedShare { what: "shell".into(), peer: "a".into(), until: 100, before: None });
+        c.timed.push(TimedShare {
+            what: "shell".into(),
+            peer: "a".into(),
+            until: 100,
+            before: None,
+        });
         c.set_share(ShareKind::Docker, true, &[]);
-        c.timed.push(TimedShare { what: "docker".into(), peer: String::new(), until: 200, before: None });
+        c.timed.push(TimedShare {
+            what: "docker".into(),
+            peer: String::new(),
+            until: 200,
+            before: None,
+        });
         // Ports for all until t=100, before only for b.
         c.set_share(ShareKind::Ports, true, &[]);
-        c.timed.push(TimedShare { what: "ports".into(), peer: String::new(), until: 100, before: Some(vec!["b".into()]) });
+        c.timed.push(TimedShare {
+            what: "ports".into(),
+            peer: String::new(),
+            until: 100,
+            before: Some(vec!["b".into()]),
+        });
         assert!(c.expire_shares(50).is_empty());
         assert!(c.allows(ShareKind::Shell, "a"));
         let gone = c.expire_shares(150);
@@ -943,7 +1004,12 @@ mod tests {
         assert!(!c.allows(ShareKind::Docker, "b"));
         assert!(c.timed.is_empty());
         // Survives a TOML round trip.
-        c.timed.push(TimedShare { what: "logs".into(), peer: "b".into(), until: 9, before: None });
+        c.timed.push(TimedShare {
+            what: "logs".into(),
+            peer: "b".into(),
+            until: 9,
+            before: None,
+        });
         let back: Config = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
         assert_eq!(back.timed, c.timed);
     }
@@ -951,7 +1017,10 @@ mod tests {
     fn cfg_with(peers: &[&str]) -> Config {
         let mut c = Config::default();
         for id in peers {
-            c.peers.push(Peer { id: id.to_string(), ..Default::default() });
+            c.peers.push(Peer {
+                id: id.to_string(),
+                ..Default::default()
+            });
         }
         c
     }
@@ -971,7 +1040,11 @@ mod tests {
         c.set_share(ShareKind::Docker, true, &[]);
         assert!(c.allows(ShareKind::Docker, "c"));
         c.set_share(ShareKind::Docker, false, &["b".into()]);
-        assert!(c.allows(ShareKind::Docker, "a") && !c.allows(ShareKind::Docker, "b") && c.allows(ShareKind::Docker, "c"));
+        assert!(
+            c.allows(ShareKind::Docker, "a")
+                && !c.allows(ShareKind::Docker, "b")
+                && c.allows(ShareKind::Docker, "c")
+        );
         c.set_share(ShareKind::Docker, false, &["a".into(), "c".into()]);
         assert!(!c.share(ShareKind::Docker).0, "nobody left: off");
 

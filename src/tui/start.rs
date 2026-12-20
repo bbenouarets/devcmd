@@ -75,13 +75,23 @@ pub struct StartState {
 
 /// `<state dir>/devcmd/recent-repos` (`$XDG_STATE_HOME`, else the data dir).
 pub fn recent_file() -> Option<PathBuf> {
-    Some(dirs::state_dir().or_else(dirs::data_dir)?.join("devcmd").join("recent-repos"))
+    Some(
+        dirs::state_dir()
+            .or_else(dirs::data_dir)?
+            .join("devcmd")
+            .join("recent-repos"),
+    )
 }
 
 /// Reads the list (one path per line; missing ones are left out).
 pub fn load_recent(file: &Path) -> Vec<PathBuf> {
     let mut list = Vec::new();
-    for p in std::fs::read_to_string(file).unwrap_or_default().lines().map(PathBuf::from).filter(|p| p.join(".git").exists()) {
+    for p in std::fs::read_to_string(file)
+        .unwrap_or_default()
+        .lines()
+        .map(PathBuf::from)
+        .filter(|p| p.join(".git").exists())
+    {
         let p = resolved(&p);
         if !list.contains(&p) && list.len() < RECENT {
             list.push(p);
@@ -111,12 +121,21 @@ const DEFAULTS: [(&str, &str, &str, &str, &str); 8] = [
     ("d", "\u{f108}", "⌂", "Devices", "tool.open:devices"),
     ("t", "\u{f0e7}", "✦", "T3 Code", "tool.open:t3"),
     ("p", "\u{f1e6}", "⧉", "Plugins", "tool.open:plugins"),
-    ("c", "\u{f013}", "⚙", "Configuration (init.lua)", "start.config"),
+    (
+        "c",
+        "\u{f013}",
+        "⚙",
+        "Configuration (init.lua)",
+        "start.config",
+    ),
     ("q", "\u{f011}", "×", "Quit", "quit"),
 ];
 
 fn char_key(k: &str) -> Key {
-    Key::new(KeyCode::Char(k.chars().next().unwrap_or(' ')), KeyModifiers::NONE)
+    Key::new(
+        KeyCode::Char(k.chars().next().unwrap_or(' ')),
+        KeyModifiers::NONE,
+    )
 }
 
 /// The buttons shown: init.lua's or the defaults; tools that are not
@@ -125,7 +144,12 @@ pub fn buttons(app: &App) -> Vec<Button> {
     let list = app.start.custom.buttons.clone().unwrap_or_else(|| {
         DEFAULTS
             .iter()
-            .map(|(k, nerd, uni, desc, action)| Button { key: char_key(k), icon: th::icon(nerd, uni, "").to_string(), desc: desc.to_string(), act: Act::Action(action.to_string()) })
+            .map(|(k, nerd, uni, desc, action)| Button {
+                key: char_key(k),
+                icon: th::icon(nerd, uni, "").to_string(),
+                desc: desc.to_string(),
+                act: Act::Action(action.to_string()),
+            })
             .collect()
     });
     list.into_iter().filter(|b| !matches!(&b.act, Act::Action(a) if a.strip_prefix("tool.open:").is_some_and(|id| crate::tui::tools::find(id).is_none()))).collect()
@@ -140,7 +164,10 @@ pub enum Row {
 
 fn rows(app: &App) -> Vec<Row> {
     let n = buttons(app).len();
-    (0..n).map(Row::Button).chain((0..app.start.recent.len().min(9)).map(Row::Repo)).collect()
+    (0..n)
+        .map(Row::Button)
+        .chain((0..app.start.recent.len().min(9)).map(Row::Repo))
+        .collect()
 }
 
 impl App {
@@ -159,7 +186,9 @@ impl App {
             self.set_tab(Tab::Start);
             // Inside a repository ⏎ opens Git.
             if self.repo.is_some()
-                && let Some(i) = buttons(self).iter().position(|b| matches!(&b.act, Act::Action(a) if a == "tool.open:git"))
+                && let Some(i) = buttons(self)
+                    .iter()
+                    .position(|b| matches!(&b.act, Act::Action(a) if a == "tool.open:git"))
             {
                 self.start.pane.select(i);
             }
@@ -170,8 +199,14 @@ impl App {
     pub fn remember_repo(&mut self, path: &Path) {
         push_recent(&mut self.start.recent, path);
         if let Some(f) = &self.start.recent_file {
-            let text: String = self.start.recent.iter().map(|p| format!("{}\n", p.display())).collect();
-            let _ = std::fs::create_dir_all(f.parent().unwrap_or(Path::new("."))).and_then(|_| std::fs::write(f, text));
+            let text: String = self
+                .start
+                .recent
+                .iter()
+                .map(|p| format!("{}\n", p.display()))
+                .collect();
+            let _ = std::fs::create_dir_all(f.parent().unwrap_or(Path::new(".")))
+                .and_then(|_| std::fs::write(f, text));
         }
     }
 
@@ -198,7 +233,9 @@ impl App {
     }
 
     fn start_open_repo(&mut self, i: usize) {
-        let Some(p) = self.start.recent.get(i).cloned() else { return };
+        let Some(p) = self.start.recent.get(i).cloned() else {
+            return;
+        };
         if !p.join(".git").exists() {
             return self.toast(Level::Error, format!("{} is gone", p.display()));
         }
@@ -207,11 +244,27 @@ impl App {
 
     /// `r`: pick one of the recent repositories.
     fn start_recent(&mut self) {
-        let items: Vec<PickItem> = self.start.recent.iter().enumerate().map(|(i, p)| PickItem::new(short_path(p), p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), i.to_string())).collect();
+        let items: Vec<PickItem> = self
+            .start
+            .recent
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                PickItem::new(
+                    short_path(p),
+                    p.file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                    i.to_string(),
+                )
+            })
+            .collect();
         if items.is_empty() {
             return self.toast(Level::Info, "No recent repositories yet – f finds one");
         }
-        self.ask_pick("Recent repositories", items, |app, v| app.start_open_repo(v.parse().unwrap_or(0)));
+        self.ask_pick("Recent repositories", items, |app, v| {
+            app.start_open_repo(v.parse().unwrap_or(0))
+        });
     }
 
     /// `c`: init.lua in the built-in editor (created from the starter first).
@@ -221,23 +274,36 @@ impl App {
         if path.exists() {
             return self.edit_file(path);
         }
-        self.ask_yes("Create init.lua", &format!("{} does not exist yet. Create it from the commented starter?", path.display()), false, move |app| {
-            match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, lua::starter())) {
+        self.ask_yes(
+            "Create init.lua",
+            &format!(
+                "{} does not exist yet. Create it from the commented starter?",
+                path.display()
+            ),
+            false,
+            move |app| match std::fs::create_dir_all(&dir)
+                .and_then(|_| std::fs::write(&path, lua::starter()))
+            {
                 Ok(()) => app.edit_file(path),
                 Err(e) => app.toast(Level::Error, format!("{}: {e}", path.display())),
-            }
-        });
+            },
+        );
     }
 
     /// The footer function of init.lua, called when the screen opens.
     fn start_footer(&mut self) {
-        let Some(Footer::Lua(f)) = self.start.custom.footer.clone() else { return };
+        let Some(Footer::Lua(f)) = self.start.custom.footer.clone() else {
+            return;
+        };
         let Some(rt) = &self.lua else { return };
         rt.sh.borrow_mut().ctx = self.lua_snapshot();
         let res = rt.call(&f, ());
         self.start.footer = match res {
             Ok(mlua::Value::String(s)) => s.to_string_lossy().lines().map(str::to_string).collect(),
-            Ok(mlua::Value::Table(t)) => t.sequence_values::<String>().filter_map(Result::ok).collect(),
+            Ok(mlua::Value::Table(t)) => t
+                .sequence_values::<String>()
+                .filter_map(Result::ok)
+                .collect(),
             Ok(_) => Vec::new(),
             Err(e) => vec![format!("footer: {e}")],
         };
@@ -256,7 +322,10 @@ fn short_path(p: &Path) -> String {
 
 /// Button keys and `1`–`9` (recent repositories); true if used.
 pub fn capture(app: &mut App, key: KeyEvent) -> bool {
-    if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+    if key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    {
         return false;
     }
     let k = Key::of(key);
@@ -289,7 +358,10 @@ pub fn hints(app: &App) -> Vec<Hint> {
     let mut h = vec![hint("⏎", "open", KeyCode::Enter)];
     for b in buttons(app).iter().take(6) {
         // Hints need static text: the default buttons only.
-        if let Some(d) = DEFAULTS.iter().find(|d| char_key(d.0) == b.key && d.3 == b.desc) {
+        if let Some(d) = DEFAULTS
+            .iter()
+            .find(|d| char_key(d.0) == b.key && d.3 == b.desc)
+        {
             h.push(hint(d.0, d.3, b.key.code));
         }
     }
@@ -317,9 +389,18 @@ pub fn click(app: &mut App, i: usize, double: bool) {
 /// The logo: Unicode box letters, or ASCII.
 fn logo() -> Vec<&'static str> {
     if th::look().icons == th::Icons::Ascii {
-        vec![r"     _                       _ ", r"  __| |_____ __ __ _ __  __| |", r" / _` / -_) V / _| '  \/ _` |", r" \__,_\___|\_/\__|_|_|_\__,_|"]
+        vec![
+            r"     _                       _ ",
+            r"  __| |_____ __ __ _ __  __| |",
+            r" / _` / -_) V / _| '  \/ _` |",
+            r" \__,_\___|\_/\__|_|_|_\__,_|",
+        ]
     } else {
-        vec!["╔╦╗╔═╗╦  ╦╔═╗╔╦╗╔╦╗", " ║║║╣ ╚╗╔╝║  ║║║ ║║", "═╩╝╚═╝ ╚╝ ╚═╝╩ ╩═╩╝"]
+        vec![
+            "╔╦╗╔═╗╦  ╦╔═╗╔╦╗╔╦╗",
+            " ║║║╣ ╚╗╔╝║  ║║║ ║║",
+            "═╩╝╚═╝ ╚╝ ╚═╝╩ ╩═╩╝",
+        ]
     }
 }
 
@@ -327,7 +408,18 @@ fn logo() -> Vec<&'static str> {
 fn gradient(line: &str, width: usize) -> Line<'static> {
     let colors: [Color; 3] = [ACCENT, MAUVE, TEAL];
     let n = width.max(1);
-    let spans: Vec<Span> = line.chars().enumerate().map(|(i, c)| Span::styled(c.to_string(), Style::new().fg(colors[(i * colors.len() / n).min(colors.len() - 1)]).add_modifier(Modifier::BOLD))).collect();
+    let spans: Vec<Span> = line
+        .chars()
+        .enumerate()
+        .map(|(i, c)| {
+            Span::styled(
+                c.to_string(),
+                Style::new()
+                    .fg(colors[(i * colors.len() / n).min(colors.len() - 1)])
+                    .add_modifier(Modifier::BOLD),
+            )
+        })
+        .collect();
     Line::from(spans)
 }
 
@@ -341,7 +433,12 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
     let mut lines: Vec<(Line<'static>, Option<usize>)> = Vec::new();
 
     // Header, centred as a block.
-    let header: Vec<String> = app.start.custom.header.clone().unwrap_or_else(|| logo().into_iter().map(String::from).collect());
+    let header: Vec<String> = app
+        .start
+        .custom
+        .header
+        .clone()
+        .unwrap_or_else(|| logo().into_iter().map(String::from).collect());
     let hw = header.iter().map(|l| l.chars().count()).max().unwrap_or(0);
     for l in &header {
         let padded = format!("{l:<hw$}");
@@ -349,8 +446,15 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
     }
     lines.push((Line::raw(""), None));
     let context = match &app.repo {
-        Some(r) => Line::from(vec![Span::styled("in ", th::subtle()), Span::styled(short_path(r), th::bold(th::TEXT)), Span::styled(format!("  {}", app.status.branch), Style::new().fg(GREEN))]),
-        None => Line::styled(format!("{} – not a git repository", short_path(&app.cwd)), th::subtle()),
+        Some(r) => Line::from(vec![
+            Span::styled("in ", th::subtle()),
+            Span::styled(short_path(r), th::bold(th::TEXT)),
+            Span::styled(format!("  {}", app.status.branch), Style::new().fg(GREEN)),
+        ]),
+        None => Line::styled(
+            format!("{} – not a git repository", short_path(&app.cwd)),
+            th::subtle(),
+        ),
     };
     lines.push((context.alignment(Alignment::Center), None));
     lines.push((Line::raw(""), None));
@@ -358,10 +462,25 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
     // Buttons: icon, text, key at the right (dashboard-nvim style).
     let inner = width.saturating_sub(4) as usize;
     let row_line = |icon: &str, text: &str, key: &str, selected: bool| {
-        let left = if icon.is_empty() { format!("  {text}") } else { format!("  {icon}  {text}") };
+        let left = if icon.is_empty() {
+            format!("  {text}")
+        } else {
+            format!("  {icon}  {text}")
+        };
         let pad = inner.saturating_sub(Span::raw(left.as_str()).width() + key.chars().count());
-        let base = if selected { th::selected() } else { Style::new() };
-        Line::from(vec![Span::styled(left, base.fg(th::TEXT)), Span::styled(" ".repeat(pad), base), Span::styled(format!("{key}  "), base.fg(ACCENT).add_modifier(Modifier::BOLD))])
+        let base = if selected {
+            th::selected()
+        } else {
+            Style::new()
+        };
+        Line::from(vec![
+            Span::styled(left, base.fg(th::TEXT)),
+            Span::styled(" ".repeat(pad), base),
+            Span::styled(
+                format!("{key}  "),
+                base.fg(ACCENT).add_modifier(Modifier::BOLD),
+            ),
+        ])
     };
     for (i, b) in btns.iter().enumerate() {
         let k = keymap::pretty(b.key);
@@ -387,25 +506,47 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
     lines.push((Line::raw(""), None));
     let paired: Vec<&ServerEntry> = app.servers.iter().filter(|s| s.paired()).collect();
     let online = paired.iter().filter(|s| s.online).count();
-    let serving = if app.server_running() { "serving" } else { "not serving" };
-    let devices = if paired.is_empty() {
-        format!("{} no paired devices yet · d → p pairs one · {serving}", th::icon("\u{f108}", "⌂", ""))
+    let serving = if app.server_running() {
+        "serving"
     } else {
-        format!("{} {} paired · {online} online · {serving}", th::icon("\u{f108}", "⌂", ""), paired.len())
+        "not serving"
     };
-    lines.push((Line::styled(devices.trim().to_string(), Style::new().fg(OVERLAY)).alignment(Alignment::Center), None));
+    let devices = if paired.is_empty() {
+        format!(
+            "{} no paired devices yet · d → p pairs one · {serving}",
+            th::icon("\u{f108}", "⌂", "")
+        )
+    } else {
+        format!(
+            "{} {} paired · {online} online · {serving}",
+            th::icon("\u{f108}", "⌂", ""),
+            paired.len()
+        )
+    };
+    lines.push((
+        Line::styled(devices.trim().to_string(), Style::new().fg(OVERLAY))
+            .alignment(Alignment::Center),
+        None,
+    ));
     let mut foot = format!("devcmd v{}", env!("CARGO_PKG_VERSION"));
     if let Some(d) = app.start.startup {
         foot.push_str(&format!(" · started in {} ms", d.as_millis()));
     }
-    lines.push((Line::styled(foot, th::subtle()).alignment(Alignment::Center), None));
+    lines.push((
+        Line::styled(foot, th::subtle()).alignment(Alignment::Center),
+        None,
+    ));
     let custom = match &app.start.custom.footer {
         Some(Footer::Lines(l)) => l.clone(),
         Some(Footer::Lua(_)) => app.start.footer.clone(),
         None => Vec::new(),
     };
     for l in custom {
-        lines.push((Line::styled(l, Style::new().fg(MAUVE).add_modifier(Modifier::ITALIC)).alignment(Alignment::Center), None));
+        lines.push((
+            Line::styled(l, Style::new().fg(MAUVE).add_modifier(Modifier::ITALIC))
+                .alignment(Alignment::Center),
+            None,
+        ));
     }
 
     let top = area.y + area.height.saturating_sub(lines.len() as u16) / 2;

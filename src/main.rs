@@ -9,53 +9,53 @@ mod clean;
 mod config;
 mod dashboard;
 mod debug;
+mod devcontainer;
 mod devserver;
 mod devsession;
-mod procguard;
-mod devcontainer;
 mod discovery;
-mod dotfiles;
-mod dockerx;
 mod dockerm;
+mod dockerx;
+mod dotfiles;
 mod envsync;
 mod expose;
 mod git;
 mod gocache;
-mod latency;
-mod logs;
 mod handoff;
 mod health;
 mod hooks;
+mod latency;
+mod logs;
 mod mcp;
 mod mirror;
 mod notify;
 mod peers;
 mod plugins;
+mod ports;
+mod presets;
+mod procguard;
 mod profile;
 mod release;
-mod ports;
 mod schedule;
 mod security;
 mod server;
 mod session;
 mod skills;
+mod space;
+mod stash;
 mod sync;
 mod sysinfo;
 mod t3;
 mod t3client;
-mod t3link;
 mod t3doctor;
+mod t3link;
 mod t3proxy;
 mod testsplit;
 mod tls;
-mod presets;
-mod space;
-mod stash;
 mod top;
-mod up;
 mod transfer;
 mod tui;
 mod tunnel;
+mod up;
 mod update;
 mod util;
 
@@ -138,7 +138,10 @@ enum Cmd {
         server: Option<String>,
     },
     /// Clone a repository: `devcmd clone <device>/<repo> [dir]`
-    Clone { source: String, dir: Option<PathBuf> },
+    Clone {
+        source: String,
+        dir: Option<PathBuf>,
+    },
     /// List repositories of a device (default: this device)
     Repos { device: Option<String> },
     /// Build the project here on a paired device (Go, Rust, C#); the
@@ -322,6 +325,9 @@ enum Cmd {
         /// Refresh every 2 seconds
         #[arg(short, long)]
         watch: bool,
+        /// %CPU as the share of the whole device (like a task manager) instead of per core
+        #[arg(short, long)]
+        machine: bool,
     },
     /// JSON for front ends such as the macOS app: state, overview, containers,
     /// ports, log-sources [device], repos [device], clean [path], project [path],
@@ -1223,7 +1229,10 @@ enum PluginsCmd {
 #[derive(Subcommand)]
 enum MirrorCmd {
     /// Mirror all repositories of a device, or one: devcmd mirror add <device> [repo]
-    Add { device: String, repo: Option<String> },
+    Add {
+        device: String,
+        repo: Option<String>,
+    },
     /// Stop mirroring (the copy stays unless --delete)
     Remove {
         device: String,
@@ -1464,17 +1473,35 @@ fn real_main() -> Result<()> {
     let cli = Cli::parse();
     // Every installation is server and client: make sure the service runs.
     // Not for the macOS app's queries: app and service run independently.
-    if !matches!(cli.command, Some(Cmd::Service(_) | Cmd::Credential { .. } | Cmd::Serve { .. } | Cmd::Mcp | Cmd::App { .. } | Cmd::Plugins { .. }) | Some(Cmd::Vault(VaultCmd::Daemon { .. } | VaultCmd::Uninstall)) | Some(Cmd::Cache { cmd: Some(CacheCmd::Goprog) })) {
+    if !matches!(
+        cli.command,
+        Some(
+            Cmd::Service(_)
+                | Cmd::Credential { .. }
+                | Cmd::Serve { .. }
+                | Cmd::Mcp
+                | Cmd::App { .. }
+                | Cmd::Plugins { .. }
+        ) | Some(Cmd::Vault(VaultCmd::Daemon { .. } | VaultCmd::Uninstall))
+            | Some(Cmd::Cache {
+                cmd: Some(CacheCmd::Goprog)
+            })
+    ) {
         sync::service::ensure();
     }
     match cli.command {
         None => tui::run(std::env::current_dir()?, false),
         Some(Cmd::Tui { init: true, .. }) => {
             let path = tui::write_starter()?;
-            println!("\x1b[32m✓\x1b[0m Wrote {} – edit it, then :reload in the TUI (docs/lua.md).", path.display());
+            println!(
+                "\x1b[32m✓\x1b[0m Wrote {} – edit it, then :reload in the TUI (docs/lua.md).",
+                path.display()
+            );
             Ok(())
         }
-        Some(Cmd::Tui { path, clean, .. }) => tui::run(path.map_or_else(std::env::current_dir, Ok)?, clean),
+        Some(Cmd::Tui { path, clean, .. }) => {
+            tui::run(path.map_or_else(std::env::current_dir, Ok)?, clean)
+        }
         Some(Cmd::Plugins { cmd }) => {
             use plugins::Op;
             let (op, name, yes) = match cmd {
@@ -1487,13 +1514,32 @@ fn real_main() -> Result<()> {
                 Some(PluginsCmd::Check { name }) => (Some(Op::Check), name, false),
             };
             let (specs, warnings) = tui::plugin_specs();
-            plugins::cli(op, name.as_deref(), yes, &specs, &warnings, &tui::config_dir())
+            plugins::cli(
+                op,
+                name.as_deref(),
+                yes,
+                &specs,
+                &warnings,
+                &tui::config_dir(),
+            )
         }
-        Some(Cmd::Pair { code: Some(code), host }) => {
-            println!("Looking for the device showing {}…", peers::format_code(&peers::normalize_code(&code)));
+        Some(Cmd::Pair {
+            code: Some(code),
+            host,
+        }) => {
+            println!(
+                "Looking for the device showing {}…",
+                peers::format_code(&peers::normalize_code(&code))
+            );
             let p = peers::join(&code, host.as_deref())?;
-            println!("\x1b[32m✓\x1b[0m Paired with \x1b[1m{}\x1b[0m ({}). The link stays, also when its address changes.", p.name, p.addr);
-            println!("  Clone from it:  devcmd clone {}/<repo>     Its repositories:  devcmd repos {}", p.slug, p.slug);
+            println!(
+                "\x1b[32m✓\x1b[0m Paired with \x1b[1m{}\x1b[0m ({}). The link stays, also when its address changes.",
+                p.name, p.addr
+            );
+            println!(
+                "  Clone from it:  devcmd clone {}/<repo>     Its repositories:  devcmd repos {}",
+                p.slug, p.slug
+            );
             Ok(())
         }
         Some(Cmd::Pair { code: None, .. }) => pair_wait(),
@@ -1505,9 +1551,15 @@ fn real_main() -> Result<()> {
             println!("✓ {} is no longer paired.", p.name);
             Ok(())
         }
-        Some(Cmd::Serve { port, bind, root, name, no_auth, read_only, no_mdns }) => {
-            serve(port, bind, root, name, no_auth, read_only, no_mdns)
-        }
+        Some(Cmd::Serve {
+            port,
+            bind,
+            root,
+            name,
+            no_auth,
+            read_only,
+            no_mdns,
+        }) => serve(port, bind, root, name, no_auth, read_only, no_mdns),
         Some(Cmd::Discover { timeout }) => {
             let found = discovery::discover(Duration::from_secs_f64(timeout))?;
             if found.is_empty() {
@@ -1524,9 +1576,19 @@ fn real_main() -> Result<()> {
             let hp = util::host_port(&url).ok_or_else(|| anyhow!("invalid server {server}"))?;
             let info = server::fetch_info(&tls::Endpoint::plain(hp.clone(), Some(token.clone())))?;
             let mut cfg = Config::load()?;
-            cfg.servers.insert(hp.clone(), KnownServer { token, name: Some(info.name.clone()) });
+            cfg.servers.insert(
+                hp.clone(),
+                KnownServer {
+                    token,
+                    name: Some(info.name.clone()),
+                },
+            );
             cfg.save()?;
-            println!("✓ Logged in to {} ({hp}) – {} repositories", info.name, info.repos.len());
+            println!(
+                "✓ Logged in to {} ({hp}) – {} repositories",
+                info.name,
+                info.repos.len()
+            );
             Ok(())
         }
         Some(Cmd::Token { regenerate }) => {
@@ -1538,7 +1600,12 @@ fn real_main() -> Result<()> {
             println!("{token}");
             Ok(())
         }
-        Some(Cmd::Share { to, remote, name, server }) => {
+        Some(Cmd::Share {
+            to,
+            remote,
+            name,
+            server,
+        }) => {
             let _srv = local_server(&mut Config::load()?, None, false)?;
             share(to, server, &remote, name)
         }
@@ -1558,26 +1625,75 @@ fn real_main() -> Result<()> {
                 devsession::attach(&s.id, true).map(|_| ())
             }
         },
-        Some(Cmd::Dev { cmd: None, on, ports, command, detach, here, mem_limit, turbopack }) => {
-            let code = devserver::run(devserver::Opts { on, ports, args: command, detach, here, mem_limit, turbopack })?;
+        Some(Cmd::Dev {
+            cmd: None,
+            on,
+            ports,
+            command,
+            detach,
+            here,
+            mem_limit,
+            turbopack,
+        }) => {
+            let code = devserver::run(devserver::Opts {
+                on,
+                ports,
+                args: command,
+                detach,
+                here,
+                mem_limit,
+                turbopack,
+            })?;
             if code != 0 {
                 std::process::exit(code.clamp(1, 255));
             }
             Ok(())
         }
-        Some(Cmd::Remote { on, command }) => {
-            remote_build(build::Action::Exec, BuildArgs { on, release: false, lang: None, watch: false, split: false, args: command })
-        }
+        Some(Cmd::Remote { on, command }) => remote_build(
+            build::Action::Exec,
+            BuildArgs {
+                on,
+                release: false,
+                lang: None,
+                watch: false,
+                split: false,
+                args: command,
+            },
+        ),
         Some(Cmd::Builder(cmd)) => builder(cmd),
-        Some(Cmd::Release { on, lang, out, archive, args }) => {
-            let code = release::run(release::ReleaseOpts { on, lang, out, archive, args })?;
+        Some(Cmd::Release {
+            on,
+            lang,
+            out,
+            archive,
+            args,
+        }) => {
+            let code = release::run(release::ReleaseOpts {
+                on,
+                lang,
+                out,
+                archive,
+                args,
+            })?;
             if code != 0 {
                 std::process::exit(if (1..=255).contains(&code) { code } else { 1 });
             }
             Ok(())
         }
-        Some(Cmd::Profile { on, lang, seconds, no_open, args }) => {
-            let code = profile::run(profile::ProfileOpts { on, lang, seconds, open: !no_open, args })?;
+        Some(Cmd::Profile {
+            on,
+            lang,
+            seconds,
+            no_open,
+            args,
+        }) => {
+            let code = profile::run(profile::ProfileOpts {
+                on,
+                lang,
+                seconds,
+                open: !no_open,
+                args,
+            })?;
             if code != 0 {
                 std::process::exit(if (1..=255).contains(&code) { code } else { 1 });
             }
@@ -1593,7 +1709,19 @@ fn real_main() -> Result<()> {
             },
         ),
         Some(Cmd::App { query, arg, caches }) => appjson::run(&query, arg, caches),
-        Some(Cmd::Session { to, session, lines, no_attach, kill }) => session::run(session::SessionOpts { to, session, lines, no_attach, kill }),
+        Some(Cmd::Session {
+            to,
+            session,
+            lines,
+            no_attach,
+            kill,
+        }) => session::run(session::SessionOpts {
+            to,
+            session,
+            lines,
+            no_attach,
+            kill,
+        }),
         Some(Cmd::Cache { cmd }) => match cmd.unwrap_or(CacheCmd::Status) {
             CacheCmd::Status => cache::status(),
             CacheCmd::Host { on, max } => cache::host(matches!(on, OnOff::On), max),
@@ -1603,30 +1731,99 @@ fn real_main() -> Result<()> {
             CacheCmd::Goprog => gocache::run(),
         },
         Some(Cmd::Schedule(c)) => schedule::run(match c {
-            ScheduleCmd::Add { name, every, at, dir, args } => schedule::Action::Add { name, every, at, dir, args },
+            ScheduleCmd::Add {
+                name,
+                every,
+                at,
+                dir,
+                args,
+            } => schedule::Action::Add {
+                name,
+                every,
+                at,
+                dir,
+                args,
+            },
             ScheduleCmd::List => schedule::Action::List,
             ScheduleCmd::Remove { name } => schedule::Action::Remove { name },
             ScheduleCmd::Pause { name } => schedule::Action::Pause { name, paused: true },
-            ScheduleCmd::Resume { name } => schedule::Action::Pause { name, paused: false },
+            ScheduleCmd::Resume { name } => schedule::Action::Pause {
+                name,
+                paused: false,
+            },
             ScheduleCmd::Run { name } => schedule::Action::Run { name },
             ScheduleCmd::Log { name } => schedule::Action::Log { name },
         }),
         Some(Cmd::Dashboard { watch, web }) => dashboard::run(web, watch),
-        Some(Cmd::Top { on, count, watch }) => top::run(on, count, watch),
+        Some(Cmd::Top {
+            on,
+            count,
+            watch,
+            machine,
+        }) => top::run(on, count, watch, machine),
         Some(Cmd::T3(T3Cmd::List { on })) => t3::list(on.as_deref()),
         Some(Cmd::T3(T3Cmd::Proxy { cmd })) => match cmd {
             None => t3proxy::status(),
-            Some(T3ProxyCmd::On { port, upstream, names }) => t3proxy::on(t3proxy::OnOpts { port, upstream, names }),
+            Some(T3ProxyCmd::On {
+                port,
+                upstream,
+                names,
+            }) => t3proxy::on(t3proxy::OnOpts {
+                port,
+                upstream,
+                names,
+            }),
             Some(T3ProxyCmd::Off) => t3proxy::off(),
             Some(T3ProxyCmd::Trust { device, print }) => t3proxy::trust(&device, print),
             Some(T3ProxyCmd::Ca) => t3proxy::print_ca(),
         },
-        Some(Cmd::T3(T3Cmd::Move { thread, to, project, env, no_restart, full, keep, dry_run })) => t3::move_thread(t3::MoveOpts { thread, to, project, env, no_restart, full, keep, dry_run }),
-        Some(Cmd::T3(T3Cmd::Pull { thread, from, project, env, no_restart, full, keep })) => t3::pull(t3::PullOpts { thread, from, project, env, no_restart, full, keep }),
+        Some(Cmd::T3(T3Cmd::Move {
+            thread,
+            to,
+            project,
+            env,
+            no_restart,
+            full,
+            keep,
+            dry_run,
+        })) => t3::move_thread(t3::MoveOpts {
+            thread,
+            to,
+            project,
+            env,
+            no_restart,
+            full,
+            keep,
+            dry_run,
+        }),
+        Some(Cmd::T3(T3Cmd::Pull {
+            thread,
+            from,
+            project,
+            env,
+            no_restart,
+            full,
+            keep,
+        })) => t3::pull(t3::PullOpts {
+            thread,
+            from,
+            project,
+            env,
+            no_restart,
+            full,
+            keep,
+        }),
         Some(Cmd::T3(T3Cmd::Doctor { on, all: _ })) => t3doctor::run(on.as_deref()),
         Some(Cmd::T3(T3Cmd::ArchiveWhenIdle { thread })) => t3::archive_when_idle(&thread),
-        Some(Cmd::T3(T3Cmd::Chat { thread, on })) => tui::run_t3chat(std::env::current_dir()?, thread, on.unwrap_or_default()),
-        Some(Cmd::T3(T3Cmd::Send { thread, message, wait, on })) => {
+        Some(Cmd::T3(T3Cmd::Chat { thread, on })) => {
+            tui::run_t3chat(std::env::current_dir()?, thread, on.unwrap_or_default())
+        }
+        Some(Cmd::T3(T3Cmd::Send {
+            thread,
+            message,
+            wait,
+            on,
+        })) => {
             let text = if message == "-" {
                 let mut s = String::new();
                 std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)?;
@@ -1636,17 +1833,73 @@ fn real_main() -> Result<()> {
             };
             t3client::send(on.as_deref().unwrap_or_default(), &thread, &text, wait)
         }
-        Some(Cmd::T3(T3Cmd::Link { device, access, restart })) => t3link::link(t3link::LinkOpts { device, access, restart }),
-        Some(Cmd::T3(T3Cmd::Restart { when_idle, wait, auto })) => t3::restart(when_idle, wait, auto.map(|a| a == "on")),
-        Some(Cmd::Space { on, deep, clean, dry_run, yes }) => space::run(space::Opts { on, deep, clean, yes, dry_run }),
-        Some(Cmd::Expose { port, minutes, path }) => expose::run(port, minutes, path),
+        Some(Cmd::T3(T3Cmd::Link {
+            device,
+            access,
+            restart,
+        })) => t3link::link(t3link::LinkOpts {
+            device,
+            access,
+            restart,
+        }),
+        Some(Cmd::T3(T3Cmd::Restart {
+            when_idle,
+            wait,
+            auto,
+        })) => t3::restart(when_idle, wait, auto.map(|a| a == "on")),
+        Some(Cmd::Space {
+            on,
+            deep,
+            clean,
+            dry_run,
+            yes,
+        }) => space::run(space::Opts {
+            on,
+            deep,
+            clean,
+            yes,
+            dry_run,
+        }),
+        Some(Cmd::Expose {
+            port,
+            minutes,
+            path,
+        }) => expose::run(port, minutes, path),
         Some(Cmd::Image(ImageCmd::Push { images, to })) => dockerx::image(true, images, to),
         Some(Cmd::Image(ImageCmd::Pull { images, from })) => dockerx::image(false, images, from),
-        Some(Cmd::Db(DbCmd::Dump { source, out, db })) => dockerx::db(dockerx::DbAction::Dump { from: source, out }, db),
-        Some(Cmd::Db(DbCmd::Restore { target, file, db, yes })) => dockerx::db(dockerx::DbAction::Restore { to: target, file, yes }, db),
-        Some(Cmd::Db(DbCmd::Copy { from, to, db, yes })) => dockerx::db(dockerx::DbAction::Copy { from, to, yes }, db),
-        Some(Cmd::Bench { on, lang, time, runs, args }) => {
-            let code = bench::run(bench::BenchOpts { on, lang, time, runs, args })?;
+        Some(Cmd::Db(DbCmd::Dump { source, out, db })) => {
+            dockerx::db(dockerx::DbAction::Dump { from: source, out }, db)
+        }
+        Some(Cmd::Db(DbCmd::Restore {
+            target,
+            file,
+            db,
+            yes,
+        })) => dockerx::db(
+            dockerx::DbAction::Restore {
+                to: target,
+                file,
+                yes,
+            },
+            db,
+        ),
+        Some(Cmd::Db(DbCmd::Copy { from, to, db, yes })) => {
+            dockerx::db(dockerx::DbAction::Copy { from, to, yes }, db)
+        }
+        Some(Cmd::Bench {
+            on,
+            lang,
+            time,
+            runs,
+            args,
+        }) => {
+            let code = bench::run(bench::BenchOpts {
+                on,
+                lang,
+                time,
+                runs,
+                args,
+            })?;
             if code != 0 {
                 std::process::exit(code);
             }
@@ -1654,14 +1907,38 @@ fn real_main() -> Result<()> {
         }
         Some(Cmd::Forward { on, ports, auto }) => tunnel::forward(on, ports, auto),
         Some(Cmd::Ports { on, all }) => ports::run(on, all),
-        Some(Cmd::Debug { on, lang, port, vscode, args }) => {
-            let code = debug::run(debug::Opts { on, lang, port, vscode, args })?;
+        Some(Cmd::Debug {
+            on,
+            lang,
+            port,
+            vscode,
+            args,
+        }) => {
+            let code = debug::run(debug::Opts {
+                on,
+                lang,
+                port,
+                vscode,
+                args,
+            })?;
             if code != 0 {
                 std::process::exit(if (1..=255).contains(&code) { code } else { 1 });
             }
             Ok(())
         }
-        Some(Cmd::Logs { source, on, follow, lines, list }) => logs::run(logs::Opts { source, on, follow, lines, list }),
+        Some(Cmd::Logs {
+            source,
+            on,
+            follow,
+            lines,
+            list,
+        }) => logs::run(logs::Opts {
+            source,
+            on,
+            follow,
+            lines,
+            list,
+        }),
         Some(Cmd::Shell { on, command }) => {
             let code = tunnel::shell(on, command)?;
             if code != 0 {
@@ -1669,24 +1946,56 @@ fn real_main() -> Result<()> {
             }
             Ok(())
         }
-        Some(Cmd::Handoff { device, env, include }) => handoff::send(handoff::SendOpts { device, env, include }),
-        Some(Cmd::Stash { to, from, message, moved }) => stash::run(stash::Opts { to, from, message, moved }),
+        Some(Cmd::Handoff {
+            device,
+            env,
+            include,
+        }) => handoff::send(handoff::SendOpts {
+            device,
+            env,
+            include,
+        }),
+        Some(Cmd::Stash {
+            to,
+            from,
+            message,
+            moved,
+        }) => stash::run(stash::Opts {
+            to,
+            from,
+            message,
+            moved,
+        }),
         Some(Cmd::Env(cmd)) => envsync::run(match cmd {
-            EnvCmd::Sync { state, with } => envsync::Action::Sync { on: matches!(state, OnOff::On), with },
+            EnvCmd::Sync { state, with } => envsync::Action::Sync {
+                on: matches!(state, OnOff::On),
+                with,
+            },
             EnvCmd::Push { to } => envsync::Action::Push { to },
             EnvCmd::Pull { from } => envsync::Action::Pull { from },
             EnvCmd::Status => envsync::Action::Status,
         }),
         Some(Cmd::Pickup { list: true, .. }) => handoff::list(),
-        Some(Cmd::Pickup { name, dir, as_branch, list: false }) => {
+        Some(Cmd::Pickup {
+            name,
+            dir,
+            as_branch,
+            list: false,
+        }) => {
             // The handoff is fetched through this device's server.
             let _srv = local_server(&mut Config::load()?, None, false)?;
-            handoff::pickup(handoff::PickupOpts { name, dir, as_branch })
+            handoff::pickup(handoff::PickupOpts {
+                name,
+                dir,
+                as_branch,
+            })
         }
         Some(Cmd::Mirror(MirrorCmd::Push { repo, all, to })) => {
             mirror::push(repo, all, &to)?;
             if !sync::service::installed() {
-                println!("  \x1b[33m!\x1b[0m They fetch from this device's server – keep devcmd running here (devcmd service install).");
+                println!(
+                    "  \x1b[33m!\x1b[0m They fetch from this device's server – keep devcmd running here (devcmd service install)."
+                );
             }
             Ok(())
         }
@@ -1694,18 +2003,61 @@ fn real_main() -> Result<()> {
             let action = match cmd {
                 MirrorCmd::Push { .. } => unreachable!(),
                 MirrorCmd::Add { device, repo } => mirror::Action::Add { device, repo },
-                MirrorCmd::Remove { device, repo, delete } => mirror::Action::Remove { device, repo, delete },
+                MirrorCmd::Remove {
+                    device,
+                    repo,
+                    delete,
+                } => mirror::Action::Remove {
+                    device,
+                    repo,
+                    delete,
+                },
                 MirrorCmd::List => mirror::Action::List,
                 MirrorCmd::Update => mirror::Action::Update,
-                MirrorCmd::Restore { device, repo, dir, wip } => mirror::Action::Restore { device, repo, dir, wip },
+                MirrorCmd::Restore {
+                    device,
+                    repo,
+                    dir,
+                    wip,
+                } => mirror::Action::Restore {
+                    device,
+                    repo,
+                    dir,
+                    wip,
+                },
             };
             // Fetching goes through this device's server.
-            let _server = if matches!(action, mirror::Action::Add { .. } | mirror::Action::Update) { local_server(&mut Config::load()?, None, false)? } else { None };
+            let _server = if matches!(action, mirror::Action::Add { .. } | mirror::Action::Update) {
+                local_server(&mut Config::load()?, None, false)?
+            } else {
+                None
+            };
             mirror::run(action)
         }
         Some(Cmd::Mcp) => mcp::run(),
-        Some(Cmd::Clean { path, older_than, caches, all, auto: Some(on), .. }) => clean::set_auto(matches!(on, OnOff::On), path, older_than.as_deref().map(clean::parse_age).transpose()?, caches || all),
-        Some(Cmd::Clean { path, older_than, caches, remote, all, dry_run, yes, auto: None }) => clean::run(clean::Opts {
+        Some(Cmd::Clean {
+            path,
+            older_than,
+            caches,
+            all,
+            auto: Some(on),
+            ..
+        }) => clean::set_auto(
+            matches!(on, OnOff::On),
+            path,
+            older_than.as_deref().map(clean::parse_age).transpose()?,
+            caches || all,
+        ),
+        Some(Cmd::Clean {
+            path,
+            older_than,
+            caches,
+            remote,
+            all,
+            dry_run,
+            yes,
+            auto: None,
+        }) => clean::run(clean::Opts {
             path,
             older_than: older_than.as_deref().map(clean::parse_age).transpose()?,
             yes,
@@ -1715,12 +2067,23 @@ fn real_main() -> Result<()> {
         }),
         Some(Cmd::Send { paths, to }) => transfer::send(paths, to),
         Some(Cmd::Clip { sync: Some(on), .. }) => clip_sync(matches!(on, OnOff::On)),
-        Some(Cmd::Clip { to, from, file, out, text, sync: None }) => transfer::clip(to, from, file, out, text),
+        Some(Cmd::Clip {
+            to,
+            from,
+            file,
+            out,
+            text,
+            sync: None,
+        }) => transfer::clip(to, from, file, out, text),
         Some(Cmd::Ls { spec }) => browse::ls(&spec),
         Some(Cmd::Fetch { spec, dest }) => browse::fetch(&spec, dest),
         Some(Cmd::Wake { device, no_wait }) => wake(&device, !no_wait),
         Some(Cmd::Status { device }) => status(device),
-        Some(Cmd::Address { device, addr, remove }) => address(&device, addr, remove),
+        Some(Cmd::Address {
+            device,
+            addr,
+            remove,
+        }) => address(&device, addr, remove),
         Some(Cmd::Update { check, all }) => update::run(update::Opts { check, all }),
         Some(Cmd::Docker(cmd)) => match cmd {
             DockerCmd::Connect { device } => tunnel::docker_connect(device),
@@ -1729,12 +2092,36 @@ fn real_main() -> Result<()> {
             DockerCmd::Proxy { device } => tunnel::docker_proxy(&device),
             DockerCmd::Stats { on, watch } => dockerm::stats_cli(on, watch),
             DockerCmd::Df { on } => dockerm::df_cli(on),
-            DockerCmd::Prune { what, unused, filter, on, yes } => dockerm::prune_cli(on, what, unused, filter, yes),
-            DockerCmd::Volume(VolumeCmd::Backup { volume, out, on }) => dockerm::volume_backup(on, volume, out),
-            DockerCmd::Volume(VolumeCmd::Restore { volume, file, replace, on, yes }) => dockerm::volume_restore(on, volume, file, replace, yes),
+            DockerCmd::Prune {
+                what,
+                unused,
+                filter,
+                on,
+                yes,
+            } => dockerm::prune_cli(on, what, unused, filter, yes),
+            DockerCmd::Volume(VolumeCmd::Backup { volume, out, on }) => {
+                dockerm::volume_backup(on, volume, out)
+            }
+            DockerCmd::Volume(VolumeCmd::Restore {
+                volume,
+                file,
+                replace,
+                on,
+                yes,
+            }) => dockerm::volume_restore(on, volume, file, replace, yes),
         },
         Some(Cmd::Compose { on, args }) => compose(on, args),
-        Some(Cmd::Up { on, init, force, no_logs }) => up::up(up::Opts { on, init, force, no_logs }),
+        Some(Cmd::Up {
+            on,
+            init,
+            force,
+            no_logs,
+        }) => up::up(up::Opts {
+            on,
+            init,
+            force,
+            no_logs,
+        }),
         Some(Cmd::Down { on }) => up::down(on),
         Some(Cmd::Hooks(c)) => {
             let cwd = std::env::current_dir()?;
@@ -1745,38 +2132,93 @@ fn real_main() -> Result<()> {
                 HooksCmd::Run { on } => hooks::run(&cwd, on),
             }
         }
-        Some(Cmd::Allow { what, devices, projects, for_time }) => share_access(what, true, devices, projects, for_time.as_deref().map(config::parse_for_time).transpose()?),
-        Some(Cmd::Audit { since, device, what, json }) => audit::run(since, device, what, json),
-        Some(Cmd::Deny { what, devices, projects }) => share_access(Some(what), false, devices, projects, None),
+        Some(Cmd::Allow {
+            what,
+            devices,
+            projects,
+            for_time,
+        }) => share_access(
+            what,
+            true,
+            devices,
+            projects,
+            for_time
+                .as_deref()
+                .map(config::parse_for_time)
+                .transpose()?,
+        ),
+        Some(Cmd::Audit {
+            since,
+            device,
+            what,
+            json,
+        }) => audit::run(since, device, what, json),
+        Some(Cmd::Deny {
+            what,
+            devices,
+            projects,
+        }) => share_access(Some(what), false, devices, projects, None),
         Some(Cmd::Vault(cmd)) => {
             // Vaults of paired devices sync through this device's server.
             let _srv = match cmd {
-                VaultCmd::Add { .. } | VaultCmd::Sync { .. } => local_server(&mut Config::load()?, None, false)?,
+                VaultCmd::Add { .. } | VaultCmd::Sync { .. } => {
+                    local_server(&mut Config::load()?, None, false)?
+                }
                 _ => None,
             };
             vault(cmd)
         }
         Some(Cmd::Skills(cmd)) => match cmd {
             SkillsCmd::List { from } => skills::list(from),
-            SkillsCmd::Sync { from, clone, dry_run } => skills::run_sync(from, clone, dry_run),
+            SkillsCmd::Sync {
+                from,
+                clone,
+                dry_run,
+            } => skills::run_sync(from, clone, dry_run),
             SkillsCmd::Auto { state } => skills::set_auto(state == "on"),
         },
         Some(Cmd::Dotfiles(cmd)) => {
             // The store syncs through this device's server.
             let _srv = match cmd {
-                DotfilesCmd::Add { .. } | DotfilesCmd::Sync | DotfilesCmd::Remove { .. } | DotfilesCmd::Resolve { .. } => local_server(&mut Config::load()?, None, false)?,
+                DotfilesCmd::Add { .. }
+                | DotfilesCmd::Sync
+                | DotfilesCmd::Remove { .. }
+                | DotfilesCmd::Resolve { .. } => local_server(&mut Config::load()?, None, false)?,
                 _ => None,
             };
             dotfiles::run(match cmd {
-                DotfilesCmd::Add { paths, os, host, from } => dotfiles::Action::Add { paths, os, host, from },
+                DotfilesCmd::Add {
+                    paths,
+                    os,
+                    host,
+                    from,
+                } => dotfiles::Action::Add {
+                    paths,
+                    os,
+                    host,
+                    from,
+                },
                 DotfilesCmd::Remove { paths } => dotfiles::Action::Remove { paths },
                 DotfilesCmd::List => dotfiles::Action::List,
                 DotfilesCmd::Sync => dotfiles::Action::Sync,
                 DotfilesCmd::Diff { target } => dotfiles::Action::Diff { target },
                 DotfilesCmd::Conflicts => dotfiles::Action::Conflicts,
-                DotfilesCmd::Resolve { id, current, other, both } => {
+                DotfilesCmd::Resolve {
+                    id,
+                    current,
+                    other,
+                    both,
+                } => {
                     use sync::conflicts::Choice;
-                    let choice = if current { Some(Choice::Current) } else if other { Some(Choice::Other) } else if both { Some(Choice::Both) } else { None };
+                    let choice = if current {
+                        Some(Choice::Current)
+                    } else if other {
+                        Some(Choice::Other)
+                    } else if both {
+                        Some(Choice::Both)
+                    } else {
+                        None
+                    };
                     dotfiles::Action::Resolve { id, choice }
                 }
             })
@@ -1803,17 +2245,25 @@ fn pair_wait() -> Result<()> {
     println!("Pairing code for \x1b[1m{}\x1b[0m:\n", cfg.device_name());
     println!("      \x1b[1;34m{}\x1b[0m\n", peers::format_code(&code));
     println!("On the other device run:  devcmd pair {code}");
-    println!("(or press j in the Devices tab of the TUI). Valid for {} minutes – waiting…", peers::PAIR_SECS / 60);
+    println!(
+        "(or press j in the Devices tab of the TUI). Valid for {} minutes – waiting…",
+        peers::PAIR_SECS / 60
+    );
     loop {
         std::thread::sleep(Duration::from_millis(500));
         if let Ok(c) = Config::load()
             && let Some(p) = c.peers.iter().find(|p| !known.contains(&p.id))
         {
-            println!("\x1b[32m✓\x1b[0m Paired with \x1b[1m{}\x1b[0m ({}).", p.name, p.addr);
+            println!(
+                "\x1b[32m✓\x1b[0m Paired with \x1b[1m{}\x1b[0m ({}).",
+                p.name, p.addr
+            );
             return Ok(());
         }
         if peers::pairing_secs_left().is_none() {
-            bail!("no device paired – the code expired or was entered wrong too often. Run `devcmd pair` again.");
+            bail!(
+                "no device paired – the code expired or was entered wrong too often. Run `devcmd pair` again."
+            );
         }
     }
 }
@@ -1821,8 +2271,16 @@ fn pair_wait() -> Result<()> {
 /// Makes sure this device's server runs (normally the background service):
 /// pairing answers through it, and git reaches paired devices through it.
 /// Returns a temporary server to keep alive while the command runs.
-fn local_server(cfg: &mut Config, token: Option<String>, announce: bool) -> Result<Option<server::ServerHandle>> {
-    let up = std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], cfg.server.port)), Duration::from_millis(300)).is_ok();
+fn local_server(
+    cfg: &mut Config,
+    token: Option<String>,
+    announce: bool,
+) -> Result<Option<server::ServerHandle>> {
+    let up = std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], cfg.server.port)),
+        Duration::from_millis(300),
+    )
+    .is_ok();
     if up {
         return Ok(None);
     }
@@ -1831,8 +2289,14 @@ fn local_server(cfg: &mut Config, token: Option<String>, announce: bool) -> Resu
         Some(t) => t,
         None => cfg.ensure_token()?,
     };
-    let opts = server::ServerOptions { announce, ..own_server_options(cfg, token) };
-    Ok(Some(server::start(opts, server::Logger::Buffer(Default::default())).context("starting this device's server")?))
+    let opts = server::ServerOptions {
+        announce,
+        ..own_server_options(cfg, token)
+    };
+    Ok(Some(
+        server::start(opts, server::Logger::Buffer(Default::default()))
+            .context("starting this device's server")?,
+    ))
 }
 
 /// Server settings of this installation (service, TUI fallback, pairing).
@@ -1861,22 +2325,34 @@ fn clip_sync(on: bool) -> Result<()> {
     }
     cfg.save()?;
     if on {
-        println!("\x1b[32m✓\x1b[0m Clipboard sync on: copied text goes to paired devices with sync on, and theirs comes here.");
+        println!(
+            "\x1b[32m✓\x1b[0m Clipboard sync on: copied text goes to paired devices with sync on, and theirs comes here."
+        );
         println!("  Turn it on on the other devices too: devcmd clip --sync on");
         if !sync::service::installed() {
-            println!("  \x1b[33m!\x1b[0m Sync runs in the background service: devcmd service install");
+            println!(
+                "  \x1b[33m!\x1b[0m Sync runs in the background service: devcmd service install"
+            );
         }
     } else {
-        println!("Clipboard sync off. (`devcmd deny clipboard` also stops `devcmd clip` from other devices.)");
+        println!(
+            "Clipboard sync off. (`devcmd deny clipboard` also stops `devcmd clip` from other devices.)"
+        );
     }
     Ok(())
 }
 
 fn wake(device: &str, wait: bool) -> Result<()> {
     let mut cfg = Config::load()?;
-    let p = cfg.peer(device).cloned().ok_or_else(|| anyhow!("'{device}' is not paired – see `devcmd devices`"))?;
+    let p = cfg
+        .peer(device)
+        .cloned()
+        .ok_or_else(|| anyhow!("'{device}' is not paired – see `devcmd devices`"))?;
     if p.mac.is_empty() {
-        bail!("the MAC address of {} is not known yet – it is learned while the device is online (devcmd devices); update devcmd there if needed", p.name);
+        bail!(
+            "the MAC address of {} is not known yet – it is learned while the device is online (devcmd devices); update devcmd there if needed",
+            p.name
+        );
     }
     let last_ip = p.addr.rsplit_once(':').and_then(|(h, _)| h.parse().ok());
     sysinfo::send_magic(&p.mac, last_ip)?;
@@ -1888,7 +2364,10 @@ fn wake(device: &str, wait: bool) -> Result<()> {
         println!("\x1b[32m●\x1b[0m {} is online.", p.name);
         Ok(())
     } else {
-        bail!("{} did not come online – is Wake-on-LAN enabled there (BIOS/UEFI; macOS: Energy → Wake for network access)?", p.name)
+        bail!(
+            "{} did not come online – is Wake-on-LAN enabled there (BIOS/UEFI; macOS: Energy → Wake for network access)?",
+            p.name
+        )
     }
 }
 
@@ -1896,9 +2375,20 @@ fn status(only: Option<String>) -> Result<()> {
     let mut cfg = Config::load()?;
     let mut rows: Vec<(String, Option<sysinfo::Stats>, String)> = Vec::new();
     let me = cfg.device_name();
-    let wanted = |name: &str, slug: &str| only.as_deref().is_none_or(|o| o.eq_ignore_ascii_case(name) || o.eq_ignore_ascii_case(slug));
-    if wanted(&me, &util::slug(&me)) || only.as_deref().is_some_and(|o| ["self", "this", "local"].contains(&o)) {
-        rows.push((format!("{me} (this)"), Some(sysinfo::stats()), String::new()));
+    let wanted = |name: &str, slug: &str| {
+        only.as_deref()
+            .is_none_or(|o| o.eq_ignore_ascii_case(name) || o.eq_ignore_ascii_case(slug))
+    };
+    if wanted(&me, &util::slug(&me))
+        || only
+            .as_deref()
+            .is_some_and(|o| ["self", "this", "local"].contains(&o))
+    {
+        rows.push((
+            format!("{me} (this)"),
+            Some(sysinfo::stats()),
+            String::new(),
+        ));
     }
     if let Some(o) = &only
         && rows.is_empty()
@@ -1906,16 +2396,35 @@ fn status(only: Option<String>) -> Result<()> {
     {
         bail!("'{o}' is not paired – see `devcmd devices`");
     }
-    let ids: Vec<(String, String, String)> = cfg.peers.iter().filter(|p| wanted(&p.name, &p.slug) || only.as_deref().is_some_and(|o| cfg.peer(o).is_some_and(|q| q.id == p.id))).map(|p| (p.id.clone(), p.name.clone(), p.addr.clone())).collect();
+    let ids: Vec<(String, String, String)> = cfg
+        .peers
+        .iter()
+        .filter(|p| {
+            wanted(&p.name, &p.slug)
+                || only
+                    .as_deref()
+                    .is_some_and(|o| cfg.peer(o).is_some_and(|q| q.id == p.id))
+        })
+        .map(|p| (p.id.clone(), p.name.clone(), p.addr.clone()))
+        .collect();
     let mut infos: Vec<(String, String, Option<server::ServerInfo>)> = std::thread::scope(|s| {
         let cfg = &cfg;
         let hs: Vec<_> = ids
             .iter()
             .map(|(id, name, addr)| {
-                (id.clone(), name.clone(), s.spawn(move || cfg.peer(id).and_then(|p| peers::info_at(cfg, p, addr, Duration::from_secs(3)).ok())))
+                (
+                    id.clone(),
+                    name.clone(),
+                    s.spawn(move || {
+                        cfg.peer(id)
+                            .and_then(|p| peers::info_at(cfg, p, addr, Duration::from_secs(3)).ok())
+                    }),
+                )
             })
             .collect();
-        hs.into_iter().map(|(id, n, h)| (id, n, h.join().ok().flatten())).collect()
+        hs.into_iter()
+            .map(|(id, n, h)| (id, n, h.join().ok().flatten()))
+            .collect()
     });
     // Not at its last address: look for it elsewhere.
     let mut learned = false;
@@ -1929,7 +2438,11 @@ fn status(only: Option<String>) -> Result<()> {
             Some(i) => {
                 learned |= peers::learn(&mut cfg, &id, &i);
                 versions.push((name.clone(), i.version.clone()));
-                let note = if i.stats.is_none() { "update devcmd there for status".to_string() } else { String::new() };
+                let note = if i.stats.is_none() {
+                    "update devcmd there for status".to_string()
+                } else {
+                    String::new()
+                };
                 rows.push((name, i.stats, note));
             }
             None => rows.push((name, None, "offline".into())),
@@ -1939,14 +2452,21 @@ fn status(only: Option<String>) -> Result<()> {
         let _ = cfg.save();
         let _ = peers::write_gitconfig(&cfg);
     }
-    println!("\x1b[1m{:<24} {:>10} {:>22} {:>22} {:>8} {:>10} {:>5}\x1b[0m", "DEVICE", "CPU", "MEMORY", "DISK", "UP", "POWER", "JOBS");
+    println!(
+        "\x1b[1m{:<24} {:>10} {:>22} {:>22} {:>8} {:>10} {:>5}\x1b[0m",
+        "DEVICE", "CPU", "MEMORY", "DISK", "UP", "POWER", "JOBS"
+    );
     for (name, st, note) in rows {
         match st {
             Some(st) => println!(
                 "{:<24} {:>10} {:>22} {:>22} {:>8} {:>10} {:>5}",
                 name,
                 format!("{:.0}% ×{}", st.cpu_share() * 100.0, st.cpus),
-                format!("{} / {}", sysinfo::human_bytes(st.mem_used()), sysinfo::human_bytes(st.mem_total)),
+                format!(
+                    "{} / {}",
+                    sysinfo::human_bytes(st.mem_used()),
+                    sysinfo::human_bytes(st.mem_total)
+                ),
                 format!("{} free", sysinfo::human_bytes(st.disk_free)),
                 sysinfo::human_uptime(st.uptime),
                 match (st.battery, st.on_battery) {
@@ -1967,12 +2487,22 @@ fn status(only: Option<String>) -> Result<()> {
 
 fn address(device: &str, addr: Option<String>, remove: bool) -> Result<()> {
     let mut cfg = Config::load()?;
-    let id = cfg.peer(device).map(|p| p.id.clone()).ok_or_else(|| anyhow!("'{device}' is not paired – see `devcmd devices`"))?;
+    let id = cfg
+        .peer(device)
+        .map(|p| p.id.clone())
+        .ok_or_else(|| anyhow!("'{device}' is not paired – see `devcmd devices`"))?;
     let p = cfg.peers.iter_mut().find(|p| p.id == id).expect("peer");
     match (addr, remove) {
         (None, false) => {
             println!("\x1b[1m{}\x1b[0m", p.name);
-            println!("  current   {}", if p.addr.is_empty() { "unknown" } else { &p.addr });
+            println!(
+                "  current   {}",
+                if p.addr.is_empty() {
+                    "unknown"
+                } else {
+                    &p.addr
+                }
+            );
             for a in &p.extra {
                 println!("  extra     {a}");
             }
@@ -1988,7 +2518,9 @@ fn address(device: &str, addr: Option<String>, remove: bool) -> Result<()> {
         (Some(a), true) => p.extra.retain(|x| x != &a),
         (Some(a), false) => {
             if a.contains('/') || a.contains(char::is_whitespace) {
-                bail!("expected host or host:port, e.g. macbook.tail1234.ts.net or 100.101.102.103:9420");
+                bail!(
+                    "expected host or host:port, e.g. macbook.tail1234.ts.net or 100.101.102.103:9420"
+                );
             }
             if !p.extra.contains(&a) {
                 p.extra.push(a.clone());
@@ -1998,8 +2530,13 @@ fn address(device: &str, addr: Option<String>, remove: bool) -> Result<()> {
             cfg.save()?;
             peers::write_gitconfig(&cfg)?;
             match found {
-                Some(_) => println!("\x1b[32m✓\x1b[0m {name} reachable at {}.", cfg.peer(&id).map(|p| p.addr.clone()).unwrap_or_default()),
-                None => println!("Saved. {name} does not answer right now; devcmd tries {a} whenever it looks for it."),
+                Some(_) => println!(
+                    "\x1b[32m✓\x1b[0m {name} reachable at {}.",
+                    cfg.peer(&id).map(|p| p.addr.clone()).unwrap_or_default()
+                ),
+                None => println!(
+                    "Saved. {name} does not answer right now; devcmd tries {a} whenever it looks for it."
+                ),
             }
             return Ok(());
         }
@@ -2012,28 +2549,54 @@ fn address(device: &str, addr: Option<String>, remove: bool) -> Result<()> {
 fn devices() -> Result<()> {
     let mut cfg = Config::load()?;
     let my_id = cfg.ensure_device_id()?;
-    let up = std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], cfg.server.port)), Duration::from_millis(300)).is_ok();
+    let up = std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], cfg.server.port)),
+        Duration::from_millis(300),
+    )
+    .is_ok();
     println!(
         "\x1b[1m{}\x1b[0m  (this device)  {}",
         cfg.device_name(),
-        if up { format!("\x1b[32m● online\x1b[0m  port {}", cfg.server.port) } else { "\x1b[33m○ server not running\x1b[0m – devcmd service install".into() }
+        if up {
+            format!("\x1b[32m● online\x1b[0m  port {}", cfg.server.port)
+        } else {
+            "\x1b[33m○ server not running\x1b[0m – devcmd service install".into()
+        }
     );
     if let Ok(id) = tls::identity() {
-        println!("  \x1b[2mcertificate {} (encrypted connections)\x1b[0m", tls::short_fp(&id.fp));
+        println!(
+            "  \x1b[2mcertificate {} (encrypted connections)\x1b[0m",
+            tls::short_fp(&id.fp)
+        );
     }
     let found = peers::refresh(&mut cfg);
     println!();
     if cfg.peers.is_empty() {
-        println!("No paired devices yet. Run `devcmd pair` on one device and `devcmd pair <code>` on the other.");
+        println!(
+            "No paired devices yet. Run `devcmd pair` on one device and `devcmd pair <code>` on the other."
+        );
     } else {
         println!("Paired devices:");
     }
     let mut learned: Vec<(String, server::ServerInfo)> = Vec::new();
     // Every device at once; printed in order.
-    let answers = util::par_map(&cfg.peers, |p| (!p.fp.is_empty()).then(|| server::http("GET", &peers::endpoint(&cfg, Some(p)), "/api/info", None, Duration::from_secs(2))));
+    let answers = util::par_map(&cfg.peers, |p| {
+        (!p.fp.is_empty()).then(|| {
+            server::http(
+                "GET",
+                &peers::endpoint(&cfg, Some(p)),
+                "/api/info",
+                None,
+                Duration::from_secs(2),
+            )
+        })
+    });
     for (p, answer) in cfg.peers.iter().zip(answers) {
         let Some(answer) = answer else {
-            println!("  \x1b[33m●\x1b[0m {:<20} {:<22} paired before encryption – pair again (devcmd pair)", p.name, p.addr);
+            println!(
+                "  \x1b[33m●\x1b[0m {:<20} {:<22} paired before encryption – pair again (devcmd pair)",
+                p.name, p.addr
+            );
             continue;
         };
         match answer {
@@ -2045,7 +2608,15 @@ fn devices() -> Result<()> {
                 let n = info.as_ref().map(|i| i.repos.len()).unwrap_or(0);
                 let version = info.as_ref().map(|i| i.version.clone());
                 let mut builds = match info.as_ref().and_then(|i| i.build.clone()) {
-                    Some(b) if b.accept => format!(" · builds {} ({})", b.platform(), if b.tools.is_empty() { "no toolchains".into() } else { b.tools.join(", ") }),
+                    Some(b) if b.accept => format!(
+                        " · builds {} ({})",
+                        b.platform(),
+                        if b.tools.is_empty() {
+                            "no toolchains".into()
+                        } else {
+                            b.tools.join(", ")
+                        }
+                    ),
                     _ => String::new(),
                 };
                 if let Some(a) = info.and_then(|i| i.access) {
@@ -2065,13 +2636,27 @@ fn devices() -> Result<()> {
                 if let Some(v) = version.filter(|v| v != update::VERSION) {
                     builds.push_str(&format!(" · \x1b[33mdevcmd {v}\x1b[0m"));
                 }
-                println!("  \x1b[32m●\x1b[0m {:<20} {:<22} online · {n} repositories{builds}", p.name, p.addr);
+                println!(
+                    "  \x1b[32m●\x1b[0m {:<20} {:<22} online · {n} repositories{builds}",
+                    p.name, p.addr
+                );
             }
-            Ok((401, _)) => println!("  \x1b[31m●\x1b[0m {:<20} {:<22} refuses access – pair again", p.name, p.addr),
+            Ok((401, _)) => println!(
+                "  \x1b[31m●\x1b[0m {:<20} {:<22} refuses access – pair again",
+                p.name, p.addr
+            ),
             _ => println!("  \x1b[2m○ {:<20} {:<22} offline\x1b[0m", p.name, p.addr),
         }
     }
-    let versions: Vec<(String, String)> = learned.iter().filter_map(|(id, i)| cfg.peers.iter().find(|p| &p.id == id).map(|p| (p.name.clone(), i.version.clone()))).collect();
+    let versions: Vec<(String, String)> = learned
+        .iter()
+        .filter_map(|(id, i)| {
+            cfg.peers
+                .iter()
+                .find(|p| &p.id == id)
+                .map(|p| (p.name.clone(), i.version.clone()))
+        })
+        .collect();
     if let Some(note) = update::mismatch_note(&versions) {
         println!("{note}");
     }
@@ -2082,7 +2667,10 @@ fn devices() -> Result<()> {
     if changed {
         let _ = cfg.save();
     }
-    let nearby: Vec<_> = found.iter().filter(|d| !d.id.is_empty() && d.id != my_id && cfg.peers.iter().all(|p| p.id != d.id)).collect();
+    let nearby: Vec<_> = found
+        .iter()
+        .filter(|d| !d.id.is_empty() && d.id != my_id && cfg.peers.iter().all(|p| p.id != d.id))
+        .collect();
     if !nearby.is_empty() {
         println!("\nNearby, not paired:");
         for d in nearby {
@@ -2098,7 +2686,13 @@ fn remote_build(action: build::Action, a: BuildArgs) -> Result<()> {
         if action != build::Action::Test {
             bail!("--split works with test");
         }
-        let code = testsplit::run(build::Opts { on: a.on, action, release: a.release, lang: a.lang, args: a.args })?;
+        let code = testsplit::run(build::Opts {
+            on: a.on,
+            action,
+            release: a.release,
+            lang: a.lang,
+            args: a.args,
+        })?;
         if code != 0 {
             std::process::exit(if (1..=255).contains(&code) { code } else { 1 });
         }
@@ -2108,10 +2702,22 @@ fn remote_build(action: build::Action, a: BuildArgs) -> Result<()> {
         if !matches!(action, build::Action::Build | build::Action::Test) {
             bail!("--watch works with build and test");
         }
-        return build::watch(build::Opts { on: a.on, action, release: a.release, lang: a.lang, args: a.args });
+        return build::watch(build::Opts {
+            on: a.on,
+            action,
+            release: a.release,
+            lang: a.lang,
+            args: a.args,
+        });
     }
     let started = std::time::Instant::now();
-    let code = build::run(build::Opts { on: a.on, action, release: a.release, lang: a.lang, args: a.args })?;
+    let code = build::run(build::Opts {
+        on: a.on,
+        action,
+        release: a.release,
+        lang: a.lang,
+        args: a.args,
+    })?;
     // Long builds: tell the user, who has probably switched windows.
     if action != build::Action::Exec && started.elapsed() > Duration::from_secs(15) {
         let what = match action {
@@ -2120,9 +2726,15 @@ fn remote_build(action: build::Action, a: BuildArgs) -> Result<()> {
             _ => "Build",
         };
         if code == 0 {
-            notify::send(&format!("{what} finished"), &format!("after {}s", started.elapsed().as_secs()));
+            notify::send(
+                &format!("{what} finished"),
+                &format!("after {}s", started.elapsed().as_secs()),
+            );
         } else {
-            notify::send(&format!("{what} failed"), &format!("exit code {code} after {}s", started.elapsed().as_secs()));
+            notify::send(
+                &format!("{what} failed"),
+                &format!("exit code {code} after {}s", started.elapsed().as_secs()),
+            );
         }
     }
     if code != 0 {
@@ -2135,7 +2747,17 @@ fn compose(on: Option<String>, args: Vec<String>) -> Result<()> {
     let cwd = std::env::current_dir()?;
     // The files live in a build workspace there: keep the project name of this folder.
     let full = up::compose_command(&cwd, None, &args);
-    remote_build(build::Action::Exec, BuildArgs { on, release: false, lang: None, watch: false, split: false, args: full })
+    remote_build(
+        build::Action::Exec,
+        BuildArgs {
+            on,
+            release: false,
+            lang: None,
+            watch: false,
+            split: false,
+            args: full,
+        },
+    )
 }
 
 impl Share {
@@ -2156,20 +2778,32 @@ impl Share {
     }
 }
 
-fn share_access(what: Option<Share>, on: bool, only: Vec<String>, projects: Vec<String>, for_time: Option<u64>) -> Result<()> {
+fn share_access(
+    what: Option<Share>,
+    on: bool,
+    only: Vec<String>,
+    projects: Vec<String>,
+    for_time: Option<u64>,
+) -> Result<()> {
     let mut cfg = Config::load()?;
     if for_time.is_some() && what.is_none() {
-        bail!("name what to share: devcmd allow <builds|docker|ports|shell|files|clipboard|logs> --for-time 1h");
+        bail!(
+            "name what to share: devcmd allow <builds|docker|ports|shell|files|clipboard|logs> --for-time 1h"
+        );
     }
     if for_time.is_some() && !projects.is_empty() {
-        bail!("--for-time limits devices, not projects: devcmd allow builds --for <device> --for-time 1h");
+        bail!(
+            "--for-time limits devices, not projects: devcmd allow builds --for <device> --for-time 1h"
+        );
     }
     if !projects.is_empty() {
         if !matches!(what, Some(Share::Builds)) {
             bail!("--project is for builds: devcmd allow builds --project <name>");
         }
         if !only.is_empty() {
-            bail!("--project applies to all devices that may build here; limit devices separately with --for");
+            bail!(
+                "--project applies to all devices that may build here; limit devices separately with --for"
+            );
         }
         if on {
             for p in &projects {
@@ -2182,9 +2816,13 @@ fn share_access(what: Option<Share>, on: bool, only: Vec<String>, projects: Vec<
             }
         } else {
             if cfg.build.projects.is_empty() {
-                bail!("builds are allowed for all projects – limit them with: devcmd allow builds --project <name>");
+                bail!(
+                    "builds are allowed for all projects – limit them with: devcmd allow builds --project <name>"
+                );
             }
-            cfg.build.projects.retain(|x| !projects.iter().any(|p| p.eq_ignore_ascii_case(x)));
+            cfg.build
+                .projects
+                .retain(|x| !projects.iter().any(|p| p.eq_ignore_ascii_case(x)));
             if cfg.build.projects.is_empty() {
                 // An empty list would mean "all projects".
                 cfg.set_share(config::ShareKind::Builds, false, &[]);
@@ -2195,7 +2833,11 @@ fn share_access(what: Option<Share>, on: bool, only: Vec<String>, projects: Vec<
     } else if let Some(w) = what {
         let ids = only
             .iter()
-            .map(|d| cfg.peer(d).map(|p| p.id.clone()).ok_or_else(|| anyhow!("'{d}' is not paired – see `devcmd devices`")))
+            .map(|d| {
+                cfg.peer(d)
+                    .map(|p| p.id.clone())
+                    .ok_or_else(|| anyhow!("'{d}' is not paired – see `devcmd devices`"))
+            })
             .collect::<Result<Vec<_>>>()?;
         let k = w.kind();
         let (was_on, was_devices) = cfg.share(k);
@@ -2208,18 +2850,36 @@ fn share_access(what: Option<Share>, on: bool, only: Vec<String>, projects: Vec<
             }
             None => {
                 // A plain allow or deny replaces time limits of the same devices.
-                cfg.timed.retain(|t| t.what != k.name() || !(ids.is_empty() || ids.contains(&t.peer)));
+                cfg.timed
+                    .retain(|t| t.what != k.name() || !(ids.is_empty() || ids.contains(&t.peer)));
                 cfg.set_share(k, on, &ids);
                 if on && !ids.is_empty() && was_on && was_devices.is_empty() {
-                    println!("\x1b[2m{} was already shared with all paired devices. To limit it: devcmd deny {} --for <device>\x1b[0m\n", k.name(), k.name());
+                    println!(
+                        "\x1b[2m{} was already shared with all paired devices. To limit it: devcmd deny {} --for <device>\x1b[0m\n",
+                        k.name(),
+                        k.name()
+                    );
                 }
             }
         }
         cfg.save()?;
     } else if !only.is_empty() {
-        bail!("name what to share: devcmd allow <builds|docker|ports|shell|files|clipboard|logs|browse> --for <device>");
+        bail!(
+            "name what to share: devcmd allow <builds|docker|ports|shell|files|clipboard|logs|browse> --for <device>"
+        );
     }
-    let names = |ids: &[String]| ids.iter().map(|id| cfg.peers.iter().find(|p| p.id == *id).map(|p| p.name.clone()).unwrap_or_else(|| format!("unpaired {}", &id[..id.len().min(6)]))).collect::<Vec<_>>().join(", ");
+    let names = |ids: &[String]| {
+        ids.iter()
+            .map(|id| {
+                cfg.peers
+                    .iter()
+                    .find(|p| p.id == *id)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| format!("unpaired {}", &id[..id.len().min(6)]))
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let row = |k: config::ShareKind, note: &str| {
         let (shared, devices) = cfg.share(k);
         let mark = match (shared, devices.is_empty()) {
@@ -2227,36 +2887,95 @@ fn share_access(what: Option<Share>, on: bool, only: Vec<String>, projects: Vec<
             (true, true) => "\x1b[32m● all devices\x1b[0m".to_string(),
             (true, false) => format!("\x1b[32m● {}\x1b[0m", names(&devices)),
         };
-        let mut only = if k == config::ShareKind::Builds && shared && !cfg.build.projects.is_empty() { format!(" · only {}", cfg.build.projects.join(", ")) } else { String::new() };
+        let mut only = if k == config::ShareKind::Builds && shared && !cfg.build.projects.is_empty()
+        {
+            format!(" · only {}", cfg.build.projects.join(", "))
+        } else {
+            String::new()
+        };
         let now = config::unix_now();
         for t in cfg.timed_shares(k) {
-            let who = if t.peer.is_empty() { "all".to_string() } else { names(std::slice::from_ref(&t.peer)) };
-            only += &format!(" \x1b[33m⏱ {who} ends {}\x1b[0m", config::remaining(t.until.saturating_sub(now)));
+            let who = if t.peer.is_empty() {
+                "all".to_string()
+            } else {
+                names(std::slice::from_ref(&t.peer))
+            };
+            only += &format!(
+                " \x1b[33m⏱ {who} ends {}\x1b[0m",
+                config::remaining(t.until.saturating_sub(now))
+            );
         }
-        println!("  {:<10} {mark}{only}\n  {:<10} \x1b[2m{note}\x1b[0m", k.name(), "");
+        println!(
+            "  {:<10} {mark}{only}\n  {:<10} \x1b[2m{note}\x1b[0m",
+            k.name(),
+            ""
+        );
     };
     use config::ShareKind as K;
-    println!("\x1b[1m{}\x1b[0m shares with paired devices:", cfg.device_name());
-    row(K::Builds, "build, test, run and remote commands (runs their code here)");
-    row(K::Docker, if tunnel::docker_socket().is_some() { "the Docker engine (equals root access here)" } else { "the Docker engine – none running here" });
+    println!(
+        "\x1b[1m{}\x1b[0m shares with paired devices:",
+        cfg.device_name()
+    );
+    row(
+        K::Builds,
+        "build, test, run and remote commands (runs their code here)",
+    );
+    row(
+        K::Docker,
+        if tunnel::docker_socket().is_some() {
+            "the Docker engine (equals root access here)"
+        } else {
+            "the Docker engine – none running here"
+        },
+    );
     row(K::Ports, "services listening on localhost here");
     row(K::Shell, "a shell as your user here (devcmd shell)");
-    row(K::Files, "receive files into the download folder (devcmd send)");
+    row(
+        K::Files,
+        "receive files into the download folder (devcmd send)",
+    );
     row(K::Clipboard, "read and set the clipboard (devcmd clip)");
-    row(K::Logs, "read the devcmd log, container and service logs (devcmd logs)");
-    row(K::Browse, "list and fetch files of the home directory (devcmd ls / fetch)");
-    row(K::Env, "read and write the .env files of projects here (devcmd env)");
-    row(K::T3, "T3 Code threads: move them here, list and pull them from here (devcmd t3)");
-    row(K::Dotfiles, "sync dotfiles with this device (devcmd dotfiles) – shell startup files run code");
+    row(
+        K::Logs,
+        "read the devcmd log, container and service logs (devcmd logs)",
+    );
+    row(
+        K::Browse,
+        "list and fetch files of the home directory (devcmd ls / fetch)",
+    );
+    row(
+        K::Env,
+        "read and write the .env files of projects here (devcmd env)",
+    );
+    row(
+        K::T3,
+        "T3 Code threads: move them here, list and pull them from here (devcmd t3)",
+    );
+    row(
+        K::Dotfiles,
+        "sync dotfiles with this device (devcmd dotfiles) – shell startup files run code",
+    );
     let slug = util::slug(&cfg.device_name());
     match (what, on) {
-        (None, _) => println!("\nChange with: devcmd allow|deny <builds|docker|ports|shell|files|clipboard|logs|browse|env|t3|dotfiles> [--for <device>]"),
-        (Some(Share::Docker), true) => println!("\nOn a paired device:  devcmd docker connect {slug}"),
-        (Some(Share::Browse), true) => println!("\nOn a paired device:  devcmd ls {slug}:   (hidden files: [browse] hidden = true)"),
+        (None, _) => println!(
+            "\nChange with: devcmd allow|deny <builds|docker|ports|shell|files|clipboard|logs|browse|env|t3|dotfiles> [--for <device>]"
+        ),
+        (Some(Share::Docker), true) => {
+            println!("\nOn a paired device:  devcmd docker connect {slug}")
+        }
+        (Some(Share::Browse), true) => println!(
+            "\nOn a paired device:  devcmd ls {slug}:   (hidden files: [browse] hidden = true)"
+        ),
         (Some(Share::Shell), true) => println!("\nOn a paired device:  devcmd shell --on {slug}"),
-        (Some(Share::Ports), true) => println!("\nOn a paired device:  devcmd forward --on {slug} <port>"),
-        (Some(Share::Clipboard), true) => println!("\nOn a paired device:  devcmd clip --from {slug}  /  devcmd clip --to {slug}"),
-        (Some(Share::Logs), true) => println!("\nOn a paired device:  devcmd logs --on {slug} [docker:<container>|unit:<service>] [-f]"),
+        (Some(Share::Ports), true) => {
+            println!("\nOn a paired device:  devcmd forward --on {slug} <port>")
+        }
+        (Some(Share::Clipboard), true) => {
+            println!("\nOn a paired device:  devcmd clip --from {slug}  /  devcmd clip --to {slug}")
+        }
+        (Some(Share::Logs), true) => println!(
+            "\nOn a paired device:  devcmd logs --on {slug} [docker:<container>|unit:<service>] [-f]"
+        ),
         _ => {}
     }
     Ok(())
@@ -2264,34 +2983,71 @@ fn share_access(what: Option<Share>, on: bool, only: Vec<String>, projects: Vec<
 
 /// `devcmd allow <what> [--for …] --for-time …`: shares `k` until `until`.
 /// Returns a note when nothing had to change (already shared for good).
-fn grant_for_time(cfg: &mut Config, k: config::ShareKind, ids: &[String], until: u64, was_on: bool, was_devices: &[String]) -> Option<String> {
+fn grant_for_time(
+    cfg: &mut Config,
+    k: config::ShareKind,
+    ids: &[String],
+    until: u64,
+    was_on: bool,
+    was_devices: &[String],
+) -> Option<String> {
     let name = k.name().to_string();
     if ids.is_empty() {
-        let existing = cfg.timed.iter().position(|t| t.what == name && t.peer.is_empty());
+        let existing = cfg
+            .timed
+            .iter()
+            .position(|t| t.what == name && t.peer.is_empty());
         if existing.is_none() && was_on && was_devices.is_empty() {
-            return Some(format!("{name} is already shared with all paired devices without a time limit – to limit it: devcmd deny {name}, then allow it with --for-time"));
+            return Some(format!(
+                "{name} is already shared with all paired devices without a time limit – to limit it: devcmd deny {name}, then allow it with --for-time"
+            ));
         }
         // Extending a timed grant keeps what it restores at the end.
         let before = match existing {
             Some(i) => cfg.timed.remove(i).before,
             None => was_on.then(|| was_devices.to_vec()),
         };
-        cfg.timed.push(config::TimedShare { what: name, peer: String::new(), until, before });
+        cfg.timed.push(config::TimedShare {
+            what: name,
+            peer: String::new(),
+            until,
+            before,
+        });
         cfg.set_share(k, true, &[]);
         return None;
     }
     let mut skipped = Vec::new();
     for id in ids {
-        let existing = cfg.timed.iter().position(|t| t.what == name && t.peer == *id);
-        let for_good = was_on && (was_devices.is_empty() || was_devices.contains(id)) && existing.is_none() && !cfg.timed.iter().any(|t| t.what == name && t.peer.is_empty());
+        let existing = cfg
+            .timed
+            .iter()
+            .position(|t| t.what == name && t.peer == *id);
+        let for_good = was_on
+            && (was_devices.is_empty() || was_devices.contains(id))
+            && existing.is_none()
+            && !cfg
+                .timed
+                .iter()
+                .any(|t| t.what == name && t.peer.is_empty());
         if for_good {
-            skipped.push(cfg.peers.iter().find(|p| p.id == *id).map(|p| p.name.clone()).unwrap_or_else(|| id.clone()));
+            skipped.push(
+                cfg.peers
+                    .iter()
+                    .find(|p| p.id == *id)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| id.clone()),
+            );
             continue;
         }
         if let Some(i) = existing {
             cfg.timed.remove(i);
         }
-        cfg.timed.push(config::TimedShare { what: name.clone(), peer: id.clone(), until, before: None });
+        cfg.timed.push(config::TimedShare {
+            what: name.clone(),
+            peer: id.clone(),
+            until,
+            before: None,
+        });
         cfg.set_share(k, true, std::slice::from_ref(id));
     }
     (!skipped.is_empty()).then(|| format!("{name} is already shared with {} without a time limit – to limit it: devcmd deny {name} --for <device>, then allow it with --for-time", skipped.join(", ")))
@@ -2301,30 +3057,61 @@ fn builder(cmd: BuilderCmd) -> Result<()> {
     let mut cfg = Config::load()?;
     match cmd {
         BuilderCmd::On | BuilderCmd::Off => {
-            cfg.set_share(config::ShareKind::Builds, matches!(cmd, BuilderCmd::On), &[]);
+            cfg.set_share(
+                config::ShareKind::Builds,
+                matches!(cmd, BuilderCmd::On),
+                &[],
+            );
             cfg.save()?;
         }
         BuilderCmd::Clean => {
             let freed = build::clean()?;
-            println!("✓ Build workspaces removed ({:.1} MB freed)", freed as f64 / 1048576.0);
+            println!(
+                "✓ Build workspaces removed ({:.1} MB freed)",
+                freed as f64 / 1048576.0
+            );
             return Ok(());
         }
         BuilderCmd::Status => {}
     }
     let info = build::local_info(cfg.build.accept);
     if info.accept {
-        println!("\x1b[32m●\x1b[0m \x1b[1m{}\x1b[0m accepts builds from paired devices ({})", cfg.device_name(), info.platform());
+        println!(
+            "\x1b[32m●\x1b[0m \x1b[1m{}\x1b[0m accepts builds from paired devices ({})",
+            cfg.device_name(),
+            info.platform()
+        );
     } else {
-        println!("○ \x1b[1m{}\x1b[0m does not accept builds – enable with `devcmd builder on`", cfg.device_name());
+        println!(
+            "○ \x1b[1m{}\x1b[0m does not accept builds – enable with `devcmd builder on`",
+            cfg.device_name()
+        );
     }
-    let tools = |t: &str| if info.tools.iter().any(|x| x == t) { "\x1b[32m✓\x1b[0m" } else { "\x1b[2m–\x1b[0m" };
-    println!("  toolchains  {} go   {} cargo   {} dotnet", tools("go"), tools("cargo"), tools("dotnet"));
+    let tools = |t: &str| {
+        if info.tools.iter().any(|x| x == t) {
+            "\x1b[32m✓\x1b[0m"
+        } else {
+            "\x1b[2m–\x1b[0m"
+        }
+    };
+    println!(
+        "  toolchains  {} go   {} cargo   {} dotnet",
+        tools("go"),
+        tools("cargo"),
+        tools("dotnet")
+    );
     let (n, bytes) = build::workspace_usage();
     if n > 0 {
-        println!("  workspaces  {n} ({:.1} MB) – free with `devcmd builder clean`", bytes as f64 / 1048576.0);
+        println!(
+            "  workspaces  {n} ({:.1} MB) – free with `devcmd builder clean`",
+            bytes as f64 / 1048576.0
+        );
     }
     if info.accept && matches!(cmd, BuilderCmd::On) {
-        println!("\nOn a paired device:  devcmd build --on {}", util::slug(&cfg.device_name()));
+        println!(
+            "\nOn a paired device:  devcmd build --on {}",
+            util::slug(&cfg.device_name())
+        );
     }
     Ok(())
 }
@@ -2332,8 +3119,19 @@ fn builder(cmd: BuilderCmd) -> Result<()> {
 fn vault(cmd: VaultCmd) -> Result<()> {
     use sync::conflicts::{self, Choice};
     match cmd {
-        VaultCmd::Add { path, from, name, preset: None, .. } => vault_add(path.unwrap_or_default(), from, name),
-        VaultCmd::Add { from, preset: Some(p), install, .. } => {
+        VaultCmd::Add {
+            path,
+            from,
+            name,
+            preset: None,
+            ..
+        } => vault_add(path.unwrap_or_default(), from, name),
+        VaultCmd::Add {
+            from,
+            preset: Some(p),
+            install,
+            ..
+        } => {
             let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("no home directory"))?;
             let dir = p.path(&home, cfg!(target_os = "macos"));
             presets::prepare(p, &dir)?;
@@ -2344,7 +3142,11 @@ fn vault(cmd: VaultCmd) -> Result<()> {
                         println!("✓ {} reads it now", f.display());
                     }
                 } else {
-                    println!("Put aliases and exports into {}; to load it, add to ~/.zshrc or ~/.bashrc:\n  {}\n  (or run this again with --install)", dir.join("rc.sh").display(), presets::rc_line(&dir));
+                    println!(
+                        "Put aliases and exports into {}; to load it, add to ~/.zshrc or ~/.bashrc:\n  {}\n  (or run this again with --install)",
+                        dir.join("rc.sh").display(),
+                        presets::rc_line(&dir)
+                    );
                 }
             }
             Ok(())
@@ -2388,15 +3190,25 @@ fn vault(cmd: VaultCmd) -> Result<()> {
             let cfg = Config::load()?;
             let device = cfg.device_name();
             let mut any = false;
-            for v in cfg.vaults.iter().filter(|v| name.as_ref().is_none_or(|n| *n == v.name)) {
+            for v in cfg
+                .vaults
+                .iter()
+                .filter(|v| name.as_ref().is_none_or(|n| *n == v.name))
+            {
                 any = true;
                 match sync::sync_once(v, &device, Duration::from_secs(30)) {
-                    Ok(o) => println!("✓ {}: {}", v.name, o.summary().unwrap_or_else(|| "up to date".into())),
+                    Ok(o) => println!(
+                        "✓ {}: {}",
+                        v.name,
+                        o.summary().unwrap_or_else(|| "up to date".into())
+                    ),
                     Err(e) => println!("\x1b[31m✗\x1b[0m {}: {e}", v.name),
                 }
                 let open = conflicts::list(&v.path).len();
                 if open > 0 {
-                    println!("  \x1b[33m{open} conflict(s) need a decision\x1b[0m – devcmd vault resolve");
+                    println!(
+                        "  \x1b[33m{open} conflict(s) need a decision\x1b[0m – devcmd vault resolve"
+                    );
                 }
             }
             if !any {
@@ -2409,7 +3221,12 @@ fn vault(cmd: VaultCmd) -> Result<()> {
         VaultCmd::Uninstall => sync::service::uninstall(),
         VaultCmd::Conflicts => conflicts::cli_list(),
         VaultCmd::Diff { id, lines } => conflicts::cli_diff(&id, lines),
-        VaultCmd::Resolve { id, current, other, both } => {
+        VaultCmd::Resolve {
+            id,
+            current,
+            other,
+            both,
+        } => {
             let choice = match (current, other, both) {
                 (true, _, _) => Some(Choice::Current),
                 (_, true, _) => Some(Choice::Other),
@@ -2426,7 +3243,11 @@ fn vault_add(path: PathBuf, from: Option<String>, name: Option<String>) -> Resul
     let path = path.canonicalize()?;
     let mut cfg = Config::load()?;
     cfg.ensure_device_id()?;
-    let name = name.unwrap_or_else(|| path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "vault".into()));
+    let name = name.unwrap_or_else(|| {
+        path.file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "vault".into())
+    });
     let slug = util::slug(&name);
     let repo = format!("vaults/{slug}.git");
     if !util::valid_repo_name(&repo) {
@@ -2441,7 +3262,12 @@ fn vault_add(path: PathBuf, from: Option<String>, name: Option<String>) -> Resul
             let base = resolve_server(&f)?;
             (format!("{base}/{repo}"), base)
         }
-        Some(f) => (peers::remote_url(&cfg, Some(&f), &repo)?, cfg.peer(&f).map(|p| p.name.clone()).unwrap_or_else(|| "this device".into())),
+        Some(f) => (
+            peers::remote_url(&cfg, Some(&f), &repo)?,
+            cfg.peer(&f)
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| "this device".into()),
+        ),
         None => match find_vault_host(&mut cfg, &repo)? {
             Some(p) => (peers::remote_url(&cfg, Some(&p.slug), &repo)?, p.name),
             None => (peers::remote_url(&cfg, None, &repo)?, "this device".into()),
@@ -2450,13 +3276,22 @@ fn vault_add(path: PathBuf, from: Option<String>, name: Option<String>) -> Resul
     let device = cfg.device_name();
     sync::setup(&path, &remote, &device)?;
     cfg.vaults.retain(|v| v.path != path);
-    let vc = config::VaultConfig { name: name.clone(), path: path.clone(), remote: remote.clone() };
+    let vc = config::VaultConfig {
+        name: name.clone(),
+        path: path.clone(),
+        remote: remote.clone(),
+    };
     cfg.vaults.push(vc.clone());
     cfg.save()?;
     println!("✓ Vault '{name}' syncs via {host}");
     match sync::sync_once(&vc, &device, Duration::from_secs(30)) {
-        Ok(o) => println!("✓ First sync: {}", o.summary().unwrap_or_else(|| "up to date".into())),
-        Err(e) => println!("\x1b[33m!\x1b[0m First sync failed ({e}).\n  The background service keeps trying."),
+        Ok(o) => println!(
+            "✓ First sync: {}",
+            o.summary().unwrap_or_else(|| "up to date".into())
+        ),
+        Err(e) => println!(
+            "\x1b[33m!\x1b[0m First sync failed ({e}).\n  The background service keeps trying."
+        ),
     }
     let open = sync::conflicts::list(&path).len();
     if open > 0 {
@@ -2472,7 +3307,10 @@ fn vault_add(path: PathBuf, from: Option<String>, name: Option<String>) -> Resul
 
 /// The paired device that already holds `repo` (a vault), if any.
 fn find_vault_host(cfg: &mut Config, repo: &str) -> Result<Option<config::Peer>> {
-    if server::list_repos(&cfg.repo_root()).iter().any(|r| r.name == repo) {
+    if server::list_repos(&cfg.repo_root())
+        .iter()
+        .any(|r| r.name == repo)
+    {
         return Ok(None);
     }
     if cfg.peers.is_empty() {
@@ -2480,14 +3318,27 @@ fn find_vault_host(cfg: &mut Config, repo: &str) -> Result<Option<config::Peer>>
     }
     peers::refresh(cfg);
     let cfg_ref = &*cfg;
-    let has = util::par_map(&cfg.peers, |p| server::fetch_info(&peers::endpoint(cfg_ref, Some(p))).is_ok_and(|info| info.repos.iter().any(|r| r.name == repo)));
-    let mut hosts: Vec<_> = cfg.peers.iter().zip(has).filter(|(_, h)| *h).map(|(p, _)| p.clone()).collect();
+    let has = util::par_map(&cfg.peers, |p| {
+        server::fetch_info(&peers::endpoint(cfg_ref, Some(p)))
+            .is_ok_and(|info| info.repos.iter().any(|r| r.name == repo))
+    });
+    let mut hosts: Vec<_> = cfg
+        .peers
+        .iter()
+        .zip(has)
+        .filter(|(_, h)| *h)
+        .map(|(p, _)| p.clone())
+        .collect();
     match hosts.len() {
         0 => Ok(None),
         1 => Ok(hosts.pop()),
         _ => bail!(
             "the vault exists on several devices ({}) – choose one with --from",
-            hosts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
+            hosts
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
     }
 }
@@ -2502,7 +3353,11 @@ fn serve(
     no_mdns: bool,
 ) -> Result<()> {
     let mut cfg = Config::load()?;
-    let token = if no_auth { None } else { Some(cfg.ensure_token()?) };
+    let token = if no_auth {
+        None
+    } else {
+        Some(cfg.ensure_token()?)
+    };
     let opts = server::ServerOptions {
         root: root.unwrap_or_else(|| cfg.repo_root()),
         bind,
@@ -2518,7 +3373,10 @@ fn serve(
     };
     let handle = server::start(opts, server::Logger::Stdout)?;
     let o = &handle.options;
-    println!("\x1b[1;34mdevcmd\x1b[0m git server \x1b[1m{}\x1b[0m", o.name);
+    println!(
+        "\x1b[1;34mdevcmd\x1b[0m git server \x1b[1m{}\x1b[0m",
+        o.name
+    );
     println!("  root     {}", o.root.display());
     for url in handle.urls() {
         println!("  url      {url}");
@@ -2542,25 +3400,38 @@ fn resolve_server(spec: &str) -> Result<String> {
         return Ok(util::server_base_url(spec));
     }
     if let Ok(found) = discovery::discover(Duration::from_millis(1500))
-        && let Some(s) = found.iter().find(|s| s.name.eq_ignore_ascii_case(spec) || s.host.eq_ignore_ascii_case(&format!("{spec}.local"))) {
-            return Ok(s.url());
-        }
+        && let Some(s) = found.iter().find(|s| {
+            s.name.eq_ignore_ascii_case(spec)
+                || s.host.eq_ignore_ascii_case(&format!("{spec}.local"))
+        })
+    {
+        return Ok(s.url());
+    }
     Ok(util::server_base_url(spec))
 }
 
 fn repos(device: Option<String>) -> Result<()> {
     let mut cfg = Config::load()?;
     let (repos, base) = match device {
-        None => (server::list_repos(&cfg.repo_root()), "this device".to_string()),
+        None => (
+            server::list_repos(&cfg.repo_root()),
+            "this device".to_string(),
+        ),
         Some(d) => match cfg.peer(&d).cloned() {
             Some(p) => {
                 peers::refresh(&mut cfg);
                 let p = cfg.peer(&p.id).cloned().unwrap_or(p);
-                (server::fetch_info(&peers::endpoint(&cfg, Some(&p))).with_context(|| format!("{} is not reachable", p.name))?.repos, p.slug.clone())
+                (
+                    server::fetch_info(&peers::endpoint(&cfg, Some(&p)))
+                        .with_context(|| format!("{} is not reachable", p.name))?
+                        .repos,
+                    p.slug.clone(),
+                )
             }
             None => {
                 let url = resolve_server(&d)?;
-                let ep = peers::endpoint_for_url(&cfg, &url).ok_or_else(|| anyhow!("invalid server {url}"))?;
+                let ep = peers::endpoint_for_url(&cfg, &url)
+                    .ok_or_else(|| anyhow!("invalid server {url}"))?;
                 (server::fetch_info(&ep)?.repos, url)
             }
         },
@@ -2569,24 +3440,52 @@ fn repos(device: Option<String>) -> Result<()> {
         println!("No repositories on {base}.");
     }
     for r in repos {
-        let clone = if base == "this device" { format!("devcmd clone {}/{}", util::slug(&cfg.device_name()), r.name.trim_end_matches(".git")) } else { format!("devcmd clone {base}/{}", r.name.trim_end_matches(".git")) };
-        println!("{:<28} {:<44} {}", r.name, clone, r.last_commit.unwrap_or_default());
+        let clone = if base == "this device" {
+            format!(
+                "devcmd clone {}/{}",
+                util::slug(&cfg.device_name()),
+                r.name.trim_end_matches(".git")
+            )
+        } else {
+            format!("devcmd clone {base}/{}", r.name.trim_end_matches(".git"))
+        };
+        println!(
+            "{:<28} {:<44} {}",
+            r.name,
+            clone,
+            r.last_commit.unwrap_or_default()
+        );
     }
     Ok(())
 }
 
-fn share(to: Option<String>, legacy: Option<String>, remote: &str, name: Option<String>) -> Result<()> {
+fn share(
+    to: Option<String>,
+    legacy: Option<String>,
+    remote: &str,
+    name: Option<String>,
+) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let root = git::repo_root(&cwd).context("not inside a git repository")?;
     let mut cfg = Config::load()?;
-    let name = name.unwrap_or_else(|| root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "repo".into()));
-    let name = if name.ends_with(".git") { name } else { format!("{name}.git") };
+    let name = name.unwrap_or_else(|| {
+        root.file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "repo".into())
+    });
+    let name = if name.ends_with(".git") {
+        name
+    } else {
+        format!("{name}.git")
+    };
     if !util::valid_repo_name(&name) {
         bail!("invalid repository name '{name}' (use letters, digits, '.', '_' and '-')");
     }
     let target = to.or(legacy);
     let url = match target.as_deref() {
-        Some(t) if cfg.peer(t).is_none() && (t.contains(':') || t.contains('.')) => format!("{}/{name}", resolve_server(t)?),
+        Some(t) if cfg.peer(t).is_none() && (t.contains(':') || t.contains('.')) => {
+            format!("{}/{name}", resolve_server(t)?)
+        }
         Some(t) => {
             peers::refresh(&mut cfg);
             peers::remote_url(&cfg, Some(t), &name)?
@@ -2597,7 +3496,11 @@ fn share(to: Option<String>, legacy: Option<String>, remote: &str, name: Option<
     let out = git::share(&root, remote, &url)?;
     println!("{out}\n✓ Remote '{remote}' → {url}");
     if target.is_none() {
-        println!("  Other devices:  devcmd clone {}/{}", util::slug(&cfg.device_name()), name.trim_end_matches(".git"));
+        println!(
+            "  Other devices:  devcmd clone {}/{}",
+            util::slug(&cfg.device_name()),
+            name.trim_end_matches(".git")
+        );
     }
     Ok(())
 }
@@ -2607,8 +3510,14 @@ fn clone(source: &str, dir: Option<PathBuf>) -> Result<()> {
     let url = if source.contains("://") {
         source.to_string()
     } else {
-        let (device, repo) = source.rsplit_once('/').ok_or_else(|| anyhow!("expected device/repo, e.g. devcmd clone laptop/app"))?;
-        let repo = if repo.ends_with(".git") { repo.to_string() } else { format!("{repo}.git") };
+        let (device, repo) = source
+            .rsplit_once('/')
+            .ok_or_else(|| anyhow!("expected device/repo, e.g. devcmd clone laptop/app"))?;
+        let repo = if repo.ends_with(".git") {
+            repo.to_string()
+        } else {
+            format!("{repo}.git")
+        };
         if cfg.peer(device).is_some() || peers::remote_url(&cfg, Some(device), &repo).is_ok() {
             peers::refresh(&mut cfg);
             peers::remote_url(&cfg, Some(device), &repo)?
@@ -2641,7 +3550,11 @@ fn credential(action: &str) -> Result<()> {
         }
     }
     let Some(host) = host else { return Ok(()) };
-    let host_port = if host.contains(':') { host } else { format!("{host}:80") };
+    let host_port = if host.contains(':') {
+        host
+    } else {
+        format!("{host}:80")
+    };
     let cfg = Config::load()?;
     if let Some(token) = cfg.token_for(&host_port) {
         let mut out = std::io::stdout().lock();

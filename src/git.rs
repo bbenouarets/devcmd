@@ -13,27 +13,51 @@ const SEP: char = '\x1f';
 
 pub fn cmd(dir: &Path) -> Command {
     let mut c = Command::new("git");
-    c.arg("-C").arg(dir).env("GIT_TERMINAL_PROMPT", "0").env("GIT_OPTIONAL_LOCKS", "0").stdin(Stdio::null());
+    c.arg("-C")
+        .arg(dir)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .stdin(Stdio::null());
     c
 }
 
 /// Runs git and returns stdout; a non-zero exit becomes an error carrying stderr.
 pub fn run(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = cmd(dir).args(args).output().map_err(|e| anyhow!("cannot run git: {e}"))?;
+    let out = cmd(dir)
+        .args(args)
+        .output()
+        .map_err(|e| anyhow!("cannot run git: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
         let err = String::from_utf8_lossy(&out.stderr);
-        let msg = if err.trim().is_empty() { String::from_utf8_lossy(&out.stdout).into_owned() } else { err.into_owned() };
+        let msg = if err.trim().is_empty() {
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        } else {
+            err.into_owned()
+        };
         Err(anyhow!("{}", msg.trim()))
     }
 }
 
 /// Like [`run`] but returns stdout and stderr combined (for user-facing output).
 pub fn run_verbose(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = cmd(dir).args(args).output().map_err(|e| anyhow!("cannot run git: {e}"))?;
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string();
-    if out.status.success() { Ok(text) } else { Err(anyhow!("{text}")) }
+    let out = cmd(dir)
+        .args(args)
+        .output()
+        .map_err(|e| anyhow!("cannot run git: {e}"))?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+    .trim()
+    .to_string();
+    if out.status.success() {
+        Ok(text)
+    } else {
+        Err(anyhow!("{text}"))
+    }
 }
 
 fn run_stdin(dir: &Path, args: &[&str], input: &str) -> Result<String> {
@@ -45,8 +69,18 @@ fn run_stdin(dir: &Path, args: &[&str], input: &str) -> Result<String> {
         .spawn()?;
     child.stdin.take().unwrap().write_all(input.as_bytes())?;
     let out = child.wait_with_output()?;
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string();
-    if out.status.success() { Ok(text) } else { Err(anyhow!("{text}")) }
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+    .trim()
+    .to_string();
+    if out.status.success() {
+        Ok(text)
+    } else {
+        Err(anyhow!("{text}"))
+    }
 }
 
 /// Applies a patch to the index (`reverse` unstages it). Line counts in the
@@ -71,7 +105,9 @@ pub fn apply_worktree(dir: &Path, patch: &str, reverse: bool) -> Result<String> 
 }
 
 pub fn repo_root(dir: &Path) -> Result<PathBuf> {
-    Ok(PathBuf::from(run(dir, &["rev-parse", "--show-toplevel"])?.trim()))
+    Ok(PathBuf::from(
+        run(dir, &["rev-parse", "--show-toplevel"])?.trim(),
+    ))
 }
 
 pub fn has_head(dir: &Path) -> bool {
@@ -118,7 +154,16 @@ pub struct Status {
 }
 
 pub fn status(dir: &Path) -> Result<Status> {
-    let out = run(dir, &["status", "--porcelain=v1", "-z", "--branch", "--untracked-files=all"])?;
+    let out = run(
+        dir,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--branch",
+            "--untracked-files=all",
+        ],
+    )?;
     let mut st = Status::default();
     let mut parts = out.split('\0').filter(|s| !s.is_empty());
     let mut staged = Vec::new();
@@ -137,18 +182,42 @@ pub fn status(dir: &Path) -> Result<Status> {
         let x = chars.next().unwrap();
         let y = chars.next().unwrap();
         let path = entry[3..].to_string();
-        let orig = if matches!(x, 'R' | 'C') { parts.next().map(str::to_string) } else { None };
+        let orig = if matches!(x, 'R' | 'C') {
+            parts.next().map(str::to_string)
+        } else {
+            None
+        };
         let xy = format!("{x}{y}");
         if xy == "??" {
-            untracked.push(FileChange { path, orig_path: None, code: '?', section: Section::Untracked });
+            untracked.push(FileChange {
+                path,
+                orig_path: None,
+                code: '?',
+                section: Section::Untracked,
+            });
         } else if matches!(xy.as_str(), "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU") {
-            conflicts.push(FileChange { path, orig_path: None, code: 'U', section: Section::Conflicted });
+            conflicts.push(FileChange {
+                path,
+                orig_path: None,
+                code: 'U',
+                section: Section::Conflicted,
+            });
         } else {
             if x != ' ' {
-                staged.push(FileChange { path: path.clone(), orig_path: orig.clone(), code: x, section: Section::Staged });
+                staged.push(FileChange {
+                    path: path.clone(),
+                    orig_path: orig.clone(),
+                    code: x,
+                    section: Section::Staged,
+                });
             }
             if y != ' ' {
-                unstaged.push(FileChange { path, orig_path: None, code: y, section: Section::Unstaged });
+                unstaged.push(FileChange {
+                    path,
+                    orig_path: None,
+                    code: y,
+                    section: Section::Unstaged,
+                });
             }
         }
     }
@@ -184,20 +253,39 @@ fn parse_branch_line(line: &str, st: &mut Status) {
 
 pub fn file_diff(dir: &Path, f: &FileChange) -> Result<String> {
     match f.section {
-        Section::Staged => run(dir, &["diff", "--no-color", "--no-ext-diff", "--cached", "--", &f.path]),
-        Section::Unstaged | Section::Conflicted => run(dir, &["diff", "--no-color", "--no-ext-diff", "--", &f.path]),
+        Section::Staged => run(
+            dir,
+            &[
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                "--cached",
+                "--",
+                &f.path,
+            ],
+        ),
+        Section::Unstaged | Section::Conflicted => {
+            run(dir, &["diff", "--no-color", "--no-ext-diff", "--", &f.path])
+        }
         Section::Untracked => {
             let path = dir.join(&f.path);
             let meta = std::fs::metadata(&path)?;
             if meta.len() > 512 * 1024 {
-                return Ok(format!("new file ({} KiB) – too large to preview", meta.len() / 1024));
+                return Ok(format!(
+                    "new file ({} KiB) – too large to preview",
+                    meta.len() / 1024
+                ));
             }
             let bytes = std::fs::read(&path)?;
             if bytes.contains(&0) {
                 return Ok("new binary file".into());
             }
             let text = String::from_utf8_lossy(&bytes);
-            let mut out = format!("new file: {}\n@@ -0,0 +1,{} @@\n", f.path, text.lines().count());
+            let mut out = format!(
+                "new file: {}\n@@ -0,0 +1,{} @@\n",
+                f.path,
+                text.lines().count()
+            );
             for l in text.lines() {
                 out.push('+');
                 out.push_str(l);
@@ -215,7 +303,11 @@ pub fn stage(dir: &Path, paths: &[&str]) -> Result<()> {
 }
 
 pub fn unstage(dir: &Path, paths: &[&str]) -> Result<()> {
-    let mut args: Vec<&str> = if has_head(dir) { vec!["restore", "--staged", "--"] } else { vec!["rm", "--cached", "-r", "-q", "--"] };
+    let mut args: Vec<&str> = if has_head(dir) {
+        vec!["restore", "--staged", "--"]
+    } else {
+        vec!["rm", "--cached", "-r", "-q", "--"]
+    };
     args.extend_from_slice(paths);
     run(dir, &args).map(drop)
 }
@@ -225,7 +317,11 @@ pub fn stage_all(dir: &Path) -> Result<()> {
 }
 
 pub fn unstage_all(dir: &Path) -> Result<()> {
-    if has_head(dir) { run(dir, &["reset", "-q"]).map(drop) } else { run(dir, &["rm", "--cached", "-r", "-q", "."]).map(drop) }
+    if has_head(dir) {
+        run(dir, &["reset", "-q"]).map(drop)
+    } else {
+        run(dir, &["rm", "--cached", "-r", "-q", "."]).map(drop)
+    }
 }
 
 pub fn discard(dir: &Path, f: &FileChange) -> Result<()> {
@@ -252,11 +348,15 @@ pub fn commit(dir: &Path, message: &str, amend: bool) -> Result<String> {
 }
 
 pub fn last_commit_message(dir: &Path) -> Option<String> {
-    run(dir, &["log", "-1", "--format=%B"]).ok().map(|s| s.trim_end().to_string())
+    run(dir, &["log", "-1", "--format=%B"])
+        .ok()
+        .map(|s| s.trim_end().to_string())
 }
 
 pub fn config_bool(dir: &Path, key: &str) -> bool {
-    run(dir, &["config", "--bool", key]).map(|s| s.trim() == "true").unwrap_or(false)
+    run(dir, &["config", "--bool", key])
+        .map(|s| s.trim() == "true")
+        .unwrap_or(false)
 }
 
 // ---------------------------------------------------------------- log
@@ -281,7 +381,14 @@ pub fn log(dir: &Path, all: bool, limit: usize) -> Result<Vec<LogLine>> {
         return Ok(Vec::new());
     }
     let n = format!("-n{limit}");
-    let mut args = vec!["log", "--graph", "--no-color", "--date=relative", &n, "--format=\x1f%h\x1f%an\x1f%ar\x1f%D\x1f%s"];
+    let mut args = vec![
+        "log",
+        "--graph",
+        "--no-color",
+        "--date=relative",
+        &n,
+        "--format=\x1f%h\x1f%an\x1f%ar\x1f%D\x1f%s",
+    ];
     if all {
         args.push("--all");
     }
@@ -302,7 +409,10 @@ pub fn log(dir: &Path, all: bool, limit: usize) -> Result<Vec<LogLine>> {
                     }),
                 }
             }
-            None => LogLine { graph: line.to_string(), commit: None },
+            None => LogLine {
+                graph: line.to_string(),
+                commit: None,
+            },
         })
         .collect())
 }
@@ -322,7 +432,16 @@ pub struct Branch {
 
 pub fn branches(dir: &Path) -> Result<Vec<Branch>> {
     let fmt = "--format=%(HEAD)%1f%(refname)%1f%(refname:short)%1f%(upstream:short)%1f%(upstream:track)%1f%(committerdate:relative)%1f%(contents:subject)%1f%(worktreepath)";
-    let out = run(dir, &["for-each-ref", "--sort=-committerdate", fmt, "refs/heads", "refs/remotes"])?;
+    let out = run(
+        dir,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            fmt,
+            "refs/heads",
+            "refs/remotes",
+        ],
+    )?;
     let mut list: Vec<Branch> = out
         .lines()
         .filter_map(|l| {
@@ -347,7 +466,11 @@ pub fn branches(dir: &Path) -> Result<Vec<Branch>> {
 
 pub fn switch(dir: &Path, branch: &Branch) -> Result<String> {
     if branch.remote {
-        let local = branch.name.split_once('/').map(|(_, b)| b).unwrap_or(&branch.name);
+        let local = branch
+            .name
+            .split_once('/')
+            .map(|(_, b)| b)
+            .unwrap_or(&branch.name);
         run_verbose(dir, &["switch", local])
     } else {
         run_verbose(dir, &["switch", &branch.name])
@@ -377,7 +500,11 @@ pub fn worktrees(dir: &Path) -> Result<Vec<Worktree>> {
             if let Some(w) = cur.take() {
                 list.push(w);
             }
-            cur = Some(Worktree { path: p.to_string(), main: list.is_empty(), ..Default::default() });
+            cur = Some(Worktree {
+                path: p.to_string(),
+                main: list.is_empty(),
+                ..Default::default()
+            });
         } else if let Some(w) = cur.as_mut() {
             if let Some(h) = line.strip_prefix("HEAD ") {
                 w.head = h.chars().take(7).collect();
@@ -400,20 +527,44 @@ pub fn worktrees(dir: &Path) -> Result<Vec<Worktree>> {
 
 /// Default location for a new worktree: next to the main worktree.
 pub fn default_worktree_path(dir: &Path, branch: &str) -> PathBuf {
-    let main = worktrees(dir).ok().and_then(|w| w.into_iter().next()).map(|w| PathBuf::from(w.path));
+    let main = worktrees(dir)
+        .ok()
+        .and_then(|w| w.into_iter().next())
+        .map(|w| PathBuf::from(w.path));
     let main = main.unwrap_or_else(|| dir.to_path_buf());
-    let name = main.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "repo".into());
-    main.parent().unwrap_or(Path::new(".")).join(format!("{name}-{}", crate::util::slug(branch)))
+    let name = main
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "repo".into());
+    main.parent()
+        .unwrap_or(Path::new("."))
+        .join(format!("{name}-{}", crate::util::slug(branch)))
 }
 
 pub fn add_worktree(dir: &Path, path: &str, branch: &str) -> Result<String> {
-    let exists = run(dir, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok();
+    let exists = run(
+        dir,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+    )
+    .is_ok();
     if exists {
         run_verbose(dir, &["worktree", "add", path, branch])
     } else {
-        let remote = run(dir, &["for-each-ref", "--format=%(refname:short)", &format!("refs/remotes/*/{branch}")])
-            .ok()
-            .and_then(|s| s.lines().next().map(str::to_string));
+        let remote = run(
+            dir,
+            &[
+                "for-each-ref",
+                "--format=%(refname:short)",
+                &format!("refs/remotes/*/{branch}"),
+            ],
+        )
+        .ok()
+        .and_then(|s| s.lines().next().map(str::to_string));
         match remote {
             Some(r) => run_verbose(dir, &["worktree", "add", "--track", "-b", branch, path, &r]),
             None => run_verbose(dir, &["worktree", "add", "-b", branch, path]),
@@ -436,7 +587,11 @@ pub fn stashes(dir: &Path) -> Result<Vec<Stash>> {
         .lines()
         .filter_map(|l| {
             let mut f = l.splitn(3, SEP);
-            Some(Stash { reference: f.next()?.into(), date: f.next()?.into(), message: f.next().unwrap_or("").into() })
+            Some(Stash {
+                reference: f.next()?.into(),
+                date: f.next()?.into(),
+                message: f.next().unwrap_or("").into(),
+            })
         })
         .collect())
 }
@@ -461,7 +616,11 @@ pub fn push(dir: &Path) -> Result<String> {
         return run_verbose(dir, &["push"]);
     }
     let remotes = remotes(dir);
-    let Some((remote, _)) = remotes.iter().find(|(n, _)| n == "origin").or(remotes.first()) else {
+    let Some((remote, _)) = remotes
+        .iter()
+        .find(|(n, _)| n == "origin")
+        .or(remotes.first())
+    else {
         bail!("no remote configured – use the Server tab or `devcmd share` to add one");
     };
     run_verbose(dir, &["push", "-u", remote, "HEAD"])
@@ -471,15 +630,27 @@ pub fn push(dir: &Path) -> Result<String> {
 
 /// Configures the devcmd credential helper for `url` in the repository at `dir`.
 pub fn install_credential_helper(dir: &Path, url: &str) -> Result<()> {
-    let Some(host_port) = crate::util::host_port(url) else { return Ok(()) };
+    let Some(host_port) = crate::util::host_port(url) else {
+        return Ok(());
+    };
     let exe = std::env::current_exe()?;
     let exe = exe.to_string_lossy().replace('\'', "'\\''");
     let key = format!("credential.http://{host_port}.helper");
     // An empty value first resets helpers inherited from the global config.
     let _ = run(dir, &["config", "--unset-all", &key]);
     run(dir, &["config", "--add", &key, ""])?;
-    run(dir, &["config", "--add", &key, &format!("!'{exe}' credential")])?;
-    run(dir, &["config", &format!("credential.http://{host_port}.username"), "devcmd"])?;
+    run(
+        dir,
+        &["config", "--add", &key, &format!("!'{exe}' credential")],
+    )?;
+    run(
+        dir,
+        &[
+            "config",
+            &format!("credential.http://{host_port}.username"),
+            "devcmd",
+        ],
+    )?;
     Ok(())
 }
 
@@ -509,12 +680,25 @@ pub fn clone(url: &str, target: &Path) -> Result<String> {
     let exe = exe.to_string_lossy().replace('\'', "'\\''");
     let helper = format!("credential.helper=!'{exe}' credential");
     let out = Command::new("git")
-        .args(["-c", "credential.helper=", "-c", &helper, "clone", &fetch_url])
+        .args([
+            "-c",
+            "credential.helper=",
+            "-c",
+            &helper,
+            "clone",
+            &fetch_url,
+        ])
         .arg(target)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .output()?;
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+    .trim()
+    .to_string();
     if !out.status.success() {
         bail!("{text}");
     }
@@ -533,7 +717,15 @@ mod tests {
     fn branch_line() {
         let mut st = Status::default();
         parse_branch_line("main...origin/main [ahead 2, behind 1]", &mut st);
-        assert_eq!((st.branch.as_str(), st.upstream.as_deref(), st.ahead, st.behind), ("main", Some("origin/main"), 2, 1));
+        assert_eq!(
+            (
+                st.branch.as_str(),
+                st.upstream.as_deref(),
+                st.ahead,
+                st.behind
+            ),
+            ("main", Some("origin/main"), 2, 1)
+        );
         let mut st = Status::default();
         parse_branch_line("No commits yet on dev", &mut st);
         assert_eq!(st.branch, "dev");

@@ -83,7 +83,12 @@ pub fn docker_socket() -> Option<PathBuf> {
         candidates.push(PathBuf::from(r).join("docker.sock"));
     }
     if let Some(h) = dirs::home_dir() {
-        for p in [".docker/run/docker.sock", ".colima/default/docker.sock", ".orbstack/run/docker.sock", ".rd/docker.sock"] {
+        for p in [
+            ".docker/run/docker.sock",
+            ".colima/default/docker.sock",
+            ".orbstack/run/docker.sock",
+            ".rd/docker.sock",
+        ] {
             candidates.push(h.join(p));
         }
     }
@@ -163,7 +168,9 @@ static PENDING: Mutex<Vec<(String, String, Target)>> = Mutex::new(Vec::new());
 
 fn take_pending(id: &str, client: &str) -> Option<Target> {
     let mut p = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-    let i = p.iter().position(|(pid, c, _)| util::secure_eq(pid, id) && c == client)?;
+    let i = p
+        .iter()
+        .position(|(pid, c, _)| util::secure_eq(pid, id) && c == client)?;
     Some(p.remove(i).2)
 }
 
@@ -173,7 +180,9 @@ fn reply(req: Request, code: u16, text: impl Into<String>) -> Result<()> {
 }
 
 fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
-    query.split('&').find_map(|kv| kv.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
+    query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
 }
 
 /// Copies until EOF, flushing every chunk (interactive streams).
@@ -194,7 +203,14 @@ fn pump(mut from: impl Read, mut to: impl Write) -> io::Result<u64> {
 }
 
 /// Entry point for `/api/tunnel/*` (the request is already authenticated).
-pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>, password: Option<String>, log: &dyn Fn(String)) -> Result<()> {
+pub fn serve(
+    mut req: Request,
+    path: &str,
+    query: &str,
+    own_token: Option<&str>,
+    password: Option<String>,
+    log: &dyn Fn(String),
+) -> Result<()> {
     let Some(client) = crate::build::requester(own_token, password.as_deref()) else {
         return reply(req, 403, "tunnels are only available to paired devices\n");
     };
@@ -209,76 +225,193 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
             let target = match kind {
                 "docker" => {
                     if !cfg.allows(crate::config::ShareKind::Docker, &client) {
-                        return reply(req, 403, format!("{} does not share Docker – run `devcmd allow docker` there\n", cfg.device_name()));
+                        return reply(
+                            req,
+                            403,
+                            format!(
+                                "{} does not share Docker – run `devcmd allow docker` there\n",
+                                cfg.device_name()
+                            ),
+                        );
                     }
                     crate::audit::record(&client, "docker", "Docker engine");
                     #[cfg(unix)]
                     {
                         let Some(sock) = docker_socket() else {
-                            return reply(req, 503, format!("no Docker engine is running on {}\n", cfg.device_name()));
+                            return reply(
+                                req,
+                                503,
+                                format!("no Docker engine is running on {}\n", cfg.device_name()),
+                            );
                         };
                         match std::os::unix::net::UnixStream::connect(&sock) {
                             Ok(s) => Target::Unix(s),
-                            Err(e) => return reply(req, 503, format!("cannot reach Docker on {} ({}): {e}\n", cfg.device_name(), sock.display())),
+                            Err(e) => {
+                                return reply(
+                                    req,
+                                    503,
+                                    format!(
+                                        "cannot reach Docker on {} ({}): {e}\n",
+                                        cfg.device_name(),
+                                        sock.display()
+                                    ),
+                                );
+                            }
                         }
                     }
                     #[cfg(not(unix))]
-                    return reply(req, 501, "sharing Docker is not supported on this platform yet\n");
+                    return reply(
+                        req,
+                        501,
+                        "sharing Docker is not supported on this platform yet\n",
+                    );
                 }
                 "tcp" => {
                     if !cfg.allows(crate::config::ShareKind::Ports, &client) {
-                        return reply(req, 403, format!("{} does not share its ports – run `devcmd allow ports` there\n", cfg.device_name()));
+                        return reply(
+                            req,
+                            403,
+                            format!(
+                                "{} does not share its ports – run `devcmd allow ports` there\n",
+                                cfg.device_name()
+                            ),
+                        );
                     }
-                    let Some(port) = query_param(query, "port").and_then(|p| p.parse::<u16>().ok()).filter(|p| *p > 0) else {
+                    let Some(port) = query_param(query, "port")
+                        .and_then(|p| p.parse::<u16>().ok())
+                        .filter(|p| *p > 0)
+                    else {
                         return reply(req, 400, "invalid port\n");
                     };
                     crate::audit::record(&client, "ports", &format!("port {port}"));
                     // Only services of this device; never a relay into the network.
-                    let conn = TcpStream::connect_timeout(&(std::net::Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(3))
-                        .or_else(|_| TcpStream::connect_timeout(&(std::net::Ipv6Addr::LOCALHOST, port).into(), Duration::from_secs(3)));
+                    let conn = TcpStream::connect_timeout(
+                        &(std::net::Ipv4Addr::LOCALHOST, port).into(),
+                        Duration::from_secs(3),
+                    )
+                    .or_else(|_| {
+                        TcpStream::connect_timeout(
+                            &(std::net::Ipv6Addr::LOCALHOST, port).into(),
+                            Duration::from_secs(3),
+                        )
+                    });
                     match conn {
                         Ok(s) => {
                             s.set_nodelay(true).ok();
                             Target::Tcp(s)
                         }
-                        Err(e) => return reply(req, 502, format!("nothing listens on port {port} on {} ({e})\n", cfg.device_name())),
+                        Err(e) => {
+                            return reply(
+                                req,
+                                502,
+                                format!(
+                                    "nothing listens on port {port} on {} ({e})\n",
+                                    cfg.device_name()
+                                ),
+                            );
+                        }
                     }
                 }
                 "t3" => {
                     // T3 Code's server here, for `devcmd t3 chat --on` (its ticket: /api/t3/ticket).
                     if !cfg.allows(crate::config::ShareKind::T3, &client) {
-                        return reply(req, 403, format!("{} does not share T3 Code – run `devcmd allow t3` there\n", cfg.device_name()));
+                        return reply(
+                            req,
+                            403,
+                            format!(
+                                "{} does not share T3 Code – run `devcmd allow t3` there\n",
+                                cfg.device_name()
+                            ),
+                        );
                     }
                     let Some(port) = crate::t3::server_port() else {
-                        return reply(req, 503, format!("T3 Code is not running on {}\n", cfg.device_name()));
+                        return reply(
+                            req,
+                            503,
+                            format!("T3 Code is not running on {}\n", cfg.device_name()),
+                        );
                     };
-                    match TcpStream::connect_timeout(&(std::net::Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(3)) {
+                    match TcpStream::connect_timeout(
+                        &(std::net::Ipv4Addr::LOCALHOST, port).into(),
+                        Duration::from_secs(3),
+                    ) {
                         Ok(s) => {
                             s.set_nodelay(true).ok();
                             Target::Tcp(s)
                         }
-                        Err(e) => return reply(req, 502, format!("T3 Code does not answer on {} ({e})\n", cfg.device_name())),
+                        Err(e) => {
+                            return reply(
+                                req,
+                                502,
+                                format!("T3 Code does not answer on {} ({e})\n", cfg.device_name()),
+                            );
+                        }
                     }
                 }
                 "shell" => {
                     if !cfg.allows(crate::config::ShareKind::Shell, &client) {
-                        return reply(req, 403, format!("{} does not share a shell – run `devcmd allow shell` there\n", cfg.device_name()));
+                        return reply(
+                            req,
+                            403,
+                            format!(
+                                "{} does not share a shell – run `devcmd allow shell` there\n",
+                                cfg.device_name()
+                            ),
+                        );
                     }
                     #[cfg(unix)]
                     {
-                        let num = |k: &str, d: u16| query_param(query, k).and_then(|v| v.parse::<u16>().ok()).filter(|v| *v > 0).unwrap_or(d);
+                        let num = |k: &str, d: u16| {
+                            query_param(query, k)
+                                .and_then(|v| v.parse::<u16>().ok())
+                                .filter(|v| *v > 0)
+                                .unwrap_or(d)
+                        };
                         let text = |k: &str| {
                             query_param(query, k)
-                                .and_then(|v| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(v).ok())
+                                .and_then(|v| {
+                                    base64::engine::general_purpose::URL_SAFE_NO_PAD
+                                        .decode(v)
+                                        .ok()
+                                })
                                 .and_then(|b| String::from_utf8(b).ok())
                         };
-                        match spawn_shell(num("cols", 80), num("rows", 24), text("term"), text("lang"), text("cmd")) {
+                        match spawn_shell(
+                            num("cols", 80),
+                            num("rows", 24),
+                            text("term"),
+                            text("lang"),
+                            text("cmd"),
+                        ) {
                             Ok((f, pid)) => {
-                                crate::audit::record(&client, "shell", &text("cmd").map(|c| format!("command: {c}")).unwrap_or_else(|| "interactive shell".into()));
-                                log(format!("shell for {} started", if local { "this device".to_string() } else { cfg.peers.iter().find(|p| p.id == client).map(|p| p.name.clone()).unwrap_or_default() }));
+                                crate::audit::record(
+                                    &client,
+                                    "shell",
+                                    &text("cmd")
+                                        .map(|c| format!("command: {c}"))
+                                        .unwrap_or_else(|| "interactive shell".into()),
+                                );
+                                log(format!(
+                                    "shell for {} started",
+                                    if local {
+                                        "this device".to_string()
+                                    } else {
+                                        cfg.peers
+                                            .iter()
+                                            .find(|p| p.id == client)
+                                            .map(|p| p.name.clone())
+                                            .unwrap_or_default()
+                                    }
+                                ));
                                 Target::Pty(f, pid)
                             }
-                            Err(e) => return reply(req, 500, format!("cannot start a shell on {}: {e}\n", cfg.device_name())),
+                            Err(e) => {
+                                return reply(
+                                    req,
+                                    500,
+                                    format!("cannot start a shell on {}: {e}\n", cfg.device_name()),
+                                );
+                            }
                         }
                     }
                     #[cfg(not(unix))]
@@ -297,7 +430,11 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
             #[cfg(not(unix))]
             let shell_pid: Option<i32> = None;
             let id = util::random_token();
-            PENDING.lock().unwrap_or_else(|e| e.into_inner()).push((id.clone(), client.clone(), target));
+            PENDING.lock().unwrap_or_else(|e| e.into_inner()).push((
+                id.clone(),
+                client.clone(),
+                target,
+            ));
             // The upload connection must follow quickly.
             let wid = id.clone();
             let wclient = client.clone();
@@ -308,7 +445,11 @@ pub fn serve(mut req: Request, path: &str, query: &str, own_token: Option<&str>,
                 }
             });
             let mut out = req.into_writer();
-            let frames_header = if shell_pid.is_some() { "X-Devcmd-Frames: 1\r\n" } else { "" };
+            let frames_header = if shell_pid.is_some() {
+                "X-Devcmd-Frames: 1\r\n"
+            } else {
+                ""
+            };
             out.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-cache\r\n{frames_header}Connection: close\r\n\r\n{id}\n").as_bytes())?;
             out.flush()?;
             let result = match shell_pid {
@@ -359,7 +500,14 @@ pub struct Tunnel {
 }
 
 fn auth_header(token: Option<&str>) -> String {
-    token.map(|t| format!("Authorization: Basic {}\r\n", base64::engine::general_purpose::STANDARD.encode(format!("devcmd:{t}")))).unwrap_or_default()
+    token
+        .map(|t| {
+            format!(
+                "Authorization: Basic {}\r\n",
+                base64::engine::general_purpose::STANDARD.encode(format!("devcmd:{t}"))
+            )
+        })
+        .unwrap_or_default()
 }
 
 /// Opens a tunnel to `kind` (`docker`, `tcp&port=N`) on the device at `ep`.
@@ -377,7 +525,11 @@ pub fn open(ep: &Endpoint, query: &str) -> Result<Tunnel> {
     let mut down = BufReader::new(a);
     let mut line = String::new();
     down.read_line(&mut line)?;
-    let status: u16 = line.split_whitespace().nth(1).and_then(|s| s.parse().ok()).ok_or_else(|| anyhow!("invalid answer from {host_port}"))?;
+    let status: u16 = line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| anyhow!("invalid answer from {host_port}"))?;
     let mut framed = false;
     loop {
         line.clear();
@@ -396,7 +548,8 @@ pub fn open(ep: &Endpoint, query: &str) -> Result<Tunnel> {
             "{}",
             match status {
                 401 => "not paired with this device any more – pair again".to_string(),
-                404 if text == "not found" => "the device runs an older devcmd without tunnels – update it".into(),
+                404 if text == "not found" =>
+                    "the device runs an older devcmd without tunnels – update it".into(),
                 _ if text.is_empty() => format!("HTTP {status}"),
                 _ => text.to_string(),
             }
@@ -424,7 +577,12 @@ pub fn open(ep: &Endpoint, query: &str) -> Result<Tunnel> {
 }
 
 /// Joins a local connection with a tunnel until both sides are done.
-fn relay(local_read: Box<dyn Read + Send>, local_write: Box<dyn Write + Send>, shut_local: Box<dyn Fn(Shutdown) + Send>, t: Tunnel) {
+fn relay(
+    local_read: Box<dyn Read + Send>,
+    local_write: Box<dyn Write + Send>,
+    shut_local: Box<dyn Fn(Shutdown) + Send>,
+    t: Tunnel,
+) {
     let Tunnel { down, up, .. } = t;
     let up_closer = up.tcp().try_clone().ok();
     let upload = std::thread::spawn(move || {
@@ -445,7 +603,14 @@ fn relay_tcp(local: TcpStream, t: Tunnel) -> io::Result<()> {
     local.set_nodelay(true).ok();
     let r = local.try_clone()?;
     let w = local.try_clone()?;
-    relay(Box::new(r), Box::new(w), Box::new(move |how| { let _ = local.shutdown(how); }), t);
+    relay(
+        Box::new(r),
+        Box::new(w),
+        Box::new(move |how| {
+            let _ = local.shutdown(how);
+        }),
+        t,
+    );
     Ok(())
 }
 
@@ -453,7 +618,14 @@ fn relay_tcp(local: TcpStream, t: Tunnel) -> io::Result<()> {
 fn relay_unix(local: std::os::unix::net::UnixStream, t: Tunnel) -> io::Result<()> {
     let r = local.try_clone()?;
     let w = local.try_clone()?;
-    relay(Box::new(r), Box::new(w), Box::new(move |how| { let _ = local.shutdown(how); }), t);
+    relay(
+        Box::new(r),
+        Box::new(w),
+        Box::new(move |how| {
+            let _ = local.shutdown(how);
+        }),
+        t,
+    );
     Ok(())
 }
 
@@ -461,7 +633,9 @@ fn relay_unix(local: std::os::unix::net::UnixStream, t: Tunnel) -> io::Result<()
 /// keeps addresses up to date).
 fn endpoint(slug: &str) -> Result<Endpoint> {
     let cfg = Config::load()?;
-    let p = cfg.peer(slug).ok_or_else(|| anyhow!("'{slug}' is not paired"))?;
+    let p = cfg
+        .peer(slug)
+        .ok_or_else(|| anyhow!("'{slug}' is not paired"))?;
     if p.addr.is_empty() {
         bail!("address of {} unknown – is it online?", p.name);
     }
@@ -469,27 +643,53 @@ fn endpoint(slug: &str) -> Result<Endpoint> {
 }
 
 /// The paired device to use: `on`, or the only online one that offers `what`.
-fn pick(cfg: &mut Config, on: Option<&str>, what: &str, offers: fn(&Access) -> Result<(), String>) -> Result<Peer> {
+fn pick(
+    cfg: &mut Config,
+    on: Option<&str>,
+    what: &str,
+    offers: fn(&Access) -> Result<(), String>,
+) -> Result<Peer> {
     let probe = |cfg: &Config, p: &Peer| -> Result<Access> {
         if p.addr.is_empty() {
             bail!("address of {} unknown", p.name);
         }
-        let (status, body) = server::http("GET", &peers::endpoint(cfg, Some(p)), "/api/info", None, Duration::from_secs(3))?;
+        let (status, body) = server::http(
+            "GET",
+            &peers::endpoint(cfg, Some(p)),
+            "/api/info",
+            None,
+            Duration::from_secs(3),
+        )?;
         match status {
             200 => {
                 let info: server::ServerInfo = serde_json::from_str(&body)?;
-                info.access.ok_or_else(|| anyhow!("{} runs an older devcmd without tunnels – update it", p.name))
+                info.access.ok_or_else(|| {
+                    anyhow!(
+                        "{} runs an older devcmd without tunnels – update it",
+                        p.name
+                    )
+                })
             }
-            401 => bail!("{} does not accept this device any more – pair again", p.name),
+            401 => bail!(
+                "{} does not accept this device any more – pair again",
+                p.name
+            ),
             s => bail!("{} answered HTTP {s}", p.name),
         }
     };
     let candidates: Vec<Peer> = match on {
-        Some(s) => vec![cfg.peer(s).cloned().ok_or_else(|| anyhow!("'{s}' is not paired – run `devcmd pair` on it and enter the code here"))?],
-        None if cfg.peers.is_empty() => bail!("no paired device – run `devcmd pair` on the other device and `devcmd pair <code>` here"),
+        Some(s) => vec![cfg.peer(s).cloned().ok_or_else(|| {
+            anyhow!("'{s}' is not paired – run `devcmd pair` on it and enter the code here")
+        })?],
+        None if cfg.peers.is_empty() => bail!(
+            "no paired device – run `devcmd pair` on the other device and `devcmd pair <code>` here"
+        ),
         None => cfg.peers.clone(),
     };
-    let mut results: Vec<(Peer, Result<Access>)> = candidates.iter().map(|p| (p.clone(), probe(cfg, p))).collect();
+    let mut results: Vec<(Peer, Result<Access>)> = candidates
+        .iter()
+        .map(|p| (p.clone(), probe(cfg, p)))
+        .collect();
     if results.iter().any(|(_, r)| r.is_err()) {
         peers::refresh(cfg);
         for (p, r) in results.iter_mut() {
@@ -507,21 +707,41 @@ fn pick(cfg: &mut Config, on: Option<&str>, what: &str, offers: fn(&Access) -> R
         return Ok(p);
     }
     let online = results.iter().filter(|(_, r)| r.is_ok()).count();
-    let mut ok: Vec<Peer> = results.into_iter().filter(|(_, r)| r.as_ref().is_ok_and(|a| offers(a).is_ok())).map(|(p, _)| p).collect();
+    let mut ok: Vec<Peer> = results
+        .into_iter()
+        .filter(|(_, r)| r.as_ref().is_ok_and(|a| offers(a).is_ok()))
+        .map(|(p, _)| p)
+        .collect();
     match ok.len() {
         1 => Ok(ok.pop().expect("one")),
         0 if online == 0 => bail!("no paired device is online"),
-        0 => bail!("no online device shares {what} – run `devcmd allow {what}` on the device that should"),
-        _ => bail!("several devices share {what} ({}) – choose one with --on <device>", ok.iter().map(|p| p.slug.as_str()).collect::<Vec<_>>().join(", ")),
+        0 => bail!(
+            "no online device shares {what} – run `devcmd allow {what}` on the device that should"
+        ),
+        _ => bail!(
+            "several devices share {what} ({}) – choose one with --on <device>",
+            ok.iter()
+                .map(|p| p.slug.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     }
 }
 
 fn offers_shell(a: &Access) -> Result<(), String> {
-    if a.shell { Ok(()) } else { Err("does not share a shell – run `devcmd allow shell` there".into()) }
+    if a.shell {
+        Ok(())
+    } else {
+        Err("does not share a shell – run `devcmd allow shell` there".into())
+    }
 }
 
 fn offers_ports(a: &Access) -> Result<(), String> {
-    if a.ports { Ok(()) } else { Err("does not share its ports – run `devcmd allow ports` there".into()) }
+    if a.ports {
+        Ok(())
+    } else {
+        Err("does not share its ports – run `devcmd allow ports` there".into())
+    }
 }
 
 fn offers_docker(a: &Access) -> Result<(), String> {
@@ -536,7 +756,12 @@ fn offers_docker(a: &Access) -> Result<(), String> {
 
 /// `devcmd forward`: `5432` or `15432:5432` (local:remote).
 pub fn parse_forward(spec: &str) -> Result<(u16, u16)> {
-    let parse = |s: &str| s.parse::<u16>().ok().filter(|p| *p > 0).ok_or_else(|| anyhow!("invalid port '{s}' (use 5432 or 15432:5432)"));
+    let parse = |s: &str| {
+        s.parse::<u16>()
+            .ok()
+            .filter(|p| *p > 0)
+            .ok_or_else(|| anyhow!("invalid port '{s}' (use 5432 or 15432:5432)"))
+    };
     match spec.split_once(':') {
         Some((l, r)) => Ok((parse(l)?, parse(r)?)),
         None => {
@@ -548,7 +773,13 @@ pub fn parse_forward(spec: &str) -> Result<(u16, u16)> {
 
 /// Accepts connections on `l` and tunnels each to `remote` on the device
 /// `slug`, until `stop` is set.
-fn serve_forward(l: TcpListener, slug: String, local: u16, query: String, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<()> {
+fn serve_forward(
+    l: TcpListener,
+    slug: String,
+    local: u16,
+    query: String,
+    stop: Arc<AtomicBool>,
+) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let _ = l.set_nonblocking(true);
         while !stop.load(Ordering::SeqCst) {
@@ -587,17 +818,31 @@ pub struct Forwarding {
 impl Forwarding {
     /// Forwards `localhost:local` (or the next free port) to `remote` on `slug`.
     pub fn start(slug: &str, local: u16, remote: u16) -> Result<Forwarding> {
-        let (l, local) = bind_near(local).ok_or_else(|| anyhow!("no free local port near {local}"))?;
+        let (l, local) =
+            bind_near(local).ok_or_else(|| anyhow!("no free local port near {local}"))?;
         let stop = Arc::new(AtomicBool::new(false));
-        serve_forward(l, slug.to_string(), local, format!("kind=tcp&port={remote}"), stop.clone());
+        serve_forward(
+            l,
+            slug.to_string(),
+            local,
+            format!("kind=tcp&port={remote}"),
+            stop.clone(),
+        );
         Ok(Forwarding { local, stop })
     }
 
     /// Forwards exactly `localhost:local` to `remote` on `slug` (no other port).
     pub fn start_exact(slug: &str, local: u16, remote: u16) -> Result<Forwarding> {
-        let l = TcpListener::bind(("127.0.0.1", local)).with_context(|| format!("port {local} is taken here"))?;
+        let l = TcpListener::bind(("127.0.0.1", local))
+            .with_context(|| format!("port {local} is taken here"))?;
         let stop = Arc::new(AtomicBool::new(false));
-        serve_forward(l, slug.to_string(), local, format!("kind=tcp&port={remote}"), stop.clone());
+        serve_forward(
+            l,
+            slug.to_string(),
+            local,
+            format!("kind=tcp&port={remote}"),
+            stop.clone(),
+        );
         Ok(Forwarding { local, stop })
     }
 }
@@ -622,49 +867,89 @@ impl Drop for Forwarding {
 
 /// Binds `127.0.0.1:port`, or – taken – port+10000, +20000, … (same last digits).
 fn bind_near(port: u16) -> Option<(TcpListener, u16)> {
-    std::iter::once(port as u32).chain((1..=5).map(|i| port as u32 + i * 10000)).filter(|p| *p <= 65535).find_map(|p| TcpListener::bind(("127.0.0.1", p as u16)).ok().map(|l| (l, p as u16)))
+    std::iter::once(port as u32)
+        .chain((1..=5).map(|i| port as u32 + i * 10000))
+        .filter(|p| *p <= 65535)
+        .find_map(|p| {
+            TcpListener::bind(("127.0.0.1", p as u16))
+                .ok()
+                .map(|l| (l, p as u16))
+        })
 }
 
 /// Starts forwarding `specs` from `on` in the background (for `devcmd up`);
 /// the threads run until the process ends.
-pub fn start_forwards(on: Option<String>, specs: &[String]) -> Result<Vec<std::thread::JoinHandle<()>>> {
+pub fn start_forwards(
+    on: Option<String>,
+    specs: &[String],
+) -> Result<Vec<std::thread::JoinHandle<()>>> {
     let mut cfg = Config::load()?;
-    let pairs = specs.iter().map(|s| parse_forward(s)).collect::<Result<Vec<_>>>()?;
+    let pairs = specs
+        .iter()
+        .map(|s| parse_forward(s))
+        .collect::<Result<Vec<_>>>()?;
     let peer = pick(&mut cfg, on.as_deref(), "ports", offers_ports)?;
     let mut listeners = Vec::new();
     for (local, remote) in &pairs {
-        let l = TcpListener::bind(("127.0.0.1", *local)).with_context(|| format!("port {local} is already in use here – use other:{remote} in .devcmd.toml"))?;
+        let l = TcpListener::bind(("127.0.0.1", *local)).with_context(|| {
+            format!("port {local} is already in use here – use other:{remote} in .devcmd.toml")
+        })?;
         listeners.push((l, *local, *remote));
     }
     let never = Arc::new(AtomicBool::new(false));
     Ok(listeners
         .into_iter()
         .map(|(l, local, remote)| {
-            println!("\x1b[32m●\x1b[0m localhost:{local}  →  {} port {remote}", peer.name);
-            serve_forward(l, peer.slug.clone(), local, format!("kind=tcp&port={remote}"), never.clone())
+            println!(
+                "\x1b[32m●\x1b[0m localhost:{local}  →  {} port {remote}",
+                peer.name
+            );
+            serve_forward(
+                l,
+                peer.slug.clone(),
+                local,
+                format!("kind=tcp&port={remote}"),
+                never.clone(),
+            )
         })
         .collect())
 }
 
 pub fn forward(on: Option<String>, specs: Vec<String>, auto: bool) -> Result<()> {
     let mut cfg = Config::load()?;
-    let pairs = specs.iter().map(|s| parse_forward(s)).collect::<Result<Vec<_>>>()?;
+    let pairs = specs
+        .iter()
+        .map(|s| parse_forward(s))
+        .collect::<Result<Vec<_>>>()?;
     let peer = pick(&mut cfg, on.as_deref(), "ports", offers_ports)?;
     let mut listeners = Vec::new();
     for (local, remote) in &pairs {
-        let l = TcpListener::bind(("127.0.0.1", *local)).with_context(|| format!("port {local} is already in use here – use other:{remote}"))?;
+        let l = TcpListener::bind(("127.0.0.1", *local))
+            .with_context(|| format!("port {local} is already in use here – use other:{remote}"))?;
         listeners.push((l, *local, *remote));
     }
     for (_, local, remote) in &listeners {
-        println!("\x1b[32m●\x1b[0m localhost:{local}  →  {} port {remote}", peer.name);
+        println!(
+            "\x1b[32m●\x1b[0m localhost:{local}  →  {} port {remote}",
+            peer.name
+        );
     }
     let never = Arc::new(AtomicBool::new(false));
     let mut handles = Vec::new();
     for (l, local, remote) in listeners {
-        handles.push(serve_forward(l, peer.slug.clone(), local, format!("kind=tcp&port={remote}"), never.clone()));
+        handles.push(serve_forward(
+            l,
+            peer.slug.clone(),
+            local,
+            format!("kind=tcp&port={remote}"),
+            never.clone(),
+        ));
     }
     if auto {
-        println!("\x1b[2mWatching {} for dev servers – new ones are forwarded automatically. Ctrl-C stops.\x1b[0m", peer.name);
+        println!(
+            "\x1b[2mWatching {} for dev servers – new ones are forwarded automatically. Ctrl-C stops.\x1b[0m",
+            peer.name
+        );
         return auto_forward(&cfg, &peer, pairs.iter().map(|p| p.1).collect());
     }
     println!("\x1b[2mCtrl-C stops forwarding.\x1b[0m");
@@ -679,7 +964,10 @@ fn auto_forward(cfg: &Config, peer: &Peer, fixed: Vec<u16>) -> Result<()> {
     let mut active: HashMap<u16, (Forwarding, String)> = HashMap::new();
     let mut warned = false;
     loop {
-        let p = Config::load().ok().and_then(|c| c.peer(&peer.id).cloned()).unwrap_or_else(|| peer.clone());
+        let p = Config::load()
+            .ok()
+            .and_then(|c| c.peer(&peer.id).cloned())
+            .unwrap_or_else(|| peer.clone());
         let list = server::http("GET", &peers::endpoint(cfg, Some(&p)), "/api/ports", None, Duration::from_secs(5)).ok().and_then(|(status, body)| {
             if status == 404 && !warned {
                 eprintln!("\x1b[33m!\x1b[0m {} runs an older devcmd without `ports` – update it (devcmd update --all)", p.name);
@@ -689,24 +977,42 @@ fn auto_forward(cfg: &Config, peer: &Peer, fixed: Vec<u16>) -> Result<()> {
         match list {
             Some(list) => {
                 warned = false;
-                let dev: Vec<&crate::ports::Listener> = list.iter().filter(|l| l.dev && !fixed.contains(&l.port)).collect();
+                let dev: Vec<&crate::ports::Listener> = list
+                    .iter()
+                    .filter(|l| l.dev && !fixed.contains(&l.port))
+                    .collect();
                 for l in &dev {
                     if active.contains_key(&l.port) {
                         continue;
                     }
-                    let what = l.container.as_ref().map(|c| format!("docker: {c}")).or_else(|| (!l.kind.is_empty()).then(|| l.kind.clone())).unwrap_or_else(|| l.process.clone());
+                    let what = l
+                        .container
+                        .as_ref()
+                        .map(|c| format!("docker: {c}"))
+                        .or_else(|| (!l.kind.is_empty()).then(|| l.kind.clone()))
+                        .unwrap_or_else(|| l.process.clone());
                     match Forwarding::start(&p.slug, l.port, l.port) {
                         Ok(f) => {
-                            println!("\x1b[32m+\x1b[0m http://localhost:{:<6} → {} port {} \x1b[2m({what})\x1b[0m", f.local, p.name, l.port);
+                            println!(
+                                "\x1b[32m+\x1b[0m http://localhost:{:<6} → {} port {} \x1b[2m({what})\x1b[0m",
+                                f.local, p.name, l.port
+                            );
                             active.insert(l.port, (f, what));
                         }
                         Err(e) => eprintln!("\x1b[33m!\x1b[0m port {}: {e:#}", l.port),
                     }
                 }
-                let gone: Vec<u16> = active.keys().filter(|port| !dev.iter().any(|l| l.port == **port)).copied().collect();
+                let gone: Vec<u16> = active
+                    .keys()
+                    .filter(|port| !dev.iter().any(|l| l.port == **port))
+                    .copied()
+                    .collect();
                 for port in gone {
                     if let Some((f, what)) = active.remove(&port) {
-                        println!("\x1b[31m-\x1b[0m localhost:{:<6} \x1b[2m({what} stopped on {})\x1b[0m", f.local, p.name);
+                        println!(
+                            "\x1b[31m-\x1b[0m localhost:{:<6} \x1b[2m({what} stopped on {})\x1b[0m",
+                            f.local, p.name
+                        );
                     }
                 }
             }
@@ -786,7 +1092,9 @@ fn login_shell() -> String {
     unsafe {
         let pw = libc::getpwuid(libc::getuid());
         if !pw.is_null() && !(*pw).pw_shell.is_null() {
-            let s = std::ffi::CStr::from_ptr((*pw).pw_shell).to_string_lossy().to_string();
+            let s = std::ffi::CStr::from_ptr((*pw).pw_shell)
+                .to_string_lossy()
+                .to_string();
             if !s.is_empty() {
                 return s;
             }
@@ -797,22 +1105,47 @@ fn login_shell() -> String {
 
 #[cfg(unix)]
 fn set_winsize(fd: i32, cols: u16, rows: u16) {
-    let ws = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+    let ws = libc::winsize {
+        ws_row: rows,
+        ws_col: cols,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
     // SAFETY: TIOCSWINSZ reads a winsize struct.
     unsafe { libc::ioctl(fd, libc::TIOCSWINSZ as _, &ws) };
 }
 
 /// Starts the user's login shell (or `sh -lc cmd`) on a new pseudo terminal.
 #[cfg(unix)]
-fn spawn_shell(cols: u16, rows: u16, term: Option<String>, lang: Option<String>, command: Option<String>) -> io::Result<(fs::File, i32)> {
+fn spawn_shell(
+    cols: u16,
+    rows: u16,
+    term: Option<String>,
+    lang: Option<String>,
+    command: Option<String>,
+) -> io::Result<(fs::File, i32)> {
     use std::os::fd::FromRawFd;
     use std::os::unix::process::CommandExt;
     let (mut master, mut slave) = (0, 0);
-    let mut ws = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+    let mut ws = libc::winsize {
+        ws_row: rows,
+        ws_col: cols,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
     // SAFETY: openpty fills in two new descriptors. (macOS declares the
     // size argument as mutable, Linux as const.)
     #[allow(clippy::unnecessary_mut_passed)]
-    if unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), &mut ws) } != 0 {
+    if unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut ws,
+        )
+    } != 0
+    {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: both descriptors are fresh and owned from here on.
@@ -826,8 +1159,14 @@ fn spawn_shell(cols: u16, rows: u16, term: Option<String>, lang: Option<String>,
         Some(c) => cmd.arg("-l").arg("-c").arg(c),
         None => cmd.arg("-l"),
     };
-    cmd.stdin(slave.try_clone()?).stdout(slave.try_clone()?).stderr(slave);
-    cmd.env("TERM", term.filter(|t| !t.is_empty() && t.len() < 64).unwrap_or_else(|| "xterm-256color".into()));
+    cmd.stdin(slave.try_clone()?)
+        .stdout(slave.try_clone()?)
+        .stderr(slave);
+    cmd.env(
+        "TERM",
+        term.filter(|t| !t.is_empty() && t.len() < 64)
+            .unwrap_or_else(|| "xterm-256color".into()),
+    );
     cmd.env("SHELL", &shell).env_remove("DEVCMD_NO_SERVICE");
     if let Some(l) = lang.filter(|l| !l.is_empty() && l.len() < 64) {
         cmd.env("LANG", l);
@@ -879,7 +1218,10 @@ fn shell_input(mut from: impl Read, mut master: fs::File) -> io::Result<()> {
                 from.read_exact(&mut len)?;
                 let len = u32::from_be_bytes(len) as usize;
                 if len > 1 << 20 {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "frame too large",
+                    ));
                 }
                 let mut data = vec![0u8; len];
                 from.read_exact(&mut data)?;
@@ -917,7 +1259,11 @@ pub fn shell(on: Option<String>, command: Vec<String>) -> Result<i32> {
     let peer = pick(&mut cfg, on.as_deref(), "shell", offers_shell)?;
     let ep = endpoint(&peer.slug)?;
     let tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-    let (cols, rows) = if tty { ratatui::crossterm::terminal::size().unwrap_or((80, 24)) } else { (80, 24) };
+    let (cols, rows) = if tty {
+        ratatui::crossterm::terminal::size().unwrap_or((80, 24))
+    } else {
+        (80, 24)
+    };
     let b64 = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s);
     let mut query = format!("kind=shell&frames=1&cols={cols}&rows={rows}");
     if let Ok(t) = std::env::var("TERM") {
@@ -938,9 +1284,16 @@ pub fn shell(on: Option<String>, command: Vec<String>) -> Result<i32> {
     if let Some(c) = &command {
         query.push_str(&format!("&cmd={}", b64(c)));
     }
-    let Tunnel { mut down, up, framed } = open(&ep, &query)?;
+    let Tunnel {
+        mut down,
+        up,
+        framed,
+    } = open(&ep, &query)?;
     if tty && command.is_none() {
-        eprintln!("\x1b[2mShell on {} – exit with `exit` or Ctrl-D.\x1b[0m", peer.name);
+        eprintln!(
+            "\x1b[2mShell on {} – exit with `exit` or Ctrl-D.\x1b[0m",
+            peer.name
+        );
     }
     let _raw = RawMode(tty && ratatui::crossterm::terminal::enable_raw_mode().is_ok());
     let up = Arc::new(Mutex::new(up));
@@ -983,7 +1336,9 @@ pub fn shell(on: Option<String>, command: Vec<String>) -> Result<i32> {
             let mut last = (cols, rows);
             while !size_done.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(250));
-                let Ok(now) = ratatui::crossterm::terminal::size() else { continue };
+                let Ok(now) = ratatui::crossterm::terminal::size() else {
+                    continue;
+                };
                 if now != last {
                     last = now;
                     let mut frame = vec![FRAME_RESIZE];
@@ -1013,7 +1368,11 @@ pub fn shell(on: Option<String>, command: Vec<String>) -> Result<i32> {
             }
             match head[0] {
                 FRAME_OUTPUT => {
-                    if stdout.write_all(&data).and_then(|_| stdout.flush()).is_err() {
+                    if stdout
+                        .write_all(&data)
+                        .and_then(|_| stdout.flush())
+                        .is_err()
+                    {
                         break;
                     }
                 }
@@ -1043,11 +1402,17 @@ pub fn docker_sock_path(slug: &str) -> PathBuf {
     let dir = if let Some(d) = std::env::var_os("DEVCMD_RUNTIME_DIR") {
         PathBuf::from(d)
     } else if cfg!(target_os = "macos") {
-        dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join(".devcmd").join("run")
+        dirs::home_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(".devcmd")
+            .join("run")
     } else if let Some(r) = std::env::var_os("XDG_RUNTIME_DIR") {
         PathBuf::from(r).join("devcmd")
     } else {
-        dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("devcmd").join("run")
+        dirs::data_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("devcmd")
+            .join("run")
     };
     dir.join(format!("docker-{slug}.sock"))
 }
@@ -1070,7 +1435,10 @@ impl DockerProxy {
         use std::os::unix::net::UnixListener;
         let path = docker_sock_path(slug);
         if path.as_os_str().len() > 100 {
-            bail!("socket path too long: {} (set DEVCMD_RUNTIME_DIR)", path.display());
+            bail!(
+                "socket path too long: {} (set DEVCMD_RUNTIME_DIR)",
+                path.display()
+            );
         }
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
@@ -1078,32 +1446,38 @@ impl DockerProxy {
         }
         if path.exists() {
             if socket_alive(&path) {
-                bail!("{} is already served by another devcmd process", path.display());
+                bail!(
+                    "{} is already served by another devcmd process",
+                    path.display()
+                );
             }
             fs::remove_file(&path)?;
         }
-        let listener = UnixListener::bind(&path).with_context(|| format!("creating {}", path.display()))?;
+        let listener =
+            UnixListener::bind(&path).with_context(|| format!("creating {}", path.display()))?;
         let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         let slug = slug.to_string();
-        std::thread::Builder::new().name(format!("docker-{slug}")).spawn(move || {
-            for conn in listener.incoming() {
-                if flag.load(Ordering::Relaxed) {
-                    break;
-                }
-                let Ok(conn) = conn else { continue };
-                let slug = slug.clone();
-                std::thread::spawn(move || {
-                    match endpoint(&slug).and_then(|ep| open(&ep, "kind=docker")) {
-                        Ok(t) => {
-                            let _ = relay_unix(conn, t);
-                        }
-                        Err(e) => docker_error(conn, &format!("{e:#}")),
+        std::thread::Builder::new()
+            .name(format!("docker-{slug}"))
+            .spawn(move || {
+                for conn in listener.incoming() {
+                    if flag.load(Ordering::Relaxed) {
+                        break;
                     }
-                });
-            }
-        })?;
+                    let Ok(conn) = conn else { continue };
+                    let slug = slug.clone();
+                    std::thread::spawn(move || {
+                        match endpoint(&slug).and_then(|ep| open(&ep, "kind=docker")) {
+                            Ok(t) => {
+                                let _ = relay_unix(conn, t);
+                            }
+                            Err(e) => docker_error(conn, &format!("{e:#}")),
+                        }
+                    });
+                }
+            })?;
         Ok(DockerProxy { path, stop })
     }
 
@@ -1157,7 +1531,12 @@ impl Proxies {
             keep
         });
         for slug in want {
-            if self.running.contains_key(slug) || self.failed.get(slug).is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+            if self.running.contains_key(slug)
+                || self
+                    .failed
+                    .get(slug)
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(60))
+            {
                 continue;
             }
             match DockerProxy::start(slug) {
@@ -1177,14 +1556,28 @@ impl Proxies {
 
 fn docker_cli() -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join("docker")).find(|p| p.is_file())
+    std::env::split_paths(&path)
+        .map(|d| d.join("docker"))
+        .find(|p| p.is_file())
 }
 
 /// Name of the Docker context for a device; avoids taking over foreign contexts.
 fn context_name(docker: &Path, slug: &str, host: &str) -> String {
     let inspect = |name: &str| -> Option<String> {
-        let out = Command::new(docker).args(["context", "inspect", name, "--format", "{{.Endpoints.docker.Host}}"]).stderr(Stdio::null()).output().ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        let out = Command::new(docker)
+            .args([
+                "context",
+                "inspect",
+                name,
+                "--format",
+                "{{.Endpoints.docker.Host}}",
+            ])
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
     };
     match inspect(slug) {
         None => slug.to_string(),
@@ -1202,7 +1595,10 @@ pub fn docker_connect(on: Option<String>) -> Result<()> {
     }
     let path = docker_sock_path(&peer.slug);
     let host = format!("unix://{}", path.display());
-    println!("\x1b[32m✓\x1b[0m Docker of \x1b[1m{}\x1b[0m is available at {host}", peer.name);
+    println!(
+        "\x1b[32m✓\x1b[0m Docker of \x1b[1m{}\x1b[0m is available at {host}",
+        peer.name
+    );
 
     // The background service picks the new entry up within a few seconds.
     #[cfg(unix)]
@@ -1222,28 +1618,63 @@ pub fn docker_connect(on: Option<String>) -> Result<()> {
     match docker_cli() {
         Some(docker) => {
             let name = context_name(&docker, &peer.slug, &host);
-            let exists = Command::new(&docker).args(["context", "inspect", &name]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+            let exists = Command::new(&docker)
+                .args(["context", "inspect", &name])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
             let verb = if exists { "update" } else { "create" };
             let out = Command::new(&docker)
-                .args(["context", verb, &name, "--description", &format!("devcmd: Docker of {}", peer.name), "--docker", &format!("host={host}")])
+                .args([
+                    "context",
+                    verb,
+                    &name,
+                    "--description",
+                    &format!("devcmd: Docker of {}", peer.name),
+                    "--docker",
+                    &format!("host={host}"),
+                ])
                 .output()?;
             if !out.status.success() {
-                bail!("docker context {verb} failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+                bail!(
+                    "docker context {verb} failed: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
             }
             let version = Command::new(&docker)
-                .args(["--context", &name, "version", "--format", "{{.Server.Version}} ({{.Server.Os}}/{{.Server.Arch}})"])
+                .args([
+                    "--context",
+                    &name,
+                    "version",
+                    "--format",
+                    "{{.Server.Version}} ({{.Server.Os}}/{{.Server.Arch}})",
+                ])
                 .stderr(Stdio::piped())
                 .output();
             match version {
-                Ok(o) if o.status.success() => println!("\x1b[32m✓\x1b[0m Docker {} answers", String::from_utf8_lossy(&o.stdout).trim()),
-                Ok(o) => println!("\x1b[33m!\x1b[0m test failed: {}", String::from_utf8_lossy(&o.stderr).trim()),
+                Ok(o) if o.status.success() => println!(
+                    "\x1b[32m✓\x1b[0m Docker {} answers",
+                    String::from_utf8_lossy(&o.stdout).trim()
+                ),
+                Ok(o) => println!(
+                    "\x1b[33m!\x1b[0m test failed: {}",
+                    String::from_utf8_lossy(&o.stderr).trim()
+                ),
                 Err(e) => println!("\x1b[33m!\x1b[0m test failed: {e}"),
             }
-            println!("\nUse it:\n  docker --context {name} ps          one command\n  docker context use {name}           as default (back: docker context use default)");
-            println!("  devcmd compose --on {} up -d       compose with the project files sent along", peer.slug);
+            println!(
+                "\nUse it:\n  docker --context {name} ps          one command\n  docker context use {name}           as default (back: docker context use default)"
+            );
+            println!(
+                "  devcmd compose --on {} up -d       compose with the project files sent along",
+                peer.slug
+            );
         }
         None => {
-            println!("\nThe docker CLI is not installed here (macOS: brew install docker). Any Docker client works with:\n  export DOCKER_HOST={host}");
+            println!(
+                "\nThe docker CLI is not installed here (macOS: brew install docker). Any Docker client works with:\n  export DOCKER_HOST={host}"
+            );
         }
     }
     Ok(())
@@ -1251,7 +1682,10 @@ pub fn docker_connect(on: Option<String>) -> Result<()> {
 
 pub fn docker_disconnect(device: &str) -> Result<()> {
     let mut cfg = Config::load()?;
-    let slug = cfg.peer(device).map(|p| p.slug.clone()).unwrap_or_else(|| device.to_string());
+    let slug = cfg
+        .peer(device)
+        .map(|p| p.slug.clone())
+        .unwrap_or_else(|| device.to_string());
     let before = cfg.docker.connect.len();
     cfg.docker.connect.retain(|s| *s != slug);
     if cfg.docker.connect.len() == before {
@@ -1261,9 +1695,24 @@ pub fn docker_disconnect(device: &str) -> Result<()> {
     let host = format!("unix://{}", docker_sock_path(&slug).display());
     if let Some(docker) = docker_cli() {
         for name in [slug.clone(), format!("devcmd-{slug}")] {
-            let out = Command::new(&docker).args(["context", "inspect", &name, "--format", "{{.Endpoints.docker.Host}}"]).stderr(Stdio::null()).output();
-            if out.is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == host) {
-                let _ = Command::new(&docker).args(["context", "rm", "-f", &name]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+            let out = Command::new(&docker)
+                .args([
+                    "context",
+                    "inspect",
+                    &name,
+                    "--format",
+                    "{{.Endpoints.docker.Host}}",
+                ])
+                .stderr(Stdio::null())
+                .output();
+            if out.is_ok_and(|o| {
+                o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == host
+            }) {
+                let _ = Command::new(&docker)
+                    .args(["context", "rm", "-f", &name])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
             }
         }
     }
@@ -1274,9 +1723,16 @@ pub fn docker_disconnect(device: &str) -> Result<()> {
 pub fn docker_status() -> Result<()> {
     let cfg = Config::load()?;
     match (cfg.docker.accept, docker_socket()) {
-        (true, Some(s)) => println!("\x1b[32m●\x1b[0m This device shares its Docker engine ({}) with paired devices", s.display()),
-        (true, None) => println!("\x1b[33m●\x1b[0m Docker is shared, but no Docker engine runs here"),
-        (false, Some(_)) => println!("○ This device does not share Docker – `devcmd allow docker` to share it"),
+        (true, Some(s)) => println!(
+            "\x1b[32m●\x1b[0m This device shares its Docker engine ({}) with paired devices",
+            s.display()
+        ),
+        (true, None) => {
+            println!("\x1b[33m●\x1b[0m Docker is shared, but no Docker engine runs here")
+        }
+        (false, Some(_)) => {
+            println!("○ This device does not share Docker – `devcmd allow docker` to share it")
+        }
         (false, None) => println!("○ No Docker engine here"),
     }
     if cfg.docker.connect.is_empty() {
@@ -1291,9 +1747,17 @@ pub fn docker_status() -> Result<()> {
         let name = cfg.peer(slug).map(|p| p.name.as_str()).unwrap_or(slug);
         println!(
             "  {} {name:<20} unix://{}  {}",
-            if up { "\x1b[32m●\x1b[0m" } else { "\x1b[33m○\x1b[0m" },
+            if up {
+                "\x1b[32m●\x1b[0m"
+            } else {
+                "\x1b[33m○\x1b[0m"
+            },
             path.display(),
-            if up { "ready" } else { "socket not served – is the service running?" }
+            if up {
+                "ready"
+            } else {
+                "socket not served – is the service running?"
+            }
         );
     }
     Ok(())
@@ -1302,9 +1766,15 @@ pub fn docker_status() -> Result<()> {
 /// `devcmd docker proxy <device>`: serve the socket in the foreground.
 pub fn docker_proxy(device: &str) -> Result<()> {
     let cfg = Config::load()?;
-    let p = cfg.peer(device).ok_or_else(|| anyhow!("'{device}' is not paired"))?;
+    let p = cfg
+        .peer(device)
+        .ok_or_else(|| anyhow!("'{device}' is not paired"))?;
     let proxy = DockerProxy::start(&p.slug)?;
-    println!("Docker of {} at unix://{} – Ctrl-C stops", p.name, proxy.path().display());
+    println!(
+        "Docker of {} at unix://{} – Ctrl-C stops",
+        p.name,
+        proxy.path().display()
+    );
     loop {
         std::thread::sleep(Duration::from_secs(3600));
     }

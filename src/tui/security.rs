@@ -15,7 +15,18 @@ use super::ui;
 use crate::config::{Config, ShareKind, unix_now};
 
 /// Kinds the audit log knows, for the `w` filter.
-const WHAT: [&str; 10] = ["", "shell", "docker", "builds", "ports", "logs", "files", "clipboard", "browse", "env"];
+const WHAT: [&str; 10] = [
+    "",
+    "shell",
+    "docker",
+    "builds",
+    "ports",
+    "logs",
+    "files",
+    "clipboard",
+    "browse",
+    "env",
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Row {
@@ -49,11 +60,24 @@ pub struct SecurityState {
 /// The share rows: shares with all devices first, then per paired device.
 pub fn rows(cfg: &Config) -> Vec<Row> {
     let mut out = Vec::new();
-    let all_kinds: Vec<ShareKind> = ShareKind::ALL.into_iter().filter(|k| matches!(cfg.share(*k), (true, d) if d.is_empty())).collect();
-    let until = |k: ShareKind, peer: &str| cfg.timed_shares(k).iter().find(|t| t.peer == peer).map(|t| t.until);
+    let all_kinds: Vec<ShareKind> = ShareKind::ALL
+        .into_iter()
+        .filter(|k| matches!(cfg.share(*k), (true, d) if d.is_empty()))
+        .collect();
+    let until = |k: ShareKind, peer: &str| {
+        cfg.timed_shares(k)
+            .iter()
+            .find(|t| t.peer == peer)
+            .map(|t| t.until)
+    };
     out.push(Row::Device(None));
     for k in &all_kinds {
-        out.push(Row::Share { kind: *k, peer: None, until: until(*k, ""), via_all: false });
+        out.push(Row::Share {
+            kind: *k,
+            peer: None,
+            until: until(*k, ""),
+            via_all: false,
+        });
     }
     for p in &cfg.peers {
         let who = Some((p.id.clone(), p.name.clone(), p.slug.clone()));
@@ -65,7 +89,16 @@ pub fn rows(cfg: &Config) -> Vec<Row> {
             }
             let via_all = devices.is_empty();
             if via_all || devices.contains(&p.id) {
-                out.push(Row::Share { kind: k, peer: who.clone(), until: if via_all { until(k, "") } else { until(k, &p.id) }, via_all });
+                out.push(Row::Share {
+                    kind: k,
+                    peer: who.clone(),
+                    until: if via_all {
+                        until(k, "")
+                    } else {
+                        until(k, &p.id)
+                    },
+                    via_all,
+                });
             }
         }
     }
@@ -84,20 +117,34 @@ pub fn left(until: u64, now: u64) -> String {
 }
 
 /// Audit entries (newest first) for a device id (None: all), kind and text.
-pub fn filter_audit<'a>(list: &'a [crate::audit::Entry], peer: Option<&str>, what: &str, text: &str) -> Vec<&'a crate::audit::Entry> {
+pub fn filter_audit<'a>(
+    list: &'a [crate::audit::Entry],
+    peer: Option<&str>,
+    what: &str,
+    text: &str,
+) -> Vec<&'a crate::audit::Entry> {
     let text = text.to_lowercase();
     list.iter()
         .rev()
         .filter(|e| peer.is_none_or(|p| e.peer == p))
         .filter(|e| what.is_empty() || e.what.eq_ignore_ascii_case(what))
-        .filter(|e| text.is_empty() || format!("{} {} {}", e.device, e.what, e.detail).to_lowercase().contains(&text))
+        .filter(|e| {
+            text.is_empty()
+                || format!("{} {} {}", e.device, e.what, e.detail)
+                    .to_lowercase()
+                    .contains(&text)
+        })
         .collect()
 }
 
 impl App {
     pub(super) fn security_reload(&mut self) {
         let cfg = Config::load().unwrap_or_default();
-        let sel = self.security.rows.get(self.security.pane.selected()).cloned();
+        let sel = self
+            .security
+            .rows
+            .get(self.security.pane.selected())
+            .cloned();
         self.security.rows = rows(&cfg);
         self.security.audit = crate::audit::read();
         self.security.pane.set_len(self.security.rows.len());
@@ -111,16 +158,28 @@ impl App {
     /// The device the selection belongs to (its header or one of its shares).
     fn security_peer(&self) -> Option<(String, String, String)> {
         let sel = self.security.pane.selected();
-        self.security.rows[..(sel + 1).min(self.security.rows.len())].iter().rev().find_map(|r| match r {
-            Row::Device(d) => Some(d.clone()),
-            _ => None,
-        })?
+        self.security.rows[..(sel + 1).min(self.security.rows.len())]
+            .iter()
+            .rev()
+            .find_map(|r| match r {
+                Row::Device(d) => Some(d.clone()),
+                _ => None,
+            })?
     }
 
     pub(super) fn security_detail(&mut self) {
-        let peer = if self.security.all { None } else { self.security_peer() };
+        let peer = if self.security.all {
+            None
+        } else {
+            self.security_peer()
+        };
         let what = WHAT[self.security.what];
-        let list = filter_audit(&self.security.audit, peer.as_ref().map(|p| p.0.as_str()), what, &self.security.filter);
+        let list = filter_audit(
+            &self.security.audit,
+            peer.as_ref().map(|p| p.0.as_str()),
+            what,
+            &self.security.filter,
+        );
         let mut lines = Vec::new();
         if list.is_empty() {
             lines.push(Line::styled(
@@ -138,22 +197,43 @@ impl App {
             };
             lines.push(Line::from(vec![
                 Span::styled(format!("{d} {h}  "), subtle()),
-                Span::styled(format!("{:<12} ", ui::truncate(&e.device, 12)), Style::new().fg(ACCENT)),
+                Span::styled(
+                    format!("{:<12} ", ui::truncate(&e.device, 12)),
+                    Style::new().fg(ACCENT),
+                ),
                 Span::styled(format!("{:<9} ", e.what), bold(color)),
                 Span::styled(e.detail.clone(), theme::text()),
             ]));
         }
-        let mut title = format!("Audit log · {}", peer.as_ref().map(|p| p.1.as_str()).unwrap_or("all devices"));
+        let mut title = format!(
+            "Audit log · {}",
+            peer.as_ref().map(|p| p.1.as_str()).unwrap_or("all devices")
+        );
         if !what.is_empty() {
             title.push_str(&format!(" · {what}"));
         }
         if !self.security.filter.is_empty() || self.security.filtering {
-            title.push_str(&format!(" · /{}{}", self.security.filter, if self.security.filtering { "▏" } else { "" }));
+            title.push_str(&format!(
+                " · /{}{}",
+                self.security.filter,
+                if self.security.filtering { "▏" } else { "" }
+            ));
         }
         title.push_str(&format!(" · {}", list.len()));
         let key = format!("security:{title}");
-        let scroll = if self.detail.key == key { self.detail.scroll } else { 0 };
-        self.detail = Detail { key, title, lines, scroll, height: self.detail.height, ..Default::default() };
+        let scroll = if self.detail.key == key {
+            self.detail.scroll
+        } else {
+            0
+        };
+        self.detail = Detail {
+            key,
+            title,
+            lines,
+            scroll,
+            height: self.detail.height,
+            ..Default::default()
+        };
         self.detail.scroll_by(0);
     }
 
@@ -171,7 +251,9 @@ impl App {
             KeyCode::Backspace => {
                 self.security.filter.pop();
             }
-            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => self.security.filter.push(c),
+            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.security.filter.push(c)
+            }
             _ => return false,
         }
         self.security_detail();
@@ -186,12 +268,19 @@ impl App {
     }
 
     fn security_command(&mut self, args: Vec<String>, ok: String) {
-        let out = std::process::Command::new(crate::util::self_exe()).args(&args).env("NO_COLOR", "1").stdin(std::process::Stdio::null()).output();
+        let out = std::process::Command::new(crate::util::self_exe())
+            .args(&args)
+            .env("NO_COLOR", "1")
+            .stdin(std::process::Stdio::null())
+            .output();
         match out {
             Ok(o) if o.status.success() => self.toast(Level::Success, ok),
             Ok(o) => {
                 let err = crate::util::strip_ansi(&String::from_utf8_lossy(&o.stderr));
-                self.toast(Level::Error, err.trim().trim_start_matches("error:").trim().to_string());
+                self.toast(
+                    Level::Error,
+                    err.trim().trim_start_matches("error:").trim().to_string(),
+                );
             }
             Err(e) => self.toast(Level::Error, e.to_string()),
         }
@@ -229,11 +318,20 @@ impl App {
                 self.security_command(args, format!("{} no longer shared with {who}", kind.name()));
             }
             KeyCode::Char('+') | KeyCode::Char('e') => {
-                let Some(Row::Share { kind, peer, until, via_all }) = self.selected_share() else {
+                let Some(Row::Share {
+                    kind,
+                    peer,
+                    until,
+                    via_all,
+                }) = self.selected_share()
+                else {
                     return self.toast(Level::Info, "Select a time-limited share to extend");
                 };
                 let Some(until) = until else {
-                    return self.toast(Level::Info, format!("{} is shared without a time limit", kind.name()));
+                    return self.toast(
+                        Level::Info,
+                        format!("{} is shared without a time limit", kind.name()),
+                    );
                 };
                 let now = unix_now();
                 let secs = until.max(now) - now + 3600;
@@ -253,8 +351,24 @@ impl App {
             hint("x", "revoke", KeyCode::Char('x')),
             hint("+", "extend 1h", KeyCode::Char('+')),
             ctrl_hint("^f", "filter log", 'f'),
-            hint("w", if self.security.what == 0 { "all kinds" } else { WHAT[self.security.what] }, KeyCode::Char('w')),
-            hint("a", if self.security.all { "all devices" } else { "this device" }, KeyCode::Char('a')),
+            hint(
+                "w",
+                if self.security.what == 0 {
+                    "all kinds"
+                } else {
+                    WHAT[self.security.what]
+                },
+                KeyCode::Char('w'),
+            ),
+            hint(
+                "a",
+                if self.security.all {
+                    "all devices"
+                } else {
+                    "this device"
+                },
+                KeyCode::Char('a'),
+            ),
             hint("r", "reload", KeyCode::Char('r')),
         ]
     }
@@ -270,9 +384,19 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
         .iter()
         .map(|r| match r {
             Row::Device(None) => ListItem::new(Line::styled("All paired devices", bold(MAUVE))),
-            Row::Device(Some((_, name, _))) => ListItem::new(Line::styled(name.clone(), bold(MAUVE))),
-            Row::Share { kind, until, via_all, .. } => {
-                let mut spans = vec![Span::styled("  ● ", bold(if until.is_some() { YELLOW } else { GREEN })), Span::styled(format!("{:<10}", kind.name()), theme::text())];
+            Row::Device(Some((_, name, _))) => {
+                ListItem::new(Line::styled(name.clone(), bold(MAUVE)))
+            }
+            Row::Share {
+                kind,
+                until,
+                via_all,
+                ..
+            } => {
+                let mut spans = vec![
+                    Span::styled("  ● ", bold(if until.is_some() { YELLOW } else { GREEN })),
+                    Span::styled(format!("{:<10}", kind.name()), theme::text()),
+                ];
                 if let Some(u) = until {
                     spans.push(Span::styled(format!("⏱ {}", left(*u, now)), bold(YELLOW)));
                 } else {
@@ -285,9 +409,26 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
             }
         })
         .collect();
-    let n = app.security.rows.iter().filter(|r| matches!(r, Row::Share { peer: None, .. })).count();
-    let block = ui::pane_block(ui::title_line("Shares", Some(format!("{n} with all devices")), focused), focused);
-    ui::render_list(f, app, ListId::Shares, list_area, block, items, focused, "Nothing shared – paired devices can't use this device");
+    let n = app
+        .security
+        .rows
+        .iter()
+        .filter(|r| matches!(r, Row::Share { peer: None, .. }))
+        .count();
+    let block = ui::pane_block(
+        ui::title_line("Shares", Some(format!("{n} with all devices")), focused),
+        focused,
+    );
+    ui::render_list(
+        f,
+        app,
+        ListId::Shares,
+        list_area,
+        block,
+        items,
+        focused,
+        "Nothing shared – paired devices can't use this device",
+    );
     ui::draw_detail(f, app, detail_area);
 }
 
@@ -300,30 +441,90 @@ mod tests {
     #[test]
     fn share_rows() {
         let mut c = Config::default();
-        c.peers.push(Peer { id: "a".into(), name: "Mac".into(), slug: "mac".into(), ..Default::default() });
-        c.peers.push(Peer { id: "b".into(), name: "PC".into(), slug: "pc".into(), ..Default::default() });
+        c.peers.push(Peer {
+            id: "a".into(),
+            name: "Mac".into(),
+            slug: "mac".into(),
+            ..Default::default()
+        });
+        c.peers.push(Peer {
+            id: "b".into(),
+            name: "PC".into(),
+            slug: "pc".into(),
+            ..Default::default()
+        });
         for k in ShareKind::ALL {
             c.set_share(k, false, &[]);
         }
         c.set_share(ShareKind::Docker, true, &[]);
         c.set_share(ShareKind::Shell, true, &["a".to_string()]);
-        c.timed.push(TimedShare { what: "shell".into(), peer: "a".into(), until: 500, before: None });
+        c.timed.push(TimedShare {
+            what: "shell".into(),
+            peer: "a".into(),
+            until: 500,
+            before: None,
+        });
         let r = rows(&c);
         assert_eq!(r[0], Row::Device(None));
-        assert!(matches!(&r[1], Row::Share { kind: ShareKind::Docker, peer: None, until: None, .. }));
-        let mac: Vec<&Row> = r.iter().filter(|x| matches!(x, Row::Share { peer: Some((id, ..)), .. } if id == "a")).collect();
+        assert!(matches!(
+            &r[1],
+            Row::Share {
+                kind: ShareKind::Docker,
+                peer: None,
+                until: None,
+                ..
+            }
+        ));
+        let mac: Vec<&Row> = r
+            .iter()
+            .filter(|x| matches!(x, Row::Share { peer: Some((id, ..)), .. } if id == "a"))
+            .collect();
         assert_eq!(mac.len(), 2);
-        assert!(mac.iter().any(|x| matches!(x, Row::Share { kind: ShareKind::Shell, until: Some(500), via_all: false, .. })));
-        assert!(mac.iter().any(|x| matches!(x, Row::Share { kind: ShareKind::Docker, via_all: true, .. })));
-        let pc = r.iter().filter(|x| matches!(x, Row::Share { peer: Some((id, ..)), .. } if id == "b")).count();
+        assert!(mac.iter().any(|x| matches!(
+            x,
+            Row::Share {
+                kind: ShareKind::Shell,
+                until: Some(500),
+                via_all: false,
+                ..
+            }
+        )));
+        assert!(mac.iter().any(|x| matches!(
+            x,
+            Row::Share {
+                kind: ShareKind::Docker,
+                via_all: true,
+                ..
+            }
+        )));
+        let pc = r
+            .iter()
+            .filter(|x| matches!(x, Row::Share { peer: Some((id, ..)), .. } if id == "b"))
+            .count();
         assert_eq!(pc, 1);
     }
 
     #[test]
     fn audit_filter_and_time_left() {
-        let e = |t, peer: &str, what: &str, detail: &str| Entry { t, device: peer.to_uppercase(), peer: peer.into(), what: what.into(), detail: detail.into() };
-        let list = vec![e(1, "a", "shell", "zsh"), e(2, "b", "docker", "ps"), e(3, "a", "ports", "3000")];
-        assert_eq!(filter_audit(&list, None, "", "").iter().map(|e| e.t).collect::<Vec<_>>(), vec![3, 2, 1]);
+        let e = |t, peer: &str, what: &str, detail: &str| Entry {
+            t,
+            device: peer.to_uppercase(),
+            peer: peer.into(),
+            what: what.into(),
+            detail: detail.into(),
+        };
+        let list = vec![
+            e(1, "a", "shell", "zsh"),
+            e(2, "b", "docker", "ps"),
+            e(3, "a", "ports", "3000"),
+        ];
+        assert_eq!(
+            filter_audit(&list, None, "", "")
+                .iter()
+                .map(|e| e.t)
+                .collect::<Vec<_>>(),
+            vec![3, 2, 1]
+        );
         assert_eq!(filter_audit(&list, Some("a"), "", "").len(), 2);
         assert_eq!(filter_audit(&list, None, "docker", "").len(), 1);
         assert_eq!(filter_audit(&list, None, "", "300").len(), 1);

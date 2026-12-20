@@ -41,16 +41,25 @@ pub struct Warning {
 }
 
 fn path() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("devcmd").join("health.json")
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("devcmd")
+        .join("health.json")
 }
 
 fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// The last hour of samples (written by the background service).
 pub fn history() -> Vec<Sample> {
-    let list: Vec<Sample> = std::fs::read_to_string(path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let list: Vec<Sample> = std::fs::read_to_string(path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
     // Stale samples (service stopped a while ago) are no history of the last hour.
     let since = now().saturating_sub(KEEP as u64 * 60 + 120);
     list.into_iter().filter(|s| s.t >= since).collect()
@@ -95,7 +104,11 @@ pub fn warnings(st: &Stats, history: &[Sample], service: bool) -> Vec<Warning> {
         });
     }
     if st.throttled {
-        out.push(Warning { kind: "thermal".into(), message: "the CPU is slowed down because it runs hot".into(), hint: "builds take longer here – devcmd build --on auto picks another device".into() });
+        out.push(Warning {
+            kind: "thermal".into(),
+            message: "the CPU is slowed down because it runs hot".into(),
+            hint: "builds take longer here – devcmd build --on auto picks another device".into(),
+        });
     }
     if service && !crate::sync::service::running() {
         out.push(Warning {
@@ -113,7 +126,8 @@ pub fn warnings(st: &Stats, history: &[Sample], service: bool) -> Vec<Warning> {
 pub fn watch(log: fn(String)) {
     std::thread::spawn(move || {
         let mut list = history();
-        let mut notified: std::collections::HashMap<String, Instant> = std::collections::HashMap::new();
+        let mut notified: std::collections::HashMap<String, Instant> =
+            std::collections::HashMap::new();
         let mut active: Vec<String> = Vec::new();
         let mut caches_cleared: Option<Instant> = None;
         loop {
@@ -121,7 +135,11 @@ pub fn watch(log: fn(String)) {
             list.push(Sample {
                 t: now(),
                 cpu: st.cpu_share() as f32,
-                mem: if st.mem_total > 0 { st.mem_used() as f32 / st.mem_total as f32 } else { 0.0 },
+                mem: if st.mem_total > 0 {
+                    st.mem_used() as f32 / st.mem_total as f32
+                } else {
+                    0.0
+                },
                 disk_free: st.disk_free,
             });
             let excess = list.len().saturating_sub(KEEP);
@@ -133,23 +151,40 @@ pub fn watch(log: fn(String)) {
             if limit > 0 && st.disk_total > 0 && st.disk_free < limit {
                 let (n, bytes) = crate::build::prune_for_space(limit);
                 if n > 0 {
-                    log(format!("disk almost full: removed {n} old build workspace(s) of other devices ({})", human_bytes(bytes)));
+                    log(format!(
+                        "disk almost full: removed {n} old build workspace(s) of other devices ({})",
+                        human_bytes(bytes)
+                    ));
                 }
                 // Tool caches, if allowed – at most every 6 hours (measuring them takes a while).
-                if cfg.clean.caches && crate::sysinfo::stats().disk_free < limit && caches_cleared.is_none_or(|t| t.elapsed() > Duration::from_secs(6 * 3600)) {
+                if cfg.clean.caches
+                    && crate::sysinfo::stats().disk_free < limit
+                    && caches_cleared.is_none_or(|t| t.elapsed() > Duration::from_secs(6 * 3600))
+                {
                     caches_cleared = Some(Instant::now());
                     let (n, bytes) = crate::clean::clear_caches();
                     if n > 0 {
-                        log(format!("disk almost full: cleared {n} tool cache(s) ({})", human_bytes(bytes)));
-                        crate::notify::send("devcmd freed disk space", &format!("{} of tool caches cleared", human_bytes(bytes)));
+                        log(format!(
+                            "disk almost full: cleared {n} tool cache(s) ({})",
+                            human_bytes(bytes)
+                        ));
+                        crate::notify::send(
+                            "devcmd freed disk space",
+                            &format!("{} of tool caches cleared", human_bytes(bytes)),
+                        );
                     }
                 }
             }
             // Disk space is reported by the cleanup thread (with what `clean` could free).
-            let now_warnings: Vec<Warning> = warnings(&st, &list, false).into_iter().filter(|w| w.kind != "disk").collect();
+            let now_warnings: Vec<Warning> = warnings(&st, &list, false)
+                .into_iter()
+                .filter(|w| w.kind != "disk")
+                .collect();
             for w in &now_warnings {
                 let fresh = !active.contains(&w.kind);
-                let quiet = notified.get(&w.kind).is_none_or(|t| t.elapsed() > Duration::from_secs(6 * 3600));
+                let quiet = notified
+                    .get(&w.kind)
+                    .is_none_or(|t| t.elapsed() > Duration::from_secs(6 * 3600));
                 if fresh && quiet {
                     log(format!("warning: {} – {}", w.message, w.hint));
                     crate::notify::send(&format!("{}: {}", cfg.device_name(), w.message), &w.hint);
@@ -172,7 +207,11 @@ pub fn sparkline(samples: &[Sample], width: usize) -> String {
     samples
         .chunks(per)
         .map(|c| {
-            let v = c.iter().map(|s| s.cpu as f64).fold(0.0, f64::max).clamp(0.0, 1.0);
+            let v = c
+                .iter()
+                .map(|s| s.cpu as f64)
+                .fold(0.0, f64::max)
+                .clamp(0.0, 1.0);
             BARS[((v * 7.0).round() as usize).min(7)]
         })
         .collect()
@@ -184,7 +223,13 @@ mod tests {
 
     #[test]
     fn sparkline_scales() {
-        let s: Vec<Sample> = [0.0, 0.5, 1.0].iter().map(|&c| Sample { cpu: c, ..Default::default() }).collect();
+        let s: Vec<Sample> = [0.0, 0.5, 1.0]
+            .iter()
+            .map(|&c| Sample {
+                cpu: c,
+                ..Default::default()
+            })
+            .collect();
         assert_eq!(sparkline(&s, 10), "▁▅█");
         assert_eq!(sparkline(&s, 1).chars().count(), 1);
         assert_eq!(sparkline(&[], 5), "");

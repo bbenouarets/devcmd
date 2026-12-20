@@ -37,18 +37,38 @@ fn char_len(s: &str) -> usize {
 
 impl Editor {
     pub fn new(text: &str, multiline: bool) -> Self {
-        let mut lines: Vec<String> = if multiline { text.split('\n').map(str::to_string).collect() } else { vec![text.replace('\n', " ")] };
+        let mut lines: Vec<String> = if multiline {
+            text.split('\n').map(str::to_string).collect()
+        } else {
+            vec![text.replace('\n', " ")]
+        };
         if lines.is_empty() {
             lines.push(String::new());
         }
         let row = lines.len() - 1;
         let col = char_len(&lines[row]);
-        Self { lines, row, col, multiline, scroll: 0, placeholder: String::new(), code: false, hscroll: 0, height: 20, prose: false }
+        Self {
+            lines,
+            row,
+            col,
+            multiline,
+            scroll: 0,
+            placeholder: String::new(),
+            code: false,
+            hscroll: 0,
+            height: 20,
+            prose: false,
+        }
     }
 
     /// A file editor with the cursor at the start.
     pub fn code(text: &str) -> Self {
-        Self { row: 0, col: 0, code: true, ..Self::new(text, true) }
+        Self {
+            row: 0,
+            col: 0,
+            code: true,
+            ..Self::new(text, true)
+        }
     }
 
     /// Cursor position (row, column), 0-based.
@@ -84,7 +104,12 @@ impl Editor {
     }
 
     pub fn set_text(&mut self, text: &str) {
-        *self = Self { placeholder: std::mem::take(&mut self.placeholder), code: self.code, prose: self.prose, ..Self::new(text, self.multiline) };
+        *self = Self {
+            placeholder: std::mem::take(&mut self.placeholder),
+            code: self.code,
+            prose: self.prose,
+            ..Self::new(text, self.multiline)
+        };
     }
 
     /// Handles editing keys. Returns `false` for keys the editor does not use.
@@ -168,7 +193,11 @@ impl Editor {
             }
             KeyCode::PageDown | KeyCode::PageUp if self.code => {
                 let page = self.height.max(2) - 1;
-                self.row = if key.code == KeyCode::PageDown { (self.row + page).min(self.lines.len() - 1) } else { self.row.saturating_sub(page) };
+                self.row = if key.code == KeyCode::PageDown {
+                    (self.row + page).min(self.lines.len() - 1)
+                } else {
+                    self.row.saturating_sub(page)
+                };
                 self.col = self.col.min(char_len(&self.lines[self.row]));
             }
             KeyCode::Home if ctrl && self.code => (self.row, self.col) = (0, 0),
@@ -220,7 +249,8 @@ impl Editor {
         let row = (y.saturating_sub(area.y) as usize + self.scroll).min(self.lines.len() - 1);
         self.row = row;
         let gutter = if self.code { self.gutter() } else { 0 };
-        self.col = (x.saturating_sub(area.x + gutter) as usize + self.hscroll).min(char_len(&self.lines[row]));
+        self.col = (x.saturating_sub(area.x + gutter) as usize + self.hscroll)
+            .min(char_len(&self.lines[row]));
     }
 
     fn gutter(&self) -> u16 {
@@ -250,9 +280,25 @@ impl Editor {
             .skip(self.scroll)
             .take(h)
             .map(|(i, l)| {
-                let shown: String = l.chars().skip(self.hscroll).take(w).map(|c| if c == '\t' { '»' } else { c }).collect();
-                let num = Span::styled(format!("{:>width$} ", i + 1, width = g as usize - 2), if i == self.row { theme::bold(theme::ACCENT) } else { theme::subtle() });
-                Line::from(vec![num, Span::raw(" "), Span::styled(shown, theme::text())])
+                let shown: String = l
+                    .chars()
+                    .skip(self.hscroll)
+                    .take(w)
+                    .map(|c| if c == '\t' { '»' } else { c })
+                    .collect();
+                let num = Span::styled(
+                    format!("{:>width$} ", i + 1, width = g as usize - 2),
+                    if i == self.row {
+                        theme::bold(theme::ACCENT)
+                    } else {
+                        theme::subtle()
+                    },
+                );
+                Line::from(vec![
+                    num,
+                    Span::raw(" "),
+                    Span::styled(shown, theme::text()),
+                ])
             })
             .collect();
         f.render_widget(Paragraph::new(lines), area);
@@ -274,7 +320,10 @@ impl Editor {
             self.scroll = self.row + 1 - h;
         }
         if self.is_empty() && !self.placeholder.is_empty() && self.lines.len() == 1 {
-            f.render_widget(Paragraph::new(Span::styled(self.placeholder.clone(), theme::subtle())), area);
+            f.render_widget(
+                Paragraph::new(Span::styled(self.placeholder.clone(), theme::subtle())),
+                area,
+            );
         } else {
             let lines: Vec<Line> = self
                 .lines
@@ -286,7 +335,10 @@ impl Editor {
                     // Highlight an overlong subject line in commit messages.
                     if self.multiline && !self.prose && i == 0 && char_len(l) > 72 {
                         let b = byte_idx(l, 72);
-                        Line::from(vec![Span::styled(l[..b].to_string(), theme::bold(theme::TEXT)), Span::styled(l[b..].to_string(), theme::bold(theme::RED))])
+                        Line::from(vec![
+                            Span::styled(l[..b].to_string(), theme::bold(theme::TEXT)),
+                            Span::styled(l[b..].to_string(), theme::bold(theme::RED)),
+                        ])
                     } else if self.multiline && !self.prose && i == 0 {
                         Line::styled(l.clone(), theme::bold(theme::TEXT))
                     } else {
@@ -310,7 +362,12 @@ mod tests {
     use ratatui::crossterm::event::KeyEventKind;
 
     fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent { code, modifiers: KeyModifiers::NONE, kind: KeyEventKind::Press, state: ratatui::crossterm::event::KeyEventState::NONE }
+        KeyEvent {
+            code,
+            modifiers: KeyModifiers::NONE,
+            kind: KeyEventKind::Press,
+            state: ratatui::crossterm::event::KeyEventState::NONE,
+        }
     }
 
     #[test]

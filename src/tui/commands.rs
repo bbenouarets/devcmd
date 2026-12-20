@@ -50,10 +50,16 @@ pub fn entries() -> Vec<Entry> {
                 continue;
             }
             path.push(name);
-            let subs = s.get_subcommands().filter(|x| !x.is_hide_set() && x.get_name() != "help").count();
+            let subs = s
+                .get_subcommands()
+                .filter(|x| !x.is_hide_set() && x.get_name() != "help")
+                .count();
             if subs == 0 || !s.is_subcommand_required_set() {
                 let about = s.get_about().map(|a| a.to_string()).unwrap_or_default();
-                out.push(Entry { path: path.clone(), about: about.lines().next().unwrap_or("").to_string() });
+                out.push(Entry {
+                    path: path.clone(),
+                    about: about.lines().next().unwrap_or("").to_string(),
+                });
             }
             walk(s, path, out);
             path.pop();
@@ -68,13 +74,18 @@ pub fn entries() -> Vec<Entry> {
 /// trailing space (`db `) means a command family: names that start with it.
 pub fn matching(all: &[Entry], filter: &str) -> Vec<usize> {
     let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
-    let family = filter.ends_with(' ').then(|| filter.trim_start().to_lowercase());
+    let family = filter
+        .ends_with(' ')
+        .then(|| filter.trim_start().to_lowercase());
     let mut hits: Vec<(bool, usize)> = all
         .iter()
         .enumerate()
         .filter(|(_, e)| {
             let hay = format!("{} {}", e.name(), e.about).to_lowercase();
-            words.iter().all(|w| hay.contains(w.as_str())) && family.as_ref().is_none_or(|f| e.name().starts_with(f.as_str()))
+            words.iter().all(|w| hay.contains(w.as_str()))
+                && family
+                    .as_ref()
+                    .is_none_or(|f| e.name().starts_with(f.as_str()))
         })
         // Names that start with the filter first.
         .map(|(i, e)| (!e.name().starts_with(filter.trim()), i))
@@ -105,12 +116,17 @@ impl App {
     }
 
     fn selected_command(&self) -> Option<&Entry> {
-        self.commands.shown.get(self.commands.pane.selected()).and_then(|i| self.commands.all.get(*i))
+        self.commands
+            .shown
+            .get(self.commands.pane.selected())
+            .and_then(|i| self.commands.all.get(*i))
     }
 }
 
 fn commands_form(app: &mut App) {
-    let Some(e) = app.selected_command() else { return };
+    let Some(e) = app.selected_command() else {
+        return;
+    };
     let path: Vec<&str> = e.path.iter().map(String::as_str).collect();
     let f = Form::new(&path);
     app.open_form(f);
@@ -126,7 +142,12 @@ pub fn detail(app: &mut App, _force: bool) {
 
 fn commands_detail(app: &mut App, force: bool) {
     let Some(e) = app.selected_command().cloned() else {
-        app.detail = Detail { title: "Command".into(), height: app.detail.height, lines: vec![Line::styled("No command matches the filter.", th::subtle())], ..Default::default() };
+        app.detail = Detail {
+            title: "Command".into(),
+            height: app.detail.height,
+            lines: vec![Line::styled("No command matches the filter.", th::subtle())],
+            ..Default::default()
+        };
         return;
     };
     let key = format!("cmd:{}", e.name());
@@ -136,37 +157,73 @@ fn commands_detail(app: &mut App, force: bool) {
     let path: Vec<&str> = e.path.iter().map(String::as_str).collect();
     let mut lines = Vec::new();
     if let Some(mut c) = form::command(&path) {
-        let about = c.get_long_about().or(c.get_about()).map(|a| a.to_string()).unwrap_or_default();
+        let about = c
+            .get_long_about()
+            .or(c.get_about())
+            .map(|a| a.to_string())
+            .unwrap_or_default();
         for l in about.lines() {
             lines.push(Line::styled(l.to_string(), th::text()));
         }
         lines.push(Line::raw(""));
         let usage = crate::util::strip_ansi(&c.render_usage().to_string());
-        lines.push(Line::styled(usage.replace("Usage: ", "usage  devcmd ").replace(&format!("devcmd {}", c.get_name()), &format!("devcmd {}", e.name())), th::bold(ACCENT)));
+        lines.push(Line::styled(
+            usage.replace("Usage: ", "usage  devcmd ").replace(
+                &format!("devcmd {}", c.get_name()),
+                &format!("devcmd {}", e.name()),
+            ),
+            th::bold(ACCENT),
+        ));
         lines.push(Line::raw(""));
         if let Some(f) = Form::new(&path) {
             for fld in &f.fields {
                 let kind = match &fld.kind {
                     form::Kind::Flag => "switch".to_string(),
                     form::Kind::Device => "device".to_string(),
-                    form::Kind::Choice(v) => v.iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join("|"),
-                    form::Kind::Text => if fld.multi { "values".into() } else { "value".into() },
+                    form::Kind::Choice(v) => v
+                        .iter()
+                        .filter(|x| !x.is_empty())
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("|"),
+                    form::Kind::Text => {
+                        if fld.multi {
+                            "values".into()
+                        } else {
+                            "value".into()
+                        }
+                    }
                 };
                 lines.push(Line::from(vec![
-                    Span::styled(format!("  {:<26}", fld.label), th::bold(if fld.required { PEACH } else { TEXT })),
+                    Span::styled(
+                        format!("  {:<26}", fld.label),
+                        th::bold(if fld.required { PEACH } else { TEXT }),
+                    ),
                     Span::styled(format!("{kind:<12} "), Style::new().fg(MAUVE)),
                     Span::styled(fld.help.clone(), th::subtle()),
                 ]));
             }
             if f.terminal {
                 lines.push(Line::raw(""));
-                lines.push(Line::styled("Interactive: runs in the terminal (the TUI waits).", Style::new().fg(OVERLAY)));
+                lines.push(Line::styled(
+                    "Interactive: runs in the terminal (the TUI waits).",
+                    Style::new().fg(OVERLAY),
+                ));
             }
         }
         lines.push(Line::raw(""));
-        lines.push(Line::styled("⏎ fill in the arguments and run it", th::subtle()));
+        lines.push(Line::styled(
+            "⏎ fill in the arguments and run it",
+            th::subtle(),
+        ));
     }
-    app.detail = Detail { key, title: format!("devcmd {}", e.name()), lines, height: app.detail.height, ..Default::default() };
+    app.detail = Detail {
+        key,
+        title: format!("devcmd {}", e.name()),
+        lines,
+        height: app.detail.height,
+        ..Default::default()
+    };
 }
 
 /// Typing the filter after `f`.
@@ -183,7 +240,9 @@ pub fn capture(app: &mut App, key: KeyEvent) -> bool {
         KeyCode::Backspace => {
             app.commands.filter.pop();
         }
-        KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => app.commands.filter.push(c),
+        KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+            app.commands.filter.push(c)
+        }
         _ => return false,
     }
     app.commands_refilter();
@@ -207,27 +266,60 @@ pub fn key(app: &mut App, key: KeyEvent) {
 }
 
 pub fn hints(_app: &App) -> Vec<Hint> {
-    vec![hint("⏎", "fill in + run", KeyCode::Enter), hint("f", "filter", KeyCode::Char('f')), hint("esc", "clear filter", KeyCode::Esc)]
+    vec![
+        hint("⏎", "fill in + run", KeyCode::Enter),
+        hint("f", "filter", KeyCode::Char('f')),
+        hint("esc", "clear filter", KeyCode::Esc),
+    ]
 }
 
 pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
     let (list_area, detail_area) = ui::split(area, 40);
     let focused = app.focus == Focus::List;
-    let w = app.commands.shown.iter().filter_map(|i| app.commands.all.get(*i)).map(|e| e.name().chars().count()).max().unwrap_or(10).min(26);
+    let w = app
+        .commands
+        .shown
+        .iter()
+        .filter_map(|i| app.commands.all.get(*i))
+        .map(|e| e.name().chars().count())
+        .max()
+        .unwrap_or(10)
+        .min(26);
     let items: Vec<ListItem> = app
         .commands
         .shown
         .iter()
         .filter_map(|i| app.commands.all.get(*i))
-        .map(|e| ListItem::new(Line::from(vec![Span::styled(format!("{:<w$} ", e.name()), th::bold(TEXT)), Span::styled(e.about.clone(), th::subtle())])))
+        .map(|e| {
+            ListItem::new(Line::from(vec![
+                Span::styled(format!("{:<w$} ", e.name()), th::bold(TEXT)),
+                Span::styled(e.about.clone(), th::subtle()),
+            ]))
+        })
         .collect();
     let extra = if app.commands.filtering || !app.commands.filter.is_empty() {
-        format!("/{}{}", app.commands.filter, if app.commands.filtering { "▏" } else { "" })
+        format!(
+            "/{}{}",
+            app.commands.filter,
+            if app.commands.filtering { "▏" } else { "" }
+        )
     } else {
         format!("{} commands", app.commands.all.len())
     };
-    let block = ui::pane_block(ui::title_line("devcmd commands", Some(extra), focused), focused);
-    ui::render_list(f, app, ListId::Tool(Tab::Commands), list_area, block, items, focused, "No command matches – esc clears the filter");
+    let block = ui::pane_block(
+        ui::title_line("devcmd commands", Some(extra), focused),
+        focused,
+    );
+    ui::render_list(
+        f,
+        app,
+        ListId::Tool(Tab::Commands),
+        list_area,
+        block,
+        items,
+        focused,
+        "No command matches – esc clears the filter",
+    );
     ui::draw_detail(f, app, detail_area);
 }
 
@@ -265,11 +357,34 @@ mod tests {
     fn command_tree() {
         let all = entries();
         let names: Vec<String> = all.iter().map(Entry::name).collect();
-        for want in ["t3 move", "t3 doctor", "t3 proxy", "t3 proxy trust", "db copy", "mirror restore", "cache", "cache host", "update", "dotfiles add", "expose", "wake"] {
+        for want in [
+            "t3 move",
+            "t3 doctor",
+            "t3 proxy",
+            "t3 proxy trust",
+            "db copy",
+            "mirror restore",
+            "cache",
+            "cache host",
+            "update",
+            "dotfiles add",
+            "expose",
+            "wake",
+        ] {
             assert!(names.iter().any(|n| n == want), "{want} missing: {names:?}");
         }
         // Groups that need a subcommand, hidden and excluded ones are not offered.
-        for no in ["t3", "db", "mirror", "tui", "mcp", "credential", "app", "t3 archive-when-idle", "cache goprog"] {
+        for no in [
+            "t3",
+            "db",
+            "mirror",
+            "tui",
+            "mcp",
+            "credential",
+            "app",
+            "t3 archive-when-idle",
+            "cache goprog",
+        ] {
             assert!(!names.iter().any(|n| n == no), "{no} offered");
         }
         // Every offered command has a form.
@@ -277,7 +392,10 @@ mod tests {
             let p: Vec<&str> = e.path.iter().map(String::as_str).collect();
             assert!(Form::new(&p).is_some(), "{}", e.name());
         }
-        let db: Vec<String> = matching(&all, "db ").into_iter().map(|i| all[i].name()).collect();
+        let db: Vec<String> = matching(&all, "db ")
+            .into_iter()
+            .map(|i| all[i].name())
+            .collect();
         assert_eq!(db, vec!["db dump", "db restore", "db copy"]);
         assert_eq!(all[matching(&all, "expose")[0]].name(), "expose");
     }

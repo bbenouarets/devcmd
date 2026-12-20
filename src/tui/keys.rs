@@ -23,7 +23,9 @@ pub fn normalize(code: KeyCode, mods: KeyModifiers) -> Combo {
             (KeyCode::Char(c), mods - KeyModifiers::SHIFT)
         }
         KeyCode::BackTab => (KeyCode::BackTab, mods - KeyModifiers::SHIFT),
-        KeyCode::Tab if mods.contains(KeyModifiers::SHIFT) => (KeyCode::BackTab, mods - KeyModifiers::SHIFT),
+        KeyCode::Tab if mods.contains(KeyModifiers::SHIFT) => {
+            (KeyCode::BackTab, mods - KeyModifiers::SHIFT)
+        }
         _ => (code, mods),
     }
 }

@@ -7,23 +7,25 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::ListState;
 
+use super::devtabs::{self, PortRow, Proc, ProcKind};
 use super::editor::Editor;
 use super::highlight;
 use super::theme;
 use crate::config::Config;
+use crate::config::VaultConfig;
 use crate::discovery::Discovered;
 use crate::git::{self, Branch, FileChange, LogLine, Section, Stash, Status, Worktree};
 use crate::server::{self, Logger, RepoInfo, ServerHandle, ServerOptions};
-use crate::config::VaultConfig;
 use crate::sync::conflicts::{self, Choice, Conflict};
 use crate::sync::{self as vsync, SyncState};
 use crate::util;
-use super::devtabs::{self, PortRow, Proc, ProcKind};
 
 #[path = "extras.rs"]
 mod extras;
@@ -51,16 +53,16 @@ pub(super) mod t3;
 // The Git tool (panels) and the start screen.
 #[path = "gitview.rs"]
 pub(super) mod gitview;
-#[path = "start.rs"]
-pub(super) mod start;
 #[path = "plugins.rs"]
 pub(super) mod plugins;
-#[path = "t3chat.rs"]
-pub(super) mod t3chat;
 #[path = "sidebar.rs"]
 pub(super) mod sidebar;
 #[path = "skillsview.rs"]
 pub(super) mod skillsview;
+#[path = "start.rs"]
+pub(super) mod start;
+#[path = "t3chat.rs"]
+pub(super) mod t3chat;
 // Keymap engine glue and init.lua.
 #[path = "input.rs"]
 mod input;
@@ -194,14 +196,18 @@ pub struct Pane {
 
 impl Pane {
     pub fn selected(&self) -> usize {
-        self.state.selected().unwrap_or(0).min(self.len.saturating_sub(1))
+        self.state
+            .selected()
+            .unwrap_or(0)
+            .min(self.len.saturating_sub(1))
     }
     pub fn set_len(&mut self, len: usize) {
         self.len = len;
         if len == 0 {
             self.state.select(None);
         } else {
-            self.state.select(Some(self.state.selected().unwrap_or(0).min(len - 1)));
+            self.state
+                .select(Some(self.state.selected().unwrap_or(0).min(len - 1)));
         }
     }
     pub fn select(&mut self, i: usize) {
@@ -241,7 +247,11 @@ pub struct Detail {
 
 impl Detail {
     pub fn scroll_by(&mut self, delta: isize) {
-        let total = if self.wrap { self.rows.max(self.lines.len()) } else { self.lines.len() };
+        let total = if self.wrap {
+            self.rows.max(self.lines.len())
+        } else {
+            self.lines.len()
+        };
         let max = total.saturating_sub(self.height.max(1));
         self.scroll = (self.scroll as isize + delta).clamp(0, max as isize) as usize;
     }
@@ -275,13 +285,23 @@ pub enum InputAction {
     NewBranch,
     BranchAt(String),
     WorktreeBranch,
-    WorktreePath { branch: String },
+    WorktreePath {
+        branch: String,
+    },
     StashSave,
-    Login { url: String },
+    Login {
+        url: String,
+    },
     PairCode,
-    Share { url: String },
-    ClonePath { url: String },
-    SendFiles { to: String },
+    Share {
+        url: String,
+    },
+    ClonePath {
+        url: String,
+    },
+    SendFiles {
+        to: String,
+    },
     CleanPath,
     GitX(super::gitx::Ask),
     /// A registered tool's own prompt.
@@ -291,10 +311,16 @@ pub enum InputAction {
 pub enum ConfirmAction {
     Discard(FileChange),
     DiscardAll,
-    DeleteBranch { name: String, force: bool },
+    DeleteBranch {
+        name: String,
+        force: bool,
+    },
     Merge(String),
     Rebase(String),
-    RemoveWorktree { path: String, force: bool },
+    RemoveWorktree {
+        path: String,
+        force: bool,
+    },
     PruneWorktrees,
     DropStash(String),
     PopStash(String),
@@ -302,7 +328,10 @@ pub enum ConfirmAction {
     TakeOther(Box<(VaultConfig, Conflict)>),
     Revert(String),
     GitInit,
-    Unpair { id: String, name: String },
+    Unpair {
+        id: String,
+        name: String,
+    },
     CleanDelete(Vec<crate::clean::Entry>),
     /// Storage view, scheduled jobs and mirrors (extras.rs).
     Extra(ExtraConfirm),
@@ -312,14 +341,39 @@ pub enum ConfirmAction {
 }
 
 pub enum Modal {
-    Input { title: String, editor: Editor, action: InputAction, hint: String },
-    Confirm { title: String, message: String, action: ConfirmAction, danger: bool },
-    Commit { editor: Editor, amend: bool },
-    Output { title: String, lines: Vec<Line<'static>>, scroll: usize },
+    Input {
+        title: String,
+        editor: Editor,
+        action: InputAction,
+        hint: String,
+    },
+    Confirm {
+        title: String,
+        message: String,
+        action: ConfirmAction,
+        danger: bool,
+    },
+    Commit {
+        editor: Editor,
+        amend: bool,
+    },
+    Output {
+        title: String,
+        lines: Vec<Line<'static>>,
+        scroll: usize,
+    },
     /// This device shows a pairing code and waits for the other device.
-    Pairing { code: String, known: Vec<String> },
+    Pairing {
+        code: String,
+        known: Vec<String>,
+    },
     /// Choose from a list (devices, log sources, shares).
-    Pick { title: String, items: Vec<PickItem>, selected: usize, action: PickAction },
+    Pick {
+        title: String,
+        items: Vec<PickItem>,
+        selected: usize,
+        action: PickAction,
+    },
 }
 
 pub struct PickItem {
@@ -332,7 +386,12 @@ pub struct PickItem {
 
 impl PickItem {
     fn new(label: impl Into<String>, detail: impl Into<String>, value: impl Into<String>) -> Self {
-        PickItem { label: label.into(), detail: detail.into(), value: value.into(), on: None }
+        PickItem {
+            label: label.into(),
+            detail: detail.into(),
+            value: value.into(),
+            on: None,
+        }
     }
 }
 
@@ -341,11 +400,18 @@ pub enum PickAction {
     Run(ProcKind),
     /// Device whose logs to read ("" = this device).
     LogDevice,
-    LogSource { slug: Option<String>, device: String },
+    LogSource {
+        slug: Option<String>,
+        device: String,
+    },
     /// Shares of this device for one paired device.
     Shares { peer_id: String },
     /// A folder of another device (`path` relative to its home directory).
-    Browse { slug: String, device: String, path: String },
+    Browse {
+        slug: String,
+        device: String,
+        path: String,
+    },
     /// Storage device, project actions, dev server (extras.rs).
     Extra(ExtraPick),
     /// A registered tool's own choice (gets the item's value).
@@ -368,25 +434,50 @@ pub struct Toast {
 /// Work that needs the real terminal (TUI is suspended meanwhile).
 pub enum Effect {
     Shell(PathBuf),
-    Command { dir: PathBuf, args: Vec<String>, refresh: bool },
+    Command {
+        dir: PathBuf,
+        args: Vec<String>,
+        refresh: bool,
+    },
     MergeConflict(Box<(VaultConfig, Conflict)>),
 }
 
 /// Repositories, load and load history of a device.
-pub type RemoteListing = (Vec<RepoInfo>, Option<crate::sysinfo::Stats>, Vec<crate::health::Sample>);
+pub type RemoteListing = (
+    Vec<RepoInfo>,
+    Option<crate::sysinfo::Stats>,
+    Vec<crate::health::Sample>,
+);
 
 pub enum JobResult {
-    Done { msg: String, refresh: bool },
+    Done {
+        msg: String,
+        refresh: bool,
+    },
     Failed(String),
     Discovered(Vec<Discovered>),
-    RemoteRepos { url: String, result: Result<RemoteListing, String> },
+    RemoteRepos {
+        url: String,
+        result: Result<RemoteListing, String>,
+    },
     Paired(Result<String, String>),
     Ports(Vec<PortRow>, Vec<String>),
     CleanScan(Vec<crate::clean::Entry>),
-    CleanDone { freed: u64, errors: Vec<String> },
-    LogSources { slug: Option<String>, device: String, result: Result<Vec<(String, String)>, String> },
+    CleanDone {
+        freed: u64,
+        errors: Vec<String>,
+    },
+    LogSources {
+        slug: Option<String>,
+        device: String,
+        result: Result<Vec<(String, String)>, String>,
+    },
     /// A folder of another device for the file browser.
-    Listing { slug: String, device: String, result: Result<crate::browse::Listing, String> },
+    Listing {
+        slug: String,
+        device: String,
+        result: Result<crate::browse::Listing, String>,
+    },
     /// Storage view (extras.rs).
     Extra(ExtraJob),
     /// Background results of the git overlays.
@@ -417,7 +508,10 @@ fn err_text<T>(r: Result<T>) -> Result<T, String> {
 impl GitLists {
     /// Reads the lists of `tabs` (git panels) in `repo`.
     fn load(generation: u64, repo: PathBuf, tabs: &[Tab], log_all: bool, filter: &str) -> Self {
-        let mut out = GitLists { generation, ..Default::default() };
+        let mut out = GitLists {
+            generation,
+            ..Default::default()
+        };
         for t in tabs {
             match t {
                 Tab::Status => out.status = Some(err_text(git::status(&repo))),
@@ -441,30 +535,58 @@ pub struct Hint {
 }
 
 pub(super) const fn hint(key: &'static str, label: &'static str, code: KeyCode) -> Hint {
-    Hint { key, label, code, mods: KeyModifiers::NONE }
+    Hint {
+        key,
+        label,
+        code,
+        mods: KeyModifiers::NONE,
+    }
 }
 
 /// Reason, devices and the word diff of a vault conflict (Sync tab, Dotfiles tool).
 pub(super) fn conflict_lines(v: &VaultConfig, c: &Conflict) -> Vec<Line<'static>> {
     let current = v.path.join(&c.path);
-    let current = if current.exists() { current } else { c.record_dir.join("current") };
+    let current = if current.exists() {
+        current
+    } else {
+        c.record_dir.join("current")
+    };
     let other = c.record_dir.join("other");
     let (date, time) = util::local_datetime(c.created);
     let mut lines = vec![
-        Line::from(vec![Span::styled("reason   ", theme::subtle()), Span::styled(c.reason.clone(), theme::bold(theme::PEACH))]),
-        Line::from(vec![Span::styled("when     ", theme::subtle()), Span::styled(format!("{date} {time}"), theme::text())]),
+        Line::from(vec![
+            Span::styled("reason   ", theme::subtle()),
+            Span::styled(c.reason.clone(), theme::bold(theme::PEACH)),
+        ]),
+        Line::from(vec![
+            Span::styled("when     ", theme::subtle()),
+            Span::styled(format!("{date} {time}"), theme::text()),
+        ]),
         Line::from(vec![
             Span::styled("current  ", theme::subtle()),
             Span::styled(format!("─ {}", c.current_device), theme::bold(theme::RED)),
             Span::styled("  (in the vault now)", theme::subtle()),
         ]),
-        Line::from(vec![Span::styled("other    ", theme::subtle()), Span::styled(format!("+ {}", c.other_device), theme::bold(theme::GREEN))]),
+        Line::from(vec![
+            Span::styled("other    ", theme::subtle()),
+            Span::styled(format!("+ {}", c.other_device), theme::bold(theme::GREEN)),
+        ]),
         Line::raw(""),
     ];
-    let text = |p: &Path| std::fs::read(p).map(|b| !b.contains(&0) && std::str::from_utf8(&b).is_ok()).unwrap_or(false);
+    let text = |p: &Path| {
+        std::fs::read(p)
+            .map(|b| !b.contains(&0) && std::str::from_utf8(&b).is_ok())
+            .unwrap_or(false)
+    };
     if text(&current) && text(&other) {
         let out = std::process::Command::new("git")
-            .args(["diff", "--no-index", "--no-color", "--no-ext-diff", "--word-diff=plain"])
+            .args([
+                "diff",
+                "--no-index",
+                "--no-color",
+                "--no-ext-diff",
+                "--word-diff=plain",
+            ])
             .arg("--")
             .arg(&current)
             .arg(&other)
@@ -479,15 +601,30 @@ pub(super) fn conflict_lines(v: &VaultConfig, c: &Conflict) -> Vec<Line<'static>
         }
     } else {
         let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-        lines.push(Line::styled(format!("Binary file – current {} bytes, other {} bytes", size(&current), size(&other)), theme::text()));
-        lines.push(Line::styled("Choose a version or keep both.", theme::subtle()));
+        lines.push(Line::styled(
+            format!(
+                "Binary file – current {} bytes, other {} bytes",
+                size(&current),
+                size(&other)
+            ),
+            theme::text(),
+        ));
+        lines.push(Line::styled(
+            "Choose a version or keep both.",
+            theme::subtle(),
+        ));
     }
     lines
 }
 
 /// A hint for a key with ctrl (`^f`).
 pub(super) const fn ctrl_hint(key: &'static str, label: &'static str, c: char) -> Hint {
-    Hint { key, label, code: KeyCode::Char(c), mods: KeyModifiers::CONTROL }
+    Hint {
+        key,
+        label,
+        code: KeyCode::Char(c),
+        mods: KeyModifiers::CONTROL,
+    }
 }
 
 pub struct App {
@@ -680,10 +817,18 @@ impl App {
             .as_ref()
             .and_then(|r| r.file_name())
             .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| cwd.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+            .unwrap_or_else(|| {
+                cwd.file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            });
         let mut app = Self {
             cwd,
-            tab: if repo.is_some() { Tab::Status } else { Tab::Server },
+            tab: if repo.is_some() {
+                Tab::Status
+            } else {
+                Tab::Server
+            },
             repo,
             repo_name,
             cfg: Config::load().unwrap_or_default(),
@@ -828,7 +973,9 @@ impl App {
     }
 
     fn refresh_status(&mut self) {
-        let Some(repo) = self.repo.clone() else { return };
+        let Some(repo) = self.repo.clone() else {
+            return;
+        };
         self.git_gen += 1;
         self.git_applied[0] = self.git_gen;
         let res = git::status(&repo);
@@ -856,11 +1003,22 @@ impl App {
 
     /// Reads the lists of `tabs` in the background ([`GitLists`]).
     fn spawn_git_lists(&mut self, tabs: &[Tab]) {
-        let Some(repo) = self.repo.clone() else { return };
+        let Some(repo) = self.repo.clone() else {
+            return;
+        };
         self.git_gen += 1;
         self.git_running += 1;
-        let (generation, tabs, all, filter) = (self.git_gen, tabs.to_vec(), self.log_all, self.gx.log_filter.clone());
-        self.spawn_quiet("git lists", move || JobResult::GitLists(Box::new(GitLists::load(generation, repo, &tabs, all, &filter))));
+        let (generation, tabs, all, filter) = (
+            self.git_gen,
+            tabs.to_vec(),
+            self.log_all,
+            self.gx.log_filter.clone(),
+        );
+        self.spawn_quiet("git lists", move || {
+            JobResult::GitLists(Box::new(GitLists::load(
+                generation, repo, &tabs, all, &filter,
+            )))
+        });
     }
 
     /// Applies lists from the worker unless newer ones are shown already.
@@ -881,9 +1039,20 @@ impl App {
         if let Some(r) = l.status
             && fresh(&mut self.git_applied[0])
         {
-            let before = (files_signature(&self.status), self.status.branch.clone(), self.status.ahead, self.status.behind);
+            let before = (
+                files_signature(&self.status),
+                self.status.branch.clone(),
+                self.status.ahead,
+                self.status.behind,
+            );
             self.apply_status(r);
-            shown |= before != (files_signature(&self.status), self.status.branch.clone(), self.status.ahead, self.status.behind);
+            shown |= before
+                != (
+                    files_signature(&self.status),
+                    self.status.branch.clone(),
+                    self.status.ahead,
+                    self.status.behind,
+                );
             if self.tab == Tab::Status {
                 self.reload_detail(true);
             }
@@ -908,7 +1077,12 @@ impl App {
         list!(l.branches, 2, branches, branch_pane, Tab::Branches);
         list!(l.worktrees, 3, worktrees, wt_pane, Tab::Worktrees);
         list!(l.stashes, 4, stashes, stash_pane, Tab::Stash);
-        if shown && matches!(self.tab, Tab::Log | Tab::Branches | Tab::Worktrees | Tab::Stash) {
+        if shown
+            && matches!(
+                self.tab,
+                Tab::Log | Tab::Branches | Tab::Worktrees | Tab::Stash
+            )
+        {
             self.reload_detail(false);
         }
         if let Some(e) = errors.into_iter().next() {
@@ -926,15 +1100,34 @@ impl App {
             conflicts.extend(conflicts::list(&v.path).into_iter().map(|c| (v.clone(), c)));
             states.push((v.clone(), vsync::load_state(&v.path)));
         }
-        let ids = |l: &[(VaultConfig, Conflict)]| l.iter().map(|(_, c)| c.id.clone()).collect::<Vec<_>>();
-        let new: Vec<String> = conflicts.iter().filter(|(_, c)| !self.conflicts.iter().any(|(_, o)| o.id == c.id)).map(|(_, c)| c.path.clone()).collect();
+        let ids =
+            |l: &[(VaultConfig, Conflict)]| l.iter().map(|(_, c)| c.id.clone()).collect::<Vec<_>>();
+        let new: Vec<String> = conflicts
+            .iter()
+            .filter(|(_, c)| !self.conflicts.iter().any(|(_, o)| o.id == c.id))
+            .map(|(_, c)| c.path.clone())
+            .collect();
         let changed = ids(&conflicts) != ids(&self.conflicts)
-            || states.iter().map(|(_, s)| (s.last_sync, s.last_error.clone())).ne(self.vaults.iter().map(|(_, s)| (s.last_sync, s.last_error.clone())));
+            || states
+                .iter()
+                .map(|(_, s)| (s.last_sync, s.last_error.clone()))
+                .ne(self
+                    .vaults
+                    .iter()
+                    .map(|(_, s)| (s.last_sync, s.last_error.clone())));
         if announce && !new.is_empty() {
-            let key = self.action_keys("tool.open:sync").unwrap_or_else(|| "/ Sync".into());
-            self.toast(Level::Error, format!("Sync conflict: {} – {key} opens Sync", new.join(", ")));
+            let key = self
+                .action_keys("tool.open:sync")
+                .unwrap_or_else(|| "/ Sync".into());
+            self.toast(
+                Level::Error,
+                format!("Sync conflict: {} – {key} opens Sync", new.join(", ")),
+            );
         }
-        let prev = self.conflicts.get(self.conflict_pane.selected()).map(|(_, c)| c.id.clone());
+        let prev = self
+            .conflicts
+            .get(self.conflict_pane.selected())
+            .map(|(_, c)| c.id.clone());
         self.conflicts = conflicts;
         self.vaults = states;
         self.conflict_pane.set_len(self.conflicts.len());
@@ -953,50 +1146,98 @@ impl App {
 
     fn load_conflict_detail(&mut self, force: bool) {
         let Some((v, c)) = self.selected_conflict() else {
-            self.detail = Detail { title: "Conflict".into(), height: self.detail.height, ..Detail::default() };
+            self.detail = Detail {
+                title: "Conflict".into(),
+                height: self.detail.height,
+                ..Detail::default()
+            };
             return;
         };
         if self.detail.key == c.id && !force {
             return;
         }
         let lines = conflict_lines(&v, &c);
-        let scroll = if self.detail.key == c.id { self.detail.scroll } else { 0 };
-        self.detail = Detail { key: c.id.clone(), title: format!("{} · {}", c.path, v.name), lines, scroll, height: self.detail.height, wrap: true, rows: 0, stats: None };
+        let scroll = if self.detail.key == c.id {
+            self.detail.scroll
+        } else {
+            0
+        };
+        self.detail = Detail {
+            key: c.id.clone(),
+            title: format!("{} · {}", c.path, v.name),
+            lines,
+            scroll,
+            height: self.detail.height,
+            wrap: true,
+            rows: 0,
+            stats: None,
+        };
     }
 
     fn resolve_selected(&mut self, choice: Choice) {
-        let Some((v, c)) = self.selected_conflict() else { return };
+        let Some((v, c)) = self.selected_conflict() else {
+            return;
+        };
         if choice == Choice::Other {
-            let msg = format!("Replace {} with the version from {}?\n(The current version stays in the history.)", c.path, c.other_device);
-            self.confirm("Take other version", &msg, ConfirmAction::TakeOther(Box::new((v, c))), false);
+            let msg = format!(
+                "Replace {} with the version from {}?\n(The current version stays in the history.)",
+                c.path, c.other_device
+            );
+            self.confirm(
+                "Take other version",
+                &msg,
+                ConfirmAction::TakeOther(Box::new((v, c))),
+                false,
+            );
             return;
         }
         self.spawn_resolve(v, c, choice, None);
     }
 
-    pub fn spawn_resolve(&mut self, v: VaultConfig, c: Conflict, choice: Choice, merged: Option<Vec<u8>>) {
+    pub fn spawn_resolve(
+        &mut self,
+        v: VaultConfig,
+        c: Conflict,
+        choice: Choice,
+        merged: Option<Vec<u8>>,
+    ) {
         let device = self.cfg.device_name();
-        self.spawn("resolve", move || match conflicts::apply(&v, &c, choice, merged, &device) {
-            Ok(msg) => JobResult::Done { msg: format!("{}: {msg}", c.path), refresh: true },
-            Err(e) => JobResult::Failed(e.to_string()),
+        self.spawn("resolve", move || {
+            match conflicts::apply(&v, &c, choice, merged, &device) {
+                Ok(msg) => JobResult::Done {
+                    msg: format!("{}: {msg}", c.path),
+                    refresh: true,
+                },
+                Err(e) => JobResult::Failed(e.to_string()),
+            }
         });
     }
 
     fn sync_now(&mut self) {
         let Ok(cfg) = Config::load() else { return };
         if cfg.vaults.is_empty() {
-            return self.toast(Level::Info, "No vaults yet – add one with: devcmd vault add <path>");
+            return self.toast(
+                Level::Info,
+                "No vaults yet – add one with: devcmd vault add <path>",
+            );
         }
         let device = cfg.device_name();
         self.spawn("sync", move || {
             let mut msgs = Vec::new();
             for v in &cfg.vaults {
                 match vsync::sync_once(v, &device, Duration::from_secs(30)) {
-                    Ok(o) => msgs.push(format!("{}: {}", v.name, o.summary().unwrap_or_else(|| "up to date".into()))),
+                    Ok(o) => msgs.push(format!(
+                        "{}: {}",
+                        v.name,
+                        o.summary().unwrap_or_else(|| "up to date".into())
+                    )),
                     Err(e) => return JobResult::Failed(format!("{}: {e}", v.name)),
                 }
             }
-            JobResult::Done { msg: msgs.join(" · "), refresh: true }
+            JobResult::Done {
+                msg: msgs.join(" · "),
+                refresh: true,
+            }
         });
     }
 
@@ -1032,7 +1273,12 @@ impl App {
                 if last.is_some() {
                     rows.push(StatusRow::Spacer);
                 }
-                let count = self.status.files.iter().filter(|x| x.section == f.section).count();
+                let count = self
+                    .status
+                    .files
+                    .iter()
+                    .filter(|x| x.section == f.section)
+                    .count();
                 rows.push(StatusRow::Header(f.section, count));
                 last = Some(f.section);
             }
@@ -1049,26 +1295,42 @@ impl App {
             return;
         }
         let mut i = self.status_pane.selected() as isize;
-        while (0..len as isize).contains(&i) && !matches!(self.status_rows[i as usize], StatusRow::File(_)) {
+        while (0..len as isize).contains(&i)
+            && !matches!(self.status_rows[i as usize], StatusRow::File(_))
+        {
             i += dir;
         }
         if !(0..len as isize).contains(&i) {
             // Nothing in that direction: search the other way.
             i = self.status_pane.selected() as isize;
-            while (0..len as isize).contains(&i) && !matches!(self.status_rows[i as usize], StatusRow::File(_)) {
+            while (0..len as isize).contains(&i)
+                && !matches!(self.status_rows[i as usize], StatusRow::File(_))
+            {
                 i -= dir;
             }
         }
-        self.status_pane.select(i.clamp(0, len as isize - 1) as usize);
+        self.status_pane
+            .select(i.clamp(0, len as isize - 1) as usize);
     }
 
     fn refresh_tab_data(&mut self, tab: Tab) {
-        let Some(repo) = self.repo.clone() else { return };
+        let Some(repo) = self.repo.clone() else {
+            return;
+        };
         if self.lazy_git && matches!(tab, Tab::Log | Tab::Branches | Tab::Worktrees | Tab::Stash) {
             return self.spawn_git_lists(&[tab]);
         }
         // Read here: newer than whatever a worker still brings.
-        if let Some(i) = [Tab::Status, Tab::Log, Tab::Branches, Tab::Worktrees, Tab::Stash].iter().position(|t| *t == tab) {
+        if let Some(i) = [
+            Tab::Status,
+            Tab::Log,
+            Tab::Branches,
+            Tab::Worktrees,
+            Tab::Stash,
+        ]
+        .iter()
+        .position(|t| *t == tab)
+        {
             self.git_gen += 1;
             self.git_applied[i] = self.git_gen;
         }
@@ -1114,7 +1376,11 @@ impl App {
     }
 
     fn selected_commit(&self) -> Option<String> {
-        self.log.get(self.log_pane.selected())?.commit.as_ref().map(|c| c.hash.clone())
+        self.log
+            .get(self.log_pane.selected())?
+            .commit
+            .as_ref()
+            .map(|c| c.hash.clone())
     }
 
     fn selected_branch(&self) -> Option<&Branch> {
@@ -1168,29 +1434,79 @@ impl App {
         };
         let (key, title, content): (String, String, Result<String>) = match self.tab {
             Tab::Status => match self.selected_file().cloned() {
-                Some(f) => (format!("{}{:?}", f.path, f.section), format!("{} · {}", f.path, f.section.title()), git::file_diff(&repo, &f)),
+                Some(f) => (
+                    format!("{}{:?}", f.path, f.section),
+                    format!("{} · {}", f.path, f.section.title()),
+                    git::file_diff(&repo, &f),
+                ),
                 None => ("".into(), "Diff".into(), Ok(String::new())),
             },
             Tab::Log => match self.selected_commit() {
-                Some(h) => (h.clone(), format!("Commit {}", &h[..h.len().min(10)]), Ok(String::new())),
+                Some(h) => (
+                    h.clone(),
+                    format!("Commit {}", &h[..h.len().min(10)]),
+                    Ok(String::new()),
+                ),
                 None => ("".into(), "Commit".into(), Ok(String::new())),
             },
             Tab::Branches => match self.selected_branch() {
                 Some(b) => {
                     let name = b.name.clone();
-                    (name.clone(), format!("History of {name}"), git::run(&repo, &["log", "--no-color", "--graph", "-n", "200", "--format=%h %s  (%ar, %an)", &name, "--"]))
+                    (
+                        name.clone(),
+                        format!("History of {name}"),
+                        git::run(
+                            &repo,
+                            &[
+                                "log",
+                                "--no-color",
+                                "--graph",
+                                "-n",
+                                "200",
+                                "--format=%h %s  (%ar, %an)",
+                                &name,
+                                "--",
+                            ],
+                        ),
+                    )
                 }
                 None => ("".into(), "History".into(), Ok(String::new())),
             },
             Tab::Worktrees => match self.selected_worktree() {
-                Some(w) if !w.bare && !w.prunable => (w.path.clone(), format!("Worktree · {}", w.branch.clone().unwrap_or_else(|| w.head.clone())), Ok(String::new())),
-                Some(w) => (w.path.clone(), "Worktree".into(), Ok(if w.prunable { "missing on disk – press p to prune".into() } else { "bare repository".into() })),
+                Some(w) if !w.bare && !w.prunable => (
+                    w.path.clone(),
+                    format!(
+                        "Worktree · {}",
+                        w.branch.clone().unwrap_or_else(|| w.head.clone())
+                    ),
+                    Ok(String::new()),
+                ),
+                Some(w) => (
+                    w.path.clone(),
+                    "Worktree".into(),
+                    Ok(if w.prunable {
+                        "missing on disk – press p to prune".into()
+                    } else {
+                        "bare repository".into()
+                    }),
+                ),
                 None => ("".into(), "Worktree".into(), Ok(String::new())),
             },
             Tab::Stash => match self.selected_stash() {
                 Some(s) => {
                     let r = s.reference.clone();
-                    let content = git::run(&repo, &["stash", "show", "--no-color", "-p", "--include-untracked", &r]).or_else(|_| git::run(&repo, &["stash", "show", "--no-color", "-p", &r]));
+                    let content = git::run(
+                        &repo,
+                        &[
+                            "stash",
+                            "show",
+                            "--no-color",
+                            "-p",
+                            "--include-untracked",
+                            &r,
+                        ],
+                    )
+                    .or_else(|_| git::run(&repo, &["stash", "show", "--no-color", "-p", &r]));
                     (r.clone(), format!("Stash {r}"), content)
                 }
                 None => ("".into(), "Stash".into(), Ok(String::new())),
@@ -1206,7 +1522,13 @@ impl App {
             Ok(text) => match self.tab {
                 Tab::Log => match commit_view(&repo, &key) {
                     Ok((l, st)) => (l, Some(st)),
-                    Err(e) => (vec![Line::styled(e.to_string(), super::theme::bold(super::theme::RED))], None),
+                    Err(e) => (
+                        vec![Line::styled(
+                            e.to_string(),
+                            super::theme::bold(super::theme::RED),
+                        )],
+                        None,
+                    ),
                 },
                 Tab::Status | Tab::Stash => {
                     let (l, st) = highlight::diff_view(&text, self.tab == Tab::Stash);
@@ -1214,14 +1536,35 @@ impl App {
                 }
                 Tab::Worktrees if text.is_empty() => match worktree_view(Path::new(&key)) {
                     Ok(l) => (l, None),
-                    Err(e) => (vec![Line::styled(e.to_string(), super::theme::bold(super::theme::RED))], None),
+                    Err(e) => (
+                        vec![Line::styled(
+                            e.to_string(),
+                            super::theme::bold(super::theme::RED),
+                        )],
+                        None,
+                    ),
                 },
                 _ => (highlight::diff(&text), None),
             },
-            Err(e) => (vec![Line::styled(e.to_string(), super::theme::bold(super::theme::RED))], None),
+            Err(e) => (
+                vec![Line::styled(
+                    e.to_string(),
+                    super::theme::bold(super::theme::RED),
+                )],
+                None,
+            ),
         };
         let stats = stats.filter(|s| s.added + s.removed > 0);
-        self.detail = Detail { key, title, lines, scroll, height: self.detail.height, wrap: false, rows: 0, stats };
+        self.detail = Detail {
+            key,
+            title,
+            lines,
+            scroll,
+            height: self.detail.height,
+            wrap: false,
+            rows: 0,
+            stats,
+        };
         self.detail.scroll_by(0);
     }
 
@@ -1248,7 +1591,11 @@ impl App {
         if self.server.is_some() || self.probe_local_server() || self.server_external {
             return;
         }
-        let token = match self.cfg.ensure_device_id().and_then(|_| self.cfg.ensure_token()) {
+        let token = match self
+            .cfg
+            .ensure_device_id()
+            .and_then(|_| self.cfg.ensure_token())
+        {
             Ok(t) => t,
             Err(e) => return self.toast(Level::Error, e.to_string()),
         };
@@ -1268,7 +1615,9 @@ impl App {
         match server::start(opts, Logger::Buffer(self.server_log.clone())) {
             Ok(h) => {
                 let url = h.urls().into_iter().next().unwrap_or_default();
-                Logger::Buffer(self.server_log.clone()).log(format!("serving on {url} while the TUI is open (background service not running)"));
+                Logger::Buffer(self.server_log.clone()).log(format!(
+                    "serving on {url} while the TUI is open (background service not running)"
+                ));
                 self.server = Some(h);
             }
             Err(e) => self.toast(Level::Error, format!("server: {e:#}")),
@@ -1283,7 +1632,10 @@ impl App {
     }
 
     fn rebuild_servers(&mut self) {
-        let prev = self.servers.get(self.server_pane.selected()).map(|s| s.url.clone());
+        let prev = self
+            .servers
+            .get(self.server_pane.selected())
+            .map(|s| s.url.clone());
         let mut list = Vec::new();
         let my_id = self.cfg.device.id.clone().unwrap_or_default();
         list.push(ServerEntry {
@@ -1298,7 +1650,10 @@ impl App {
         });
         // Paired devices first, always listed (online or not).
         for p in &self.cfg.peers {
-            let online = self.discovered.iter().any(|d| d.id == p.id || format!("{}:{}", d.addr, d.port) == p.addr);
+            let online = self
+                .discovered
+                .iter()
+                .any(|d| d.id == p.id || format!("{}:{}", d.addr, d.port) == p.addr);
             list.push(ServerEntry {
                 name: p.name.clone(),
                 url: format!("http://{}", p.addr),
@@ -1311,28 +1666,61 @@ impl App {
             });
         }
         let own_port = self.cfg.server.port.to_string();
-        let is_own = |url: &str| util::host_port(url).and_then(|hp| hp.rsplit_once(':').map(|(h, p)| util::is_local_host(h) && p == own_port)).unwrap_or(false);
+        let is_own = |url: &str| {
+            util::host_port(url)
+                .and_then(|hp| {
+                    hp.rsplit_once(':')
+                        .map(|(h, p)| util::is_local_host(h) && p == own_port)
+                })
+                .unwrap_or(false)
+        };
         for d in &self.discovered {
             let url = d.url();
             // Our own server, announced back to us (possibly under a renamed mDNS name).
-            if is_own(&url) || (!d.id.is_empty() && d.id == my_id) || list.iter().any(|s| (!d.id.is_empty() && s.id == d.id) || s.url == url) {
+            if is_own(&url)
+                || (!d.id.is_empty() && d.id == my_id)
+                || list
+                    .iter()
+                    .any(|s| (!d.id.is_empty() && s.id == d.id) || s.url == url)
+            {
                 continue;
             }
-            let has_token = util::host_port(&url).and_then(|hp| self.cfg.token_for(&hp)).is_some();
-            list.push(ServerEntry { name: d.name.clone(), url, local: false, auth: d.auth, has_token, slug: None, id: d.id.clone(), online: true });
+            let has_token = util::host_port(&url)
+                .and_then(|hp| self.cfg.token_for(&hp))
+                .is_some();
+            list.push(ServerEntry {
+                name: d.name.clone(),
+                url,
+                local: false,
+                auth: d.auth,
+                has_token,
+                slug: None,
+                id: d.id.clone(),
+                online: true,
+            });
         }
         for (hp, k) in &self.cfg.servers {
             let url = format!("http://{hp}");
             if !list.iter().any(|s| s.url == url) {
-                list.push(ServerEntry { name: k.name.clone().unwrap_or_else(|| hp.clone()), url, local: false, auth: true, has_token: true, slug: None, id: String::new(), online: false });
+                list.push(ServerEntry {
+                    name: k.name.clone().unwrap_or_else(|| hp.clone()),
+                    url,
+                    local: false,
+                    auth: true,
+                    has_token: true,
+                    slug: None,
+                    id: String::new(),
+                    online: false,
+                });
             }
         }
         self.servers = list;
         self.server_pane.set_len(self.servers.len());
         if let Some(url) = prev
-            && let Some(i) = self.servers.iter().position(|s| s.url == url) {
-                self.server_pane.select(i);
-            }
+            && let Some(i) = self.servers.iter().position(|s| s.url == url)
+        {
+            self.server_pane.select(i);
+        }
     }
 
     pub fn selected_server(&self) -> Option<&ServerEntry> {
@@ -1343,36 +1731,51 @@ impl App {
         if self.jobs.iter().any(|j| j == "scan") {
             return;
         }
-        self.spawn("scan", || match crate::discovery::discover(Duration::from_millis(1500)) {
-            Ok(found) => JobResult::Discovered(found),
-            Err(e) => JobResult::Failed(format!("network scan failed: {e}")),
+        self.spawn("scan", || {
+            match crate::discovery::discover(Duration::from_millis(1500)) {
+                Ok(found) => JobResult::Discovered(found),
+                Err(e) => JobResult::Failed(format!("network scan failed: {e}")),
+            }
         });
     }
 
     /// `devcmd handoff <device>` for the open repository.
     fn handoff_selected(&mut self) {
         let Some(s) = self.selected_server().filter(|s| s.paired()).cloned() else {
-            return self.toast(Level::Error, "Select a paired device to hand the repository off to");
+            return self.toast(
+                Level::Error,
+                "Select a paired device to hand the repository off to",
+            );
         };
         if self.repo.is_none() {
-            return self.toast(Level::Error, "Open devcmd inside a git repository to hand it off");
+            return self.toast(
+                Level::Error,
+                "Open devcmd inside a git repository to hand it off",
+            );
         }
         let slug = s.slug.unwrap_or_default();
         self.toast(Level::Info, format!("Handing off to {} …", s.name));
-        self.spawn_git("handoff", "Handed off", move |dir| run_self(dir, &["handoff", &slug]));
+        self.spawn_git("handoff", "Handed off", move |dir| {
+            run_self(dir, &["handoff", &slug])
+        });
     }
 
     /// `devcmd pickup` in the open repository (or list what is waiting).
     fn pickup_here(&mut self) {
         if self.repo.is_none() {
-            return self.toast(Level::Error, "Open devcmd inside the repository to pick up a handoff (or run devcmd pickup)");
+            return self.toast(
+                Level::Error,
+                "Open devcmd inside the repository to pick up a handoff (or run devcmd pickup)",
+            );
         }
         self.toast(Level::Info, "Picking up …");
         self.spawn_git("pickup", "Picked up", |dir| run_self(dir, &["pickup"]));
     }
 
     fn load_repos_for_selection(&mut self) {
-        let Some(s) = self.selected_server().cloned() else { return };
+        let Some(s) = self.selected_server().cloned() else {
+            return;
+        };
         if s.local {
             self.remote_repos = server::list_repos(&self.cfg.repo_root());
             self.remote_stats = Some(crate::sysinfo::stats());
@@ -1392,7 +1795,9 @@ impl App {
         self.remote_error = None;
         self.spawn("repos", move || {
             let result = match ep {
-                Some(ep) => server::fetch_info(&ep).map(|i| (i.repos, i.stats, i.history)).map_err(|e| format!("{e:#}")),
+                Some(ep) => server::fetch_info(&ep)
+                    .map(|i| (i.repos, i.stats, i.history))
+                    .map_err(|e| format!("{e:#}")),
                 None => Err(format!("invalid address {url}")),
             };
             JobResult::RemoteRepos { url, result }
@@ -1421,10 +1826,22 @@ impl App {
         });
     }
 
-    fn spawn_git(&mut self, label: &str, ok: &'static str, f: impl FnOnce(&Path) -> Result<String> + Send + 'static) {
-        let Some(repo) = self.repo.clone() else { return };
+    fn spawn_git(
+        &mut self,
+        label: &str,
+        ok: &'static str,
+        f: impl FnOnce(&Path) -> Result<String> + Send + 'static,
+    ) {
+        let Some(repo) = self.repo.clone() else {
+            return;
+        };
         self.spawn(label, move || match f(&repo) {
-            Ok(out) => JobResult::Done { msg: last_line(&out).map(|l| format!("{ok} – {l}")).unwrap_or_else(|| ok.to_string()), refresh: true },
+            Ok(out) => JobResult::Done {
+                msg: last_line(&out)
+                    .map(|l| format!("{ok} – {l}"))
+                    .unwrap_or_else(|| ok.to_string()),
+                refresh: true,
+            },
             Err(e) => JobResult::Failed(e.to_string()),
         });
     }
@@ -1433,7 +1850,11 @@ impl App {
         let secs = if level == Level::Error { 8 } else { 4 };
         let text = text.into();
         self.notes.push(level, &text);
-        self.toast = Some(Toast { text, level, until: Instant::now() + Duration::from_secs(secs) });
+        self.toast = Some(Toast {
+            text,
+            level,
+            until: Instant::now() + Duration::from_secs(secs),
+        });
     }
 
     fn report(&mut self, res: Result<String>, ok: &str) {
@@ -1451,7 +1872,10 @@ impl App {
 
     fn show_error(&mut self, text: &str) {
         if text.lines().count() > 2 {
-            self.notes.push(Level::Error, text.lines().find(|l| !l.trim().is_empty()).unwrap_or(text));
+            self.notes.push(
+                Level::Error,
+                text.lines().find(|l| !l.trim().is_empty()).unwrap_or(text),
+            );
             self.modal = Some(Modal::Output {
                 title: "git output".into(),
                 lines: text.lines().map(|l| Line::raw(l.to_string())).collect(),
@@ -1469,8 +1893,24 @@ impl App {
         dirty |= self.announce_runs();
         while let Ok((label, result)) = self.rx.try_recv() {
             match &result {
-                JobResult::Done { msg, .. } => self.fire("JobDone", &label, vec![("label", label.clone()), ("ok", "true".into()), ("message", msg.clone())]),
-                JobResult::Failed(e) => self.fire("JobDone", &label, vec![("label", label.clone()), ("ok", "false".into()), ("message", e.clone())]),
+                JobResult::Done { msg, .. } => self.fire(
+                    "JobDone",
+                    &label,
+                    vec![
+                        ("label", label.clone()),
+                        ("ok", "true".into()),
+                        ("message", msg.clone()),
+                    ],
+                ),
+                JobResult::Failed(e) => self.fire(
+                    "JobDone",
+                    &label,
+                    vec![
+                        ("label", label.clone()),
+                        ("ok", "false".into()),
+                        ("message", e.clone()),
+                    ],
+                ),
                 _ => {}
             }
             if let Some(i) = self.jobs.iter().position(|j| *j == label) {
@@ -1508,14 +1948,28 @@ impl App {
                     self.dev_loading.retain(|t| *t != Tab::Ports);
                     let sel = self.selected_port().map(|r| (r.device, r.l.port));
                     self.ports = rows;
-                    self.ports.sort_by(|a, b| a.slug.is_some().cmp(&b.slug.is_some()).then(a.device.cmp(&b.device)).then(a.l.port.cmp(&b.l.port)));
+                    self.ports.sort_by(|a, b| {
+                        a.slug
+                            .is_some()
+                            .cmp(&b.slug.is_some())
+                            .then(a.device.cmp(&b.device))
+                            .then(a.l.port.cmp(&b.l.port))
+                    });
                     self.port_errors = errors;
                     // Forwardings of ports that disappeared end.
                     let ports = &self.ports;
-                    self.forwards.retain(|(slug, port), _| ports.iter().any(|r| r.slug.as_ref() == Some(slug) && r.l.port == *port));
+                    self.forwards.retain(|(slug, port), _| {
+                        ports
+                            .iter()
+                            .any(|r| r.slug.as_ref() == Some(slug) && r.l.port == *port)
+                    });
                     let n = self.visible_ports().len();
                     self.port_pane.set_len(n);
-                    if let Some(i) = sel.and_then(|(d, p)| self.visible_ports().iter().position(|r| r.device == d && r.l.port == p)) {
+                    if let Some(i) = sel.and_then(|(d, p)| {
+                        self.visible_ports()
+                            .iter()
+                            .position(|r| r.device == d && r.l.port == p)
+                    }) {
                         self.port_pane.select(i);
                     }
                     if self.tab == Tab::Ports {
@@ -1525,7 +1979,8 @@ impl App {
                 JobResult::CleanScan(list) => {
                     self.clean_entries = list;
                     self.clean_scanned = true;
-                    let keep: std::collections::HashSet<String> = self.clean_entries.iter().map(|e| e.label.clone()).collect();
+                    let keep: std::collections::HashSet<String> =
+                        self.clean_entries.iter().map(|e| e.label.clone()).collect();
                     self.clean_marked.retain(|l| keep.contains(l));
                     self.clean_pane.set_len(self.visible_clean().len());
                     if self.tab == Tab::Clean {
@@ -1534,21 +1989,44 @@ impl App {
                 }
                 JobResult::CleanDone { freed, errors } => {
                     if errors.is_empty() {
-                        self.toast(Level::Success, format!("{} freed", crate::sysinfo::human_bytes(freed)));
+                        self.toast(
+                            Level::Success,
+                            format!("{} freed", crate::sysinfo::human_bytes(freed)),
+                        );
                     } else {
-                        self.show_error(&format!("{} freed, but:\n{}", crate::sysinfo::human_bytes(freed), errors.join("\n")));
+                        self.show_error(&format!(
+                            "{} freed, but:\n{}",
+                            crate::sysinfo::human_bytes(freed),
+                            errors.join("\n")
+                        ));
                     }
                     self.scan_clean();
                 }
-                JobResult::LogSources { slug, device, result } => match result {
+                JobResult::LogSources {
+                    slug,
+                    device,
+                    result,
+                } => match result {
                     Ok(list) => {
-                        let items = list.into_iter().map(|(label, value)| PickItem::new(label, "", value)).collect();
-                        self.modal = Some(Modal::Pick { title: format!("Logs on {device}"), items, selected: 0, action: PickAction::LogSource { slug, device } });
+                        let items = list
+                            .into_iter()
+                            .map(|(label, value)| PickItem::new(label, "", value))
+                            .collect();
+                        self.modal = Some(Modal::Pick {
+                            title: format!("Logs on {device}"),
+                            items,
+                            selected: 0,
+                            action: PickAction::LogSource { slug, device },
+                        });
                     }
                     Err(e) => self.toast(Level::Error, e),
                 },
                 JobResult::Extra(job) => self.extra_job(job),
-                JobResult::Listing { slug, device, result } => match result {
+                JobResult::Listing {
+                    slug,
+                    device,
+                    result,
+                } => match result {
                     Ok(l) => self.show_listing(slug, device, l),
                     Err(e) => self.toast(Level::Error, e),
                 },
@@ -1576,7 +2054,11 @@ impl App {
             self.spinner = self.spinner.wrapping_add(1);
             dirty = true;
         }
-        if self.toast.as_ref().is_some_and(|t| Instant::now() > t.until) {
+        if self
+            .toast
+            .as_ref()
+            .is_some_and(|t| Instant::now() > t.until)
+        {
             self.toast = None;
             dirty = true;
         }
@@ -1612,7 +2094,12 @@ impl App {
             }
         }
         dirty |= docker::tick(self);
-        if self.modal.is_none() && self.tab == Tab::Ports && self.last_dev_refresh.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
+        if self.modal.is_none()
+            && self.tab == Tab::Ports
+            && self
+                .last_dev_refresh
+                .is_none_or(|t| t.elapsed() > Duration::from_secs(5))
+        {
             self.load_dev_tab(self.tab);
         }
         if self.modal.is_none() && self.last_sync_refresh.elapsed() > Duration::from_secs(3) {
@@ -1625,14 +2112,34 @@ impl App {
         // in Git, every 10 s elsewhere (title bar, toolbar badge); in the
         // background in the interactive TUI.
         let every = Duration::from_secs(if self.tab.tool().id == "git" { 3 } else { 10 });
-        if self.lazy_git && self.repo.is_some() && self.modal.is_none() && self.git_running == 0 && self.last_refresh.elapsed() > every {
+        if self.lazy_git
+            && self.repo.is_some()
+            && self.modal.is_none()
+            && self.git_running == 0
+            && self.last_refresh.elapsed() > every
+        {
             self.last_refresh = Instant::now();
             self.spawn_git_lists(&[Tab::Status]);
-        } else if !self.lazy_git && self.repo.is_some() && self.modal.is_none() && self.last_refresh.elapsed() > Duration::from_secs(3) {
+        } else if !self.lazy_git
+            && self.repo.is_some()
+            && self.modal.is_none()
+            && self.last_refresh.elapsed() > Duration::from_secs(3)
+        {
             let before = files_signature(&self.status);
-            let head = (self.status.branch.clone(), self.status.ahead, self.status.behind);
+            let head = (
+                self.status.branch.clone(),
+                self.status.ahead,
+                self.status.behind,
+            );
             self.refresh_status();
-            if files_signature(&self.status) != before || head != (self.status.branch.clone(), self.status.ahead, self.status.behind) {
+            if files_signature(&self.status) != before
+                || head
+                    != (
+                        self.status.branch.clone(),
+                        self.status.ahead,
+                        self.status.behind,
+                    )
+            {
                 dirty = true;
             }
             if self.tab == Tab::Status {
@@ -1645,7 +2152,12 @@ impl App {
     }
 
     pub fn needs_fast_tick(&self) -> bool {
-        !self.jobs.is_empty() || self.git_running > 0 || self.detail_due.is_some() || !self.seq.is_empty() || self.t3chat.live() || (self.lua.is_some() && self.procs.iter().any(|p| !p.announced))
+        !self.jobs.is_empty()
+            || self.git_running > 0
+            || self.detail_due.is_some()
+            || !self.seq.is_empty()
+            || self.t3chat.live()
+            || (self.lua.is_some() && self.procs.iter().any(|p| !p.announced))
     }
 
     /// `RunFinished` for Run entries that ended since the last tick.
@@ -1660,7 +2172,19 @@ impl App {
         let any = !done.is_empty();
         for (title, code) in done {
             let ok = code == Some(0);
-            self.fire("RunFinished", &title, vec![("title", title.clone()), ("ok", ok.to_string()), ("code", code.map(|c| c.to_string()).unwrap_or_else(|| "signal".into()))]);
+            self.fire(
+                "RunFinished",
+                &title,
+                vec![
+                    ("title", title.clone()),
+                    ("ok", ok.to_string()),
+                    (
+                        "code",
+                        code.map(|c| c.to_string())
+                            .unwrap_or_else(|| "signal".into()),
+                    ),
+                ],
+            );
         }
         any
     }
@@ -1684,7 +2208,10 @@ impl App {
         if self.picker.is_some() {
             return self.picker_key(key);
         }
-        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) && self.modal.is_none() {
+        if key.code == KeyCode::Char('c')
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+            && self.modal.is_none()
+        {
             self.quit = true;
             return;
         }
@@ -1749,7 +2276,10 @@ impl App {
                 self.security.filtering = true;
                 self.security_detail();
             }
-            _ => self.toast(Level::Info, "Nothing to search here – ctrl+f searches the Log and the Security audit log"),
+            _ => self.toast(
+                Level::Info,
+                "Nothing to search here – ctrl+f searches the Log and the Security audit log",
+            ),
         }
     }
 
@@ -1778,7 +2308,11 @@ impl App {
 
     /// Toolbar entries: the pinned tools, then the temporary one.
     pub fn toolbar_tools(&self) -> Vec<&'static super::tools::Tool> {
-        let mut out: Vec<_> = self.toolbar.iter().filter_map(|id| super::tools::find(id)).collect();
+        let mut out: Vec<_> = self
+            .toolbar
+            .iter()
+            .filter_map(|id| super::tools::find(id))
+            .collect();
         if let Some(t) = self.transient.and_then(super::tools::find) {
             out.push(t);
         }
@@ -1793,8 +2327,16 @@ impl App {
         match w {
             Win::Left => self.focus = Focus::List,
             Win::Right => self.focus = Focus::Detail,
-            Win::Next => self.focus = if self.focus == Focus::List { Focus::Detail } else { Focus::List },
-            Win::Down | Win::Up if git && self.focus == Focus::List => gitview::cycle(self, if w == Win::Down { 1 } else { -1 }),
+            Win::Next => {
+                self.focus = if self.focus == Focus::List {
+                    Focus::Detail
+                } else {
+                    Focus::List
+                }
+            }
+            Win::Down | Win::Up if git && self.focus == Focus::List => {
+                gitview::cycle(self, if w == Win::Down { 1 } else { -1 })
+            }
             Win::Down if stacked => self.focus = Focus::Detail,
             Win::Up if stacked => self.focus = Focus::List,
             Win::Down | Win::Up => {}
@@ -1814,17 +2356,27 @@ impl App {
             }
             Win::Explorer => sidebar::focus(self, !self.sidebar.focused),
             Win::Fold if git => gitview::fold(self, self.tab),
-            Win::Fold => self.toast(Level::Info, "Only the Git panels fold – <C-w>o maximises a pane"),
+            Win::Fold => self.toast(
+                Level::Info,
+                "Only the Git panels fold – <C-w>o maximises a pane",
+            ),
             Win::Aside => {
                 let msg = self.layout.toggle_aside(self.sidebar.width);
                 self.toast(Level::Info, msg);
             }
             _ => {
                 let tool = self.tab.tool().id;
-                let Some(default) = super::layout::last_split().or((w == Win::Zen).then_some(50)) else {
+                let Some(default) = super::layout::last_split().or((w == Win::Zen).then_some(50))
+                else {
                     return self.toast(Level::Info, format!("{} has one pane", self.tab.title()));
                 };
-                let msg = super::layout::resize(&mut self.layout, tool, default, self.focus == Focus::Detail, w);
+                let msg = super::layout::resize(
+                    &mut self.layout,
+                    tool,
+                    default,
+                    self.focus == Focus::Detail,
+                    w,
+                );
                 self.toast(Level::Info, msg);
             }
         }
@@ -1844,7 +2396,11 @@ impl App {
         (super::tools::view(tab).open)(self);
         // Git panels: `panel` is the former tool id (pattern "log" still matches).
         match super::tools::panel(tab) {
-            Some((p, _)) => self.fire("ToolEnter", p, vec![("tool", id.to_string()), ("panel", p.to_string())]),
+            Some((p, _)) => self.fire(
+                "ToolEnter",
+                p,
+                vec![("tool", id.to_string()), ("panel", p.to_string())],
+            ),
             None => self.fire("ToolEnter", id, vec![("tool", id.to_string())]),
         }
     }
@@ -1884,7 +2440,13 @@ impl App {
             KeyCode::Char('?') => self.help = true,
             KeyCode::Char(']') => self.cycle_toolbar(1),
             KeyCode::Char('[') => self.cycle_toolbar(-1),
-            KeyCode::Tab | KeyCode::BackTab => self.focus = if self.focus == Focus::List { Focus::Detail } else { Focus::List },
+            KeyCode::Tab | KeyCode::BackTab => {
+                self.focus = if self.focus == Focus::List {
+                    Focus::Detail
+                } else {
+                    Focus::List
+                }
+            }
             KeyCode::Char('h') | KeyCode::Left if !shift => self.focus = Focus::List,
             KeyCode::Char('l') | KeyCode::Right if !shift => self.focus = Focus::Detail,
             KeyCode::Esc if self.focus == Focus::Detail => self.focus = Focus::List,
@@ -1893,10 +2455,14 @@ impl App {
                     refresh(self)
                 }
             }
-            KeyCode::Char('R') if self.tab == Tab::Clean && self.storage.on => self.load_space(self.storage.device.clone()),
+            KeyCode::Char('R') if self.tab == Tab::Clean && self.storage.on => {
+                self.load_space(self.storage.device.clone())
+            }
             KeyCode::Char('R') if self.tab == Tab::Sync && self.scheduled.on => self.refresh_jobs(),
             KeyCode::Char('R') if self.tab == Tab::Clean => self.scan_clean(),
-            KeyCode::Char('R') if matches!(self.tab, Tab::Monitor | Tab::Security | Tab::Repos) => self.open_extra_tab(self.tab),
+            KeyCode::Char('R') if matches!(self.tab, Tab::Monitor | Tab::Security | Tab::Repos) => {
+                self.open_extra_tab(self.tab)
+            }
             KeyCode::Char('R') if self.tab == Tab::Ports => {
                 self.dev_forced = true;
                 self.load_dev_tab(self.tab);
@@ -1906,16 +2472,28 @@ impl App {
                 self.toast(Level::Info, "Refreshed");
             }
             KeyCode::Char('f') if self.repo.is_some() && self.tab.needs_repo() => {
-                self.spawn_git("fetch", "Fetched", |r| git::run_verbose(r, &["fetch", "--all", "--prune"]))
+                self.spawn_git("fetch", "Fetched", |r| {
+                    git::run_verbose(r, &["fetch", "--all", "--prune"])
+                })
             }
-            KeyCode::Char('p') if self.repo.is_some() && self.tab.needs_repo() && self.tab != Tab::Worktrees => {
-                self.spawn_git("pull", "Pulled", |r| git::run_verbose(r, &["pull", "--ff-only"]))
+            KeyCode::Char('p')
+                if self.repo.is_some() && self.tab.needs_repo() && self.tab != Tab::Worktrees =>
+            {
+                self.spawn_git("pull", "Pulled", |r| {
+                    git::run_verbose(r, &["pull", "--ff-only"])
+                })
             }
-            KeyCode::Char('P') if self.repo.is_some() && self.tab.needs_repo() => self.spawn_git("push", "Pushed", git::push),
+            KeyCode::Char('P') if self.repo.is_some() && self.tab.needs_repo() => {
+                self.spawn_git("push", "Pushed", git::push)
+            }
             KeyCode::Char('J') => self.detail.scroll_by(1),
             KeyCode::Char('K') => self.detail.scroll_by(-1),
-            KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => self.detail.scroll_by(self.detail.height as isize / 2),
-            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => self.detail.scroll_by(-(self.detail.height as isize / 2)),
+            KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.detail.scroll_by(self.detail.height as isize / 2)
+            }
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.detail.scroll_by(-(self.detail.height as isize / 2))
+            }
             _ => {
                 if self.focus == Focus::Detail && self.tab != Tab::Server {
                     return self.detail_key(key);
@@ -1928,7 +2506,11 @@ impl App {
 
     /// `]` / `[`: next / previous view on the toolbar.
     fn cycle_toolbar(&mut self, delta: isize) {
-        let tools: Vec<&'static super::tools::Tool> = self.toolbar_tools().into_iter().filter(|t| t.tab().is_some()).collect();
+        let tools: Vec<&'static super::tools::Tool> = self
+            .toolbar_tools()
+            .into_iter()
+            .filter(|t| t.tab().is_some())
+            .collect();
         if tools.is_empty() {
             return;
         }
@@ -2043,10 +2625,14 @@ impl App {
         if super::gitx::tab_key(self, key) {
             return;
         }
-        let Some(repo) = self.repo.clone() else { return };
+        let Some(repo) = self.repo.clone() else {
+            return;
+        };
         match key.code {
             KeyCode::Char(' ') | KeyCode::Enter => {
-                let Some(f) = self.selected_file().cloned() else { return };
+                let Some(f) = self.selected_file().cloned() else {
+                    return;
+                };
                 let res = match f.section {
                     Section::Staged => git::unstage(&repo, &[&f.path]),
                     _ => git::stage(&repo, &[&f.path]),
@@ -2062,24 +2648,64 @@ impl App {
                 self.reload_detail(true);
             }
             KeyCode::Char('a') => {
-                let all_staged = self.status.files.iter().all(|f| f.section == Section::Staged);
-                let res = if all_staged { git::unstage_all(&repo) } else { git::stage_all(&repo) };
-                self.report(res.map(|_| String::new()), if all_staged { "Unstaged everything" } else { "Staged everything" });
+                let all_staged = self
+                    .status
+                    .files
+                    .iter()
+                    .all(|f| f.section == Section::Staged);
+                let res = if all_staged {
+                    git::unstage_all(&repo)
+                } else {
+                    git::stage_all(&repo)
+                };
+                self.report(
+                    res.map(|_| String::new()),
+                    if all_staged {
+                        "Unstaged everything"
+                    } else {
+                        "Staged everything"
+                    },
+                );
             }
             KeyCode::Char('d') => {
                 if let Some(f) = self.selected_file().cloned() {
-                    let what = if f.section == Section::Untracked { "Delete the untracked file" } else { "Discard all changes to" };
-                    self.confirm("Discard changes", &format!("{what} {}?", f.path), ConfirmAction::Discard(f), true);
+                    let what = if f.section == Section::Untracked {
+                        "Delete the untracked file"
+                    } else {
+                        "Discard all changes to"
+                    };
+                    self.confirm(
+                        "Discard changes",
+                        &format!("{what} {}?", f.path),
+                        ConfirmAction::Discard(f),
+                        true,
+                    );
                 }
             }
-            KeyCode::Char('D') => self.confirm("Discard everything", "Reset all tracked files and delete untracked files?", ConfirmAction::DiscardAll, true),
+            KeyCode::Char('D') => self.confirm(
+                "Discard everything",
+                "Reset all tracked files and delete untracked files?",
+                ConfirmAction::DiscardAll,
+                true,
+            ),
             KeyCode::Char('c') => self.open_commit(false),
             KeyCode::Char('A') => self.open_commit(true),
-            KeyCode::Char('s') => self.input("Stash changes", "Message (optional)", "", InputAction::StashSave),
+            KeyCode::Char('s') => self.input(
+                "Stash changes",
+                "Message (optional)",
+                "",
+                InputAction::StashSave,
+            ),
             KeyCode::Char('e') => {
                 if let Some(f) = self.selected_file() {
-                    let editor = std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| "vi".into());
-                    self.pending = Some(Effect::Command { dir: repo.clone(), args: vec![editor, f.path.clone()], refresh: true });
+                    let editor = std::env::var("VISUAL")
+                        .or_else(|_| std::env::var("EDITOR"))
+                        .unwrap_or_else(|_| "vi".into());
+                    self.pending = Some(Effect::Command {
+                        dir: repo.clone(),
+                        args: vec![editor, f.path.clone()],
+                        refresh: true,
+                    });
                 }
             }
             _ => {}
@@ -2087,20 +2713,31 @@ impl App {
     }
 
     fn open_commit(&mut self, amend: bool) {
-        let staged = self.status.files.iter().any(|f| f.section == Section::Staged);
+        let staged = self
+            .status
+            .files
+            .iter()
+            .any(|f| f.section == Section::Staged);
         if !staged && !amend {
             if self.status.files.is_empty() {
                 return self.toast(Level::Info, "Nothing to commit");
             }
-            self.toast(Level::Info, "Nothing staged – press a to stage everything or ⏎ for single files");
+            self.toast(
+                Level::Info,
+                "Nothing staged – press a to stage everything or ⏎ for single files",
+            );
             return;
         }
         let text = if amend && self.commit_draft.is_empty() {
-            self.repo.as_ref().and_then(|r| git::last_commit_message(r)).unwrap_or_default()
+            self.repo
+                .as_ref()
+                .and_then(|r| git::last_commit_message(r))
+                .unwrap_or_default()
         } else {
             self.commit_draft.clone()
         };
-        let editor = Editor::new(&text, true).with_placeholder("Summary line, blank line, details…");
+        let editor =
+            Editor::new(&text, true).with_placeholder("Summary line, blank line, details…");
         self.modal = Some(Modal::Commit { editor, amend });
     }
 
@@ -2114,21 +2751,43 @@ impl App {
                 self.log_all = !self.log_all;
                 self.refresh_tab_data(Tab::Log);
                 self.reload_detail(false);
-                self.toast(Level::Info, if self.log_all { "Showing all branches" } else { "Showing current branch" });
+                self.toast(
+                    Level::Info,
+                    if self.log_all {
+                        "Showing all branches"
+                    } else {
+                        "Showing current branch"
+                    },
+                );
             }
             KeyCode::Char('b') => {
                 if let Some(h) = self.selected_commit() {
-                    self.input("New branch", &format!("Branch name (starting at {h})"), "", InputAction::BranchAt(h));
+                    self.input(
+                        "New branch",
+                        &format!("Branch name (starting at {h})"),
+                        "",
+                        InputAction::BranchAt(h),
+                    );
                 }
             }
             KeyCode::Char('c') => {
                 if let Some(h) = self.selected_commit() {
-                    self.confirm("Checkout commit", &format!("Check out {h}? (detached HEAD)"), ConfirmAction::CheckoutCommit(h), false);
+                    self.confirm(
+                        "Checkout commit",
+                        &format!("Check out {h}? (detached HEAD)"),
+                        ConfirmAction::CheckoutCommit(h),
+                        false,
+                    );
                 }
             }
             KeyCode::Char('r') => {
                 if let Some(h) = self.selected_commit() {
-                    self.confirm("Revert commit", &format!("Create a commit that reverts {h}?"), ConfirmAction::Revert(h), false);
+                    self.confirm(
+                        "Revert commit",
+                        &format!("Create a commit that reverts {h}?"),
+                        ConfirmAction::Revert(h),
+                        false,
+                    );
                 }
             }
             KeyCode::Char('y') => {
@@ -2142,7 +2801,9 @@ impl App {
     }
 
     fn branches_key(&mut self, key: KeyEvent) {
-        let Some(repo) = self.repo.clone() else { return };
+        let Some(repo) = self.repo.clone() else {
+            return;
+        };
         let b = self.selected_branch().cloned();
         match key.code {
             KeyCode::Enter | KeyCode::Char(' ') => {
@@ -2154,32 +2815,74 @@ impl App {
                     self.report(res, &format!("Switched to {}", b.name));
                 }
             }
-            KeyCode::Char('n') => self.input("New branch", "Branch name (from HEAD)", "", InputAction::NewBranch),
+            KeyCode::Char('n') => self.input(
+                "New branch",
+                "Branch name (from HEAD)",
+                "",
+                InputAction::NewBranch,
+            ),
             KeyCode::Char('D') | KeyCode::Char('X') => {
                 if let Some(b) = b.filter(|b| !b.remote && !b.current) {
                     let force = key.code == KeyCode::Char('X');
-                    let msg = if force { format!("Force delete {} (even if unmerged)?", b.name) } else { format!("Delete branch {}?", b.name) };
-                    self.confirm("Delete branch", &msg, ConfirmAction::DeleteBranch { name: b.name, force }, true);
+                    let msg = if force {
+                        format!("Force delete {} (even if unmerged)?", b.name)
+                    } else {
+                        format!("Delete branch {}?", b.name)
+                    };
+                    self.confirm(
+                        "Delete branch",
+                        &msg,
+                        ConfirmAction::DeleteBranch {
+                            name: b.name,
+                            force,
+                        },
+                        true,
+                    );
                 }
             }
             KeyCode::Char('m') => {
                 if let Some(b) = b.filter(|b| !b.current) {
-                    self.confirm("Merge", &format!("Merge {} into {}?", b.name, self.status.branch), ConfirmAction::Merge(b.name), false);
+                    self.confirm(
+                        "Merge",
+                        &format!("Merge {} into {}?", b.name, self.status.branch),
+                        ConfirmAction::Merge(b.name),
+                        false,
+                    );
                 }
             }
             KeyCode::Char('r') => {
                 if let Some(b) = b.filter(|b| !b.current) {
-                    self.confirm("Rebase", &format!("Rebase {} onto {}?", self.status.branch, b.name), ConfirmAction::Rebase(b.name), false);
+                    self.confirm(
+                        "Rebase",
+                        &format!("Rebase {} onto {}?", self.status.branch, b.name),
+                        ConfirmAction::Rebase(b.name),
+                        false,
+                    );
                 }
             }
             KeyCode::Char('w') => {
                 if let Some(b) = b {
-                    let local = if b.remote { b.name.split_once('/').map(|(_, n)| n.to_string()).unwrap_or(b.name.clone()) } else { b.name.clone() };
+                    let local = if b.remote {
+                        b.name
+                            .split_once('/')
+                            .map(|(_, n)| n.to_string())
+                            .unwrap_or(b.name.clone())
+                    } else {
+                        b.name.clone()
+                    };
                     if let Some(wt) = &b.worktree {
-                        return self.toast(Level::Info, format!("{local} is already checked out in {wt}"));
+                        return self.toast(
+                            Level::Info,
+                            format!("{local} is already checked out in {wt}"),
+                        );
                     }
                     let path = git::default_worktree_path(&repo, &local);
-                    self.input("New worktree", &format!("Path for worktree of {local}"), &path.to_string_lossy(), InputAction::WorktreePath { branch: local });
+                    self.input(
+                        "New worktree",
+                        &format!("Path for worktree of {local}"),
+                        &path.to_string_lossy(),
+                        InputAction::WorktreePath { branch: local },
+                    );
                 }
             }
             _ => {}
@@ -2194,15 +2897,37 @@ impl App {
                     self.pending = Some(Effect::Shell(PathBuf::from(w.path)));
                 }
             }
-            KeyCode::Char('n') => self.input("New worktree", "Branch (existing or new)", "", InputAction::WorktreeBranch),
+            KeyCode::Char('n') => self.input(
+                "New worktree",
+                "Branch (existing or new)",
+                "",
+                InputAction::WorktreeBranch,
+            ),
             KeyCode::Char('D') | KeyCode::Char('X') => {
                 if let Some(w) = w.filter(|w| !w.main) {
                     let force = key.code == KeyCode::Char('X');
-                    let msg = if force { format!("Force remove {} (discarding local changes)?", w.path) } else { format!("Remove worktree {}?", w.path) };
-                    self.confirm("Remove worktree", &msg, ConfirmAction::RemoveWorktree { path: w.path, force }, true);
+                    let msg = if force {
+                        format!("Force remove {} (discarding local changes)?", w.path)
+                    } else {
+                        format!("Remove worktree {}?", w.path)
+                    };
+                    self.confirm(
+                        "Remove worktree",
+                        &msg,
+                        ConfirmAction::RemoveWorktree {
+                            path: w.path,
+                            force,
+                        },
+                        true,
+                    );
                 }
             }
-            KeyCode::Char('p') => self.confirm("Prune worktrees", "Remove administrative data of worktrees missing on disk?", ConfirmAction::PruneWorktrees, false),
+            KeyCode::Char('p') => self.confirm(
+                "Prune worktrees",
+                "Remove administrative data of worktrees missing on disk?",
+                ConfirmAction::PruneWorktrees,
+                false,
+            ),
             KeyCode::Char('y') => {
                 if let Some(w) = w {
                     copy_to_clipboard(&w.path);
@@ -2214,7 +2939,9 @@ impl App {
     }
 
     fn stash_key(&mut self, key: KeyEvent) {
-        let Some(repo) = self.repo.clone() else { return };
+        let Some(repo) = self.repo.clone() else {
+            return;
+        };
         let s = self.selected_stash().cloned();
         match key.code {
             KeyCode::Enter | KeyCode::Char('a') => {
@@ -2225,15 +2952,30 @@ impl App {
             }
             KeyCode::Char('o') => {
                 if let Some(s) = s {
-                    self.confirm("Pop stash", &format!("Apply and drop {}?", s.reference), ConfirmAction::PopStash(s.reference), false);
+                    self.confirm(
+                        "Pop stash",
+                        &format!("Apply and drop {}?", s.reference),
+                        ConfirmAction::PopStash(s.reference),
+                        false,
+                    );
                 }
             }
             KeyCode::Char('D') => {
                 if let Some(s) = s {
-                    self.confirm("Drop stash", &format!("Delete {} ({})?", s.reference, s.message), ConfirmAction::DropStash(s.reference), true);
+                    self.confirm(
+                        "Drop stash",
+                        &format!("Delete {} ({})?", s.reference, s.message),
+                        ConfirmAction::DropStash(s.reference),
+                        true,
+                    );
                 }
             }
-            KeyCode::Char('n') | KeyCode::Char('s') => self.input("Stash changes", "Message (optional)", "", InputAction::StashSave),
+            KeyCode::Char('n') | KeyCode::Char('s') => self.input(
+                "Stash changes",
+                "Message (optional)",
+                "",
+                InputAction::StashSave,
+            ),
             _ => {}
         }
     }
@@ -2241,10 +2983,26 @@ impl App {
     fn server_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Char('p') => self.start_pairing(),
-            KeyCode::Char('j') => self.input("Enter pairing code", "Code shown on the other device (devcmd pair / p in its Devices tab)", "", InputAction::PairCode),
+            KeyCode::Char('j') => self.input(
+                "Enter pairing code",
+                "Code shown on the other device (devcmd pair / p in its Devices tab)",
+                "",
+                InputAction::PairCode,
+            ),
             KeyCode::Char('u') => {
                 if let Some(s) = self.selected_server().filter(|s| s.paired()).cloned() {
-                    self.confirm("Unpair device", &format!("Remove the link to {}? Both devices forget each other.", s.name), ConfirmAction::Unpair { id: s.id, name: s.name }, true);
+                    self.confirm(
+                        "Unpair device",
+                        &format!(
+                            "Remove the link to {}? Both devices forget each other.",
+                            s.name
+                        ),
+                        ConfirmAction::Unpair {
+                            id: s.id,
+                            name: s.name,
+                        },
+                        true,
+                    );
                 }
             }
             KeyCode::Char('r') => {
@@ -2273,7 +3031,14 @@ impl App {
             KeyCode::Char('w') => self.device_command("wake", &["wake"], true),
             KeyCode::Char('s') => {
                 if let Some(s) = self.selected_paired() {
-                    self.input("Send files", &format!("Files or folders for {} (space separated, ~ works)", s.name), "", InputAction::SendFiles { to: s.slug.unwrap_or_default() });
+                    self.input(
+                        "Send files",
+                        &format!("Files or folders for {} (space separated, ~ works)", s.name),
+                        "",
+                        InputAction::SendFiles {
+                            to: s.slug.unwrap_or_default(),
+                        },
+                    );
                 }
             }
             KeyCode::Char('b') => {
@@ -2282,26 +3047,47 @@ impl App {
                 }
             }
             KeyCode::Char('v' | 'V') => {
-                let Some(d) = self.selected_paired() else { return };
+                let Some(d) = self.selected_paired() else {
+                    return;
+                };
                 let (slug, name) = (d.slug.unwrap_or_default(), d.name);
                 let to = key.code == KeyCode::Char('V');
                 self.spawn("clipboard", move || match clip_transfer(&slug, to) {
-                    Ok(what) if to => JobResult::Done { msg: format!("Clipboard ({what}) copied to {name}"), refresh: false },
-                    Ok(what) => JobResult::Done { msg: format!("Clipboard of {name} ({what}) copied here"), refresh: false },
+                    Ok(what) if to => JobResult::Done {
+                        msg: format!("Clipboard ({what}) copied to {name}"),
+                        refresh: false,
+                    },
+                    Ok(what) => JobResult::Done {
+                        msg: format!("Clipboard of {name} ({what}) copied here"),
+                        refresh: false,
+                    },
                     Err(e) => JobResult::Failed(e.to_string()),
                 });
             }
             KeyCode::Char('C') => {
                 self.reload_config();
                 let on = !self.cfg.clipboard.sync;
-                self.device_command("clipboard", &["clip", "--sync", if on { "on" } else { "off" }], false);
+                self.device_command(
+                    "clipboard",
+                    &["clip", "--sync", if on { "on" } else { "off" }],
+                    false,
+                );
             }
             KeyCode::Char('m') => self.device_command("mirror", &["mirror", "add"], true),
             KeyCode::Char('M') => self.device_command("mirror", &["mirror", "update"], false),
             KeyCode::Char('x') => {
                 if let Some(s) = self.selected_paired() {
                     let exe = util::self_exe().to_string_lossy().to_string();
-                    self.pending = Some(Effect::Command { dir: self.cwd.clone(), args: vec![exe, "shell".into(), "--on".into(), s.slug.unwrap_or_default()], refresh: false });
+                    self.pending = Some(Effect::Command {
+                        dir: self.cwd.clone(),
+                        args: vec![
+                            exe,
+                            "shell".into(),
+                            "--on".into(),
+                            s.slug.unwrap_or_default(),
+                        ],
+                        refresh: false,
+                    });
                 }
             }
             KeyCode::Char('a') => {
@@ -2311,19 +3097,40 @@ impl App {
             }
             KeyCode::Char('L') => {
                 if let Some(s) = self.selected_server().filter(|s| !s.local).cloned() {
-                    self.input("Login", &format!("Token for {}", s.name), "", InputAction::Login { url: s.url });
+                    self.input(
+                        "Login",
+                        &format!("Token for {}", s.name),
+                        "",
+                        InputAction::Login { url: s.url },
+                    );
                 }
             }
             KeyCode::Char('S') => {
                 if self.repo.is_none() {
-                    return self.toast(Level::Error, "Open devcmd inside a git repository to share it");
+                    return self.toast(
+                        Level::Error,
+                        "Open devcmd inside a git repository to share it",
+                    );
                 }
                 if let Some(s) = self.selected_server().cloned() {
                     if !s.local && !s.paired() {
-                        return self.toast(Level::Info, format!("Pair with {} first (p here, or j to enter its code)", s.name));
+                        return self.toast(
+                            Level::Info,
+                            format!(
+                                "Pair with {} first (p here, or j to enter its code)",
+                                s.name
+                            ),
+                        );
                     }
                     let name = format!("{}.git", util::slug(&self.repo_name));
-                    self.input("Share repository", &format!("Repository name on {}", s.name), &name, InputAction::Share { url: device_base(&self.cfg, &s) });
+                    self.input(
+                        "Share repository",
+                        &format!("Repository name on {}", s.name),
+                        &name,
+                        InputAction::Share {
+                            url: device_base(&self.cfg, &s),
+                        },
+                    );
                 }
             }
             _ => {}
@@ -2338,7 +3145,11 @@ impl App {
             return;
         }
         self.dev_loading.push(tab);
-        let quiet = self.last_dev_refresh.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) && self.tab == tab && !self.dev_forced;
+        let quiet = self
+            .last_dev_refresh
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(60))
+            && self.tab == tab
+            && !self.dev_forced;
         self.dev_forced = false;
         self.last_dev_refresh = Some(Instant::now());
         let cfg = self.cfg.clone();
@@ -2346,38 +3157,71 @@ impl App {
             let (p, e) = devtabs::ports(&cfg);
             JobResult::Ports(p, e)
         };
-        if quiet { self.spawn_quiet("ports", job) } else { self.spawn("ports", job) }
+        if quiet {
+            self.spawn_quiet("ports", job)
+        } else {
+            self.spawn("ports", job)
+        }
     }
 
     /// Ports shown in the list: development servers, or all with `a`.
     pub fn visible_ports(&self) -> Vec<&PortRow> {
-        self.ports.iter().filter(|r| self.ports_all || r.l.dev).collect()
+        self.ports
+            .iter()
+            .filter(|r| self.ports_all || r.l.dev)
+            .collect()
     }
 
     fn selected_port(&self) -> Option<PortRow> {
-        self.visible_ports().get(self.port_pane.selected()).map(|r| (*r).clone())
+        self.visible_ports()
+            .get(self.port_pane.selected())
+            .map(|r| (*r).clone())
     }
 
     /// Local port of an active forwarding of `row`.
     pub fn forwarded(&self, row: &PortRow) -> Option<u16> {
         let slug = row.slug.as_ref()?;
-        self.forwards.get(&(slug.clone(), row.l.port)).map(|f| f.local)
+        self.forwards
+            .get(&(slug.clone(), row.l.port))
+            .map(|f| f.local)
     }
 
     fn load_port_detail(&mut self) {
         let Some(r) = self.selected_port() else {
-            let msg = if self.ports_all { "No listening ports" } else { "No development servers – a shows all ports" };
-            self.detail = Detail { title: "Port".into(), lines: vec![Line::styled(msg, theme::subtle())], height: self.detail.height, ..Default::default() };
+            let msg = if self.ports_all {
+                "No listening ports"
+            } else {
+                "No development servers – a shows all ports"
+            };
+            self.detail = Detail {
+                title: "Port".into(),
+                lines: vec![Line::styled(msg, theme::subtle())],
+                height: self.detail.height,
+                ..Default::default()
+            };
             return;
         };
-        let label = |k: &str, v: String, c| Line::from(vec![Span::styled(format!("{k:<11}"), theme::subtle()), Span::styled(v, ratatui::style::Style::new().fg(c))]);
+        let label = |k: &str, v: String, c| {
+            Line::from(vec![
+                Span::styled(format!("{k:<11}"), theme::subtle()),
+                Span::styled(v, ratatui::style::Style::new().fg(c)),
+            ])
+        };
         let mut lines = vec![
             label("Device", r.device.clone(), theme::TEXT),
             label("Port", r.l.port.to_string(), theme::ACCENT),
             label("What", r.what(), theme::TEXT),
         ];
         if !r.l.process.is_empty() {
-            lines.push(label("Process", format!("{}{}", r.l.process, r.l.pid.map(|p| format!(" (pid {p})")).unwrap_or_default()), theme::TEXT));
+            lines.push(label(
+                "Process",
+                format!(
+                    "{}{}",
+                    r.l.process,
+                    r.l.pid.map(|p| format!(" (pid {p})")).unwrap_or_default()
+                ),
+                theme::TEXT,
+            ));
         }
         if let Some(d) = &r.l.dir {
             lines.push(label("Directory", d.clone(), theme::TEXT));
@@ -2385,15 +3229,40 @@ impl App {
         if let Some(c) = &r.l.container {
             lines.push(label("Container", c.clone(), theme::TEAL));
         }
-        lines.push(label("Bound to", if r.l.local_only { "localhost only".into() } else { "all interfaces".into() }, theme::TEXT));
+        lines.push(label(
+            "Bound to",
+            if r.l.local_only {
+                "localhost only".into()
+            } else {
+                "all interfaces".into()
+            },
+            theme::TEXT,
+        ));
         lines.push(Line::raw(""));
         match (&r.slug, self.forwarded(&r)) {
-            (None, _) => lines.push(label("Open", format!("http://localhost:{}", r.l.port), theme::GREEN)),
-            (Some(_), Some(local)) => lines.push(label("Forwarded", format!("http://localhost:{local}  (f stops)"), theme::GREEN)),
-            (Some(_), None) => lines.push(Line::styled("⏎ forwards it to this device and opens it · f forwards only", theme::subtle())),
+            (None, _) => lines.push(label(
+                "Open",
+                format!("http://localhost:{}", r.l.port),
+                theme::GREEN,
+            )),
+            (Some(_), Some(local)) => lines.push(label(
+                "Forwarded",
+                format!("http://localhost:{local}  (f stops)"),
+                theme::GREEN,
+            )),
+            (Some(_), None) => lines.push(Line::styled(
+                "⏎ forwards it to this device and opens it · f forwards only",
+                theme::subtle(),
+            )),
         }
         let key = format!("{}/{}", r.device, r.l.port);
-        self.detail = Detail { key, title: format!("{} · {}", r.device, r.l.port), lines, height: self.detail.height, ..Default::default() };
+        self.detail = Detail {
+            key,
+            title: format!("{} · {}", r.device, r.l.port),
+            lines,
+            height: self.detail.height,
+            ..Default::default()
+        };
     }
 
     // ------------------------------------------------------------ devices
@@ -2417,14 +3286,19 @@ impl App {
     fn device_command(&mut self, label: &str, args: &[&str], with_device: bool) {
         let mut args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         if with_device {
-            let Some(s) = self.selected_paired() else { return };
+            let Some(s) = self.selected_paired() else {
+                return;
+            };
             args.push(s.slug.unwrap_or_default());
         }
         let dir = self.cwd.clone();
         self.spawn(label, move || {
             let refs: Vec<&str> = args.iter().map(String::as_str).collect();
             match run_self(&dir, &refs) {
-                Ok(msg) => JobResult::Done { msg: if msg.is_empty() { "Done".into() } else { msg }, refresh: true },
+                Ok(msg) => JobResult::Done {
+                    msg: if msg.is_empty() { "Done".into() } else { msg },
+                    refresh: true,
+                },
                 Err(e) => JobResult::Failed(e.to_string()),
             }
         });
@@ -2434,7 +3308,11 @@ impl App {
     fn browse(&mut self, slug: String, device: String, path: String) {
         self.spawn("files", move || {
             let result = crate::browse::list(&slug, &path).map_err(|e| format!("{e:#}"));
-            JobResult::Listing { slug, device, result }
+            JobResult::Listing {
+                slug,
+                device,
+                result,
+            }
         });
     }
 
@@ -2444,24 +3322,57 @@ impl App {
             items.push(PickItem::new("..", "up", ".."));
         }
         for e in &l.entries {
-            let label = if e.dir { format!("{}/", e.name) } else { e.name.clone() };
-            let detail = if e.dir { if e.link { "→".into() } else { String::new() } } else { crate::sysinfo::human_bytes(e.size) };
-            items.push(PickItem::new(label, detail, format!("{}:{}", if e.dir { "d" } else { "f" }, e.name)));
+            let label = if e.dir {
+                format!("{}/", e.name)
+            } else {
+                e.name.clone()
+            };
+            let detail = if e.dir {
+                if e.link { "→".into() } else { String::new() }
+            } else {
+                crate::sysinfo::human_bytes(e.size)
+            };
+            items.push(PickItem::new(
+                label,
+                detail,
+                format!("{}:{}", if e.dir { "d" } else { "f" }, e.name),
+            ));
         }
         if l.entries.is_empty() {
             items.push(PickItem::new("(empty)", "", ".."));
         }
         let title = format!("{device}: ~/{}", l.path);
-        self.modal = Some(Modal::Pick { title, items, selected: 0, action: PickAction::Browse { slug, device, path: l.path } });
+        self.modal = Some(Modal::Pick {
+            title,
+            items,
+            selected: 0,
+            action: PickAction::Browse {
+                slug,
+                device,
+                path: l.path,
+            },
+        });
     }
 
     /// Downloads a file or folder of `slug` into the download folder.
     fn fetch_remote(&mut self, slug: String, device: String, path: String) {
         let dest = crate::transfer::download_dir(&self.cfg);
         self.toast(Level::Info, format!("Fetching {path} from {device} …"));
-        self.spawn("fetch", move || match crate::browse::fetch_into(&slug, &path, &dest, &mut |_, _| {}) {
-            Ok(saved) => JobResult::Done { msg: format!("Fetched {} from {device} → {}", path.rsplit('/').next().unwrap_or(&path), saved.first().cloned().unwrap_or_else(|| dest.display().to_string())), refresh: false },
-            Err(e) => JobResult::Failed(format!("{e:#}")),
+        self.spawn("fetch", move || {
+            match crate::browse::fetch_into(&slug, &path, &dest, &mut |_, _| {}) {
+                Ok(saved) => JobResult::Done {
+                    msg: format!(
+                        "Fetched {} from {device} → {}",
+                        path.rsplit('/').next().unwrap_or(&path),
+                        saved
+                            .first()
+                            .cloned()
+                            .unwrap_or_else(|| dest.display().to_string())
+                    ),
+                    refresh: false,
+                },
+                Err(e) => JobResult::Failed(format!("{e:#}")),
+            }
         });
     }
 
@@ -2479,55 +3390,133 @@ impl App {
         ];
         let items = notes
             .iter()
-            .map(|(k, note)| PickItem { label: k.name().to_string(), detail: note.to_string(), value: k.name().to_string(), on: Some(self.cfg.allows(*k, peer_id)) })
+            .map(|(k, note)| PickItem {
+                label: k.name().to_string(),
+                detail: note.to_string(),
+                value: k.name().to_string(),
+                on: Some(self.cfg.allows(*k, peer_id)),
+            })
             .collect();
-        self.modal = Some(Modal::Pick { title: format!("What {name} may use on this device"), items, selected, action: PickAction::Shares { peer_id: peer_id.to_string() } });
+        self.modal = Some(Modal::Pick {
+            title: format!("What {name} may use on this device"),
+            items,
+            selected,
+            action: PickAction::Shares {
+                peer_id: peer_id.to_string(),
+            },
+        });
     }
 
     fn pick_chosen(&mut self) {
-        let Some(Modal::Pick { items, selected, action, title }) = self.modal.take() else { return };
-        let Some(item) = items.get(selected) else { return };
+        let Some(Modal::Pick {
+            items,
+            selected,
+            action,
+            title,
+        }) = self.modal.take()
+        else {
+            return;
+        };
+        let Some(item) = items.get(selected) else {
+            return;
+        };
         let value = item.value.clone();
         match action {
             PickAction::Run(kind) => self.start_run(kind, &value),
             PickAction::Extra(a) => self.extra_pick(a, value),
             PickAction::Tool(f) => f(self, value),
             PickAction::LogDevice => {
-                let (slug, device) = if value.is_empty() { (None, self.cfg.device_name()) } else { (Some(value.clone()), self.cfg.peer(&value).map(|p| p.name.clone()).unwrap_or(value)) };
+                let (slug, device) = if value.is_empty() {
+                    (None, self.cfg.device_name())
+                } else {
+                    (
+                        Some(value.clone()),
+                        self.cfg
+                            .peer(&value)
+                            .map(|p| p.name.clone())
+                            .unwrap_or(value),
+                    )
+                };
                 let cfg = self.cfg.clone();
                 self.spawn("logs", move || {
                     let result = devtabs::log_sources(&cfg, slug.as_deref());
-                    JobResult::LogSources { slug, device, result }
+                    JobResult::LogSources {
+                        slug,
+                        device,
+                        result,
+                    }
                 });
             }
             PickAction::LogSource { slug, device } => {
-                let mut args = vec!["logs".to_string(), value.clone(), "-f".into(), "-n".into(), "300".into()];
+                let mut args = vec![
+                    "logs".to_string(),
+                    value.clone(),
+                    "-f".into(),
+                    "-n".into(),
+                    "300".into(),
+                ];
                 if let Some(s) = &slug {
                     args.extend(["--on".to_string(), s.clone()]);
                 }
-                self.add_proc(ProcKind::Logs, format!("{} · {}", device, value.trim_start_matches("docker:")), &args);
+                self.add_proc(
+                    ProcKind::Logs,
+                    format!("{} · {}", device, value.trim_start_matches("docker:")),
+                    &args,
+                );
             }
             PickAction::Browse { slug, device, path } => {
                 // Keep browsing: the modal stays open while a download runs.
-                let (keep_items, keep_action) = (items.iter().map(|i| PickItem { label: i.label.clone(), detail: i.detail.clone(), value: i.value.clone(), on: i.on }).collect(), PickAction::Browse { slug: slug.clone(), device: device.clone(), path: path.clone() });
+                let (keep_items, keep_action) = (
+                    items
+                        .iter()
+                        .map(|i| PickItem {
+                            label: i.label.clone(),
+                            detail: i.detail.clone(),
+                            value: i.value.clone(),
+                            on: i.on,
+                        })
+                        .collect(),
+                    PickAction::Browse {
+                        slug: slug.clone(),
+                        device: device.clone(),
+                        path: path.clone(),
+                    },
+                );
                 match value.split_once(':') {
                     _ if value == ".." => self.browse(slug, device, parent_path(&path)),
                     Some(("d", name)) => self.browse(slug, device, join_path(&path, name)),
                     Some((_, name)) => {
-                        self.modal = Some(Modal::Pick { title, items: keep_items, selected, action: keep_action });
+                        self.modal = Some(Modal::Pick {
+                            title,
+                            items: keep_items,
+                            selected,
+                            action: keep_action,
+                        });
                         self.fetch_remote(slug, device, join_path(&path, name));
                     }
                     None => {}
                 }
             }
             PickAction::Shares { peer_id } => {
-                let Some(kind) = crate::config::ShareKind::ALL.iter().copied().find(|k| k.name() == value) else { return };
+                let Some(kind) = crate::config::ShareKind::ALL
+                    .iter()
+                    .copied()
+                    .find(|k| k.name() == value)
+                else {
+                    return;
+                };
                 self.reload_config();
                 let on = !self.cfg.allows(kind, &peer_id);
                 let (all_on, devices) = self.cfg.share(kind);
                 if !on && all_on && devices.is_empty() {
                     // Shared with every device: keep the others, drop this one.
-                    let others: Vec<String> = self.cfg.peers.iter().map(|p| p.id.clone()).filter(|id| *id != peer_id).collect();
+                    let others: Vec<String> = self
+                        .cfg
+                        .peers
+                        .iter()
+                        .map(|p| p.id.clone())
+                        .filter(|id| *id != peer_id)
+                        .collect();
                     self.cfg.set_share(kind, false, &[]);
                     if !others.is_empty() {
                         self.cfg.set_share(kind, true, &others);
@@ -2538,7 +3527,12 @@ impl App {
                 if let Err(e) = self.cfg.save() {
                     self.toast(Level::Error, e.to_string());
                 }
-                let name = title.trim_start_matches("What ").split(" may use").next().unwrap_or("").to_string();
+                let name = title
+                    .trim_start_matches("What ")
+                    .split(" may use")
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
                 self.open_shares(&peer_id, &name, selected);
             }
         }
@@ -2571,19 +3565,36 @@ impl App {
     fn pick_run_device(&mut self, kind: ProcKind) {
         let mut items = Vec::new();
         if kind != ProcKind::Debug {
-            items.push(PickItem::new("default", "the only build device, or this one", ""));
+            items.push(PickItem::new(
+                "default",
+                "the only build device, or this one",
+                "",
+            ));
         }
         for p in &self.cfg.peers {
-            items.push(PickItem::new(p.name.clone(), if p.addr.is_empty() { "offline?" } else { "" }, p.slug.clone()));
+            items.push(PickItem::new(
+                p.name.clone(),
+                if p.addr.is_empty() { "offline?" } else { "" },
+                p.slug.clone(),
+            ));
         }
         if kind != ProcKind::Debug {
-            items.push(PickItem::new("all", "this device and every build device at once", "all"));
+            items.push(PickItem::new(
+                "all",
+                "this device and every build device at once",
+                "all",
+            ));
         }
         if items.is_empty() {
             return self.toast(Level::Info, "Pair a device first (Devices tab, p)");
         }
         let what = self.repo_name.clone();
-        self.modal = Some(Modal::Pick { title: format!("{} {what} on …", kind.label()), items, selected: 0, action: PickAction::Run(kind) });
+        self.modal = Some(Modal::Pick {
+            title: format!("{} {what} on …", kind.label()),
+            items,
+            selected: 0,
+            action: PickAction::Run(kind),
+        });
     }
 
     fn start_run(&mut self, kind: ProcKind, device: &str) {
@@ -2594,7 +3605,14 @@ impl App {
         if kind == ProcKind::Debug {
             args.push("--vscode".into());
         }
-        let on = if device.is_empty() { "default".to_string() } else { self.cfg.peer(device).map(|p| p.name.clone()).unwrap_or_else(|| device.to_string()) };
+        let on = if device.is_empty() {
+            "default".to_string()
+        } else {
+            self.cfg
+                .peer(device)
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| device.to_string())
+        };
         self.add_proc(kind, format!("{} · {on}", self.repo_name), &args);
     }
 
@@ -2602,18 +3620,34 @@ impl App {
     fn start_up(&mut self) {
         let dir = self.run_dir();
         if crate::up::find(&dir).is_none() {
-            self.toast(Level::Info, "No .devcmd.toml here – devcmd up --init writes one");
+            self.toast(
+                Level::Info,
+                "No .devcmd.toml here – devcmd up --init writes one",
+            );
             return;
         }
         self.add_proc(ProcKind::Up, self.repo_name.clone(), &["up".to_string()]);
     }
 
     fn pick_log_device(&mut self) {
-        let mut items = vec![PickItem::new(format!("{} (this device)", self.cfg.device_name()), "", "")];
+        let mut items = vec![PickItem::new(
+            format!("{} (this device)", self.cfg.device_name()),
+            "",
+            "",
+        )];
         for p in &self.cfg.peers {
-            items.push(PickItem::new(p.name.clone(), "needs `devcmd allow logs` there", p.slug.clone()));
+            items.push(PickItem::new(
+                p.name.clone(),
+                "needs `devcmd allow logs` there",
+                p.slug.clone(),
+            ));
         }
-        self.modal = Some(Modal::Pick { title: "Read logs on …".into(), items, selected: 0, action: PickAction::LogDevice });
+        self.modal = Some(Modal::Pick {
+            title: "Read logs on …".into(),
+            items,
+            selected: 0,
+            action: PickAction::LogDevice,
+        });
     }
 
     fn proc_state(&self) -> (usize, usize, bool) {
@@ -2635,22 +3669,62 @@ impl App {
             let lines = vec![
                 Line::styled("Nothing started yet.", theme::subtle()),
                 Line::raw(""),
-                Line::styled("b build · t test · d debug – on a device of your choice, or all", theme::subtle()),
-                Line::styled("L logs of the devcmd service, containers or services, here or there", theme::subtle()),
-                Line::styled("u devcmd up: the environment from .devcmd.toml (compose, ports, logs)", theme::subtle()),
-                Line::styled("v dev server on another device – edits sync live, ports are forwarded", theme::subtle()),
-                Line::styled("a project actions: pre-push hooks, .env sync, stash to a device, build cache", theme::subtle()),
+                Line::styled(
+                    "b build · t test · d debug – on a device of your choice, or all",
+                    theme::subtle(),
+                ),
+                Line::styled(
+                    "L logs of the devcmd service, containers or services, here or there",
+                    theme::subtle(),
+                ),
+                Line::styled(
+                    "u devcmd up: the environment from .devcmd.toml (compose, ports, logs)",
+                    theme::subtle(),
+                ),
+                Line::styled(
+                    "v dev server on another device – edits sync live, ports are forwarded",
+                    theme::subtle(),
+                ),
+                Line::styled(
+                    "a project actions: pre-push hooks, .env sync, stash to a device, build cache",
+                    theme::subtle(),
+                ),
             ];
-            self.detail = Detail { title: "Output".into(), lines, height: self.detail.height, ..Default::default() };
+            self.detail = Detail {
+                title: "Output".into(),
+                lines,
+                height: self.detail.height,
+                ..Default::default()
+            };
             return;
         };
-        let at_end = new_proc || self.detail.scroll + self.detail.height + 1 >= self.detail.lines.len();
-        let lines: Vec<Line<'static>> = p.lines.lock().map(|l| l.iter().map(|t| output_line(t)).collect()).unwrap_or_default();
-        let lines = if p.kind == ProcKind::Dev { projectactions::dev_header(&p.lines).into_iter().chain(lines).collect() } else { lines };
+        let at_end =
+            new_proc || self.detail.scroll + self.detail.height + 1 >= self.detail.lines.len();
+        let lines: Vec<Line<'static>> = p
+            .lines
+            .lock()
+            .map(|l| l.iter().map(|t| output_line(t)).collect())
+            .unwrap_or_default();
+        let lines = if p.kind == ProcKind::Dev {
+            projectactions::dev_header(&p.lines)
+                .into_iter()
+                .chain(lines)
+                .collect()
+        } else {
+            lines
+        };
         let title = format!("{} · {}", p.kind.label(), p.title);
         let scroll = if new_proc { 0 } else { self.detail.scroll };
-        self.detail = Detail { key: format!("proc{}", state.0), title, lines, scroll, height: self.detail.height, ..Default::default() };
-        self.detail.scroll_by(if at_end { isize::MAX / 2 } else { 0 });
+        self.detail = Detail {
+            key: format!("proc{}", state.0),
+            title,
+            lines,
+            scroll,
+            height: self.detail.height,
+            ..Default::default()
+        };
+        self.detail
+            .scroll_by(if at_end { isize::MAX / 2 } else { 0 });
     }
 
     fn run_key(&mut self, key: KeyEvent) {
@@ -2662,7 +3736,14 @@ impl App {
             KeyCode::Char('u') => return self.start_up(),
             KeyCode::Char('v') => return self.pick_dev_device(),
             KeyCode::Char('a') => return self.open_project_actions(),
-            KeyCode::Char('o') if self.procs.get(self.proc_pane.selected()).is_some_and(|p| p.kind == ProcKind::Dev) => return self.open_dev_url(),
+            KeyCode::Char('o')
+                if self
+                    .procs
+                    .get(self.proc_pane.selected())
+                    .is_some_and(|p| p.kind == ProcKind::Dev) =>
+            {
+                return self.open_dev_url();
+            }
             _ => {}
         }
         let i = self.proc_pane.selected();
@@ -2684,7 +3765,13 @@ impl App {
                 // Run the same again.
                 let p = &self.procs[i];
                 let (kind, title) = (p.kind, p.title.clone());
-                let args: Vec<String> = p.lines.lock().ok().and_then(|l| l.first().cloned()).map(|c| shell_words(c.trim_start_matches("$ devcmd "))).unwrap_or_default();
+                let args: Vec<String> = p
+                    .lines
+                    .lock()
+                    .ok()
+                    .and_then(|l| l.first().cloned())
+                    .map(|c| shell_words(c.trim_start_matches("$ devcmd ")))
+                    .unwrap_or_default();
                 if !args.is_empty() {
                     self.add_proc(kind, title, &args);
                 }
@@ -2705,27 +3792,72 @@ impl App {
         }
         let roots = self.clean_roots.clone();
         let caches = self.clean_caches;
-        self.spawn("scanning", move || JobResult::CleanScan(crate::clean::entries(&roots, caches)));
+        self.spawn("scanning", move || {
+            JobResult::CleanScan(crate::clean::entries(&roots, caches))
+        });
     }
 
     pub fn visible_clean(&self) -> Vec<&crate::clean::Entry> {
-        self.clean_entries.iter().filter(|e| e.age.is_none_or(|a| a >= self.clean_min_age)).collect()
+        self.clean_entries
+            .iter()
+            .filter(|e| e.age.is_none_or(|a| a >= self.clean_min_age))
+            .collect()
     }
 
     fn load_clean_detail(&mut self) {
         use crate::sysinfo::human_bytes;
         let visible = self.visible_clean();
         let total: u64 = visible.iter().map(|e| e.size).sum();
-        let marked: Vec<&&crate::clean::Entry> = visible.iter().filter(|e| self.clean_marked.contains(&e.label)).collect();
+        let marked: Vec<&&crate::clean::Entry> = visible
+            .iter()
+            .filter(|e| self.clean_marked.contains(&e.label))
+            .collect();
         let marked_size: u64 = marked.iter().map(|e| e.size).sum();
-        let label = |k: &str, v: String, c| Line::from(vec![Span::styled(format!("{k:<13}"), theme::subtle()), Span::styled(v, ratatui::style::Style::new().fg(c))]);
+        let label = |k: &str, v: String, c| {
+            Line::from(vec![
+                Span::styled(format!("{k:<13}"), theme::subtle()),
+                Span::styled(v, ratatui::style::Style::new().fg(c)),
+            ])
+        };
         let stats = crate::sysinfo::stats();
-        let mut lines = vec![label("Disk free", if stats.disk_free > 0 { human_bytes(stats.disk_free) } else { "?".into() }, if stats.disk_free > 0 && stats.disk_free < 10_000_000_000 { theme::RED } else { theme::GREEN })];
-        lines.push(label("Found", format!("{} in {} folder(s)", human_bytes(total), visible.len()), theme::TEXT));
+        let mut lines = vec![label(
+            "Disk free",
+            if stats.disk_free > 0 {
+                human_bytes(stats.disk_free)
+            } else {
+                "?".into()
+            },
+            if stats.disk_free > 0 && stats.disk_free < 10_000_000_000 {
+                theme::RED
+            } else {
+                theme::GREEN
+            },
+        )];
+        lines.push(label(
+            "Found",
+            format!("{} in {} folder(s)", human_bytes(total), visible.len()),
+            theme::TEXT,
+        ));
         if !marked.is_empty() {
-            lines.push(label("Marked", format!("{} in {} – D deletes", human_bytes(marked_size), marked.len()), theme::PEACH));
+            lines.push(label(
+                "Marked",
+                format!(
+                    "{} in {} – D deletes",
+                    human_bytes(marked_size),
+                    marked.len()
+                ),
+                theme::PEACH,
+            ));
         }
-        lines.push(label("Older than", if self.clean_min_age == 0 { "any age (o changes)".into() } else { format!("{} days (o changes)", self.clean_min_age) }, theme::TEXT));
+        lines.push(label(
+            "Older than",
+            if self.clean_min_age == 0 {
+                "any age (o changes)".into()
+            } else {
+                format!("{} days (o changes)", self.clean_min_age)
+            },
+            theme::TEXT,
+        ));
         lines.push(Line::raw(""));
         lines.push(Line::styled("Folders", theme::bold(theme::MAUVE)));
         for r in &self.clean_roots {
@@ -2734,17 +3866,32 @@ impl App {
         lines.push(Line::raw(""));
         let c = &self.cfg.clean;
         if c.auto {
-            lines.push(label("Automatic", format!("on – projects untouched for {} days, every 6 hours", c.older_than_days.unwrap_or(30)), theme::GREEN));
+            lines.push(label(
+                "Automatic",
+                format!(
+                    "on – projects untouched for {} days, every 6 hours",
+                    c.older_than_days.unwrap_or(30)
+                ),
+                theme::GREEN,
+            ));
             for p in &c.paths {
                 lines.push(Line::raw(format!("  {}", p.display())));
             }
         } else {
-            lines.push(label("Automatic", "off – A turns it on for the folders above".into(), theme::SUBTLE));
+            lines.push(label(
+                "Automatic",
+                "off – A turns it on for the folders above".into(),
+                theme::SUBTLE,
+            ));
         }
         if let Some(e) = self.visible_clean().get(self.clean_pane.selected()) {
             lines.push(Line::raw(""));
             lines.push(Line::styled("Selected", theme::bold(theme::MAUVE)));
-            lines.push(label("What", format!("{} · {}", e.kind, e.label), theme::TEXT));
+            lines.push(label(
+                "What",
+                format!("{} · {}", e.kind, e.label),
+                theme::TEXT,
+            ));
             lines.push(label("Size", human_bytes(e.size), theme::TEXT));
             if let Some(a) = e.age {
                 lines.push(label("Untouched", format!("{a} days"), theme::TEXT));
@@ -2754,8 +3901,16 @@ impl App {
             }
         }
         lines.push(Line::raw(""));
-        lines.push(Line::styled("Everything listed is rebuilt or reinstalled when needed.", theme::subtle()));
-        self.detail = Detail { title: "Disk".into(), lines, height: self.detail.height, ..Default::default() };
+        lines.push(Line::styled(
+            "Everything listed is rebuilt or reinstalled when needed.",
+            theme::subtle(),
+        ));
+        self.detail = Detail {
+            title: "Disk".into(),
+            lines,
+            height: self.detail.height,
+            ..Default::default()
+        };
     }
 
     fn clean_key(&mut self, key: KeyEvent) {
@@ -2778,17 +3933,42 @@ impl App {
                 self.clean_caches = !self.clean_caches;
                 return self.scan_clean();
             }
-            KeyCode::Char('p') => return self.input("Add folder", "Folder with projects to scan", "~/", InputAction::CleanPath),
+            KeyCode::Char('p') => {
+                return self.input(
+                    "Add folder",
+                    "Folder with projects to scan",
+                    "~/",
+                    InputAction::CleanPath,
+                );
+            }
             KeyCode::Char('A') => {
-                let roots: Vec<String> = self.clean_roots.iter().map(|r| r.display().to_string()).collect();
-                let days = if self.clean_min_age > 0 { self.clean_min_age } else { self.cfg.clean.older_than_days.unwrap_or(30) as u64 };
+                let roots: Vec<String> = self
+                    .clean_roots
+                    .iter()
+                    .map(|r| r.display().to_string())
+                    .collect();
+                let days = if self.clean_min_age > 0 {
+                    self.clean_min_age
+                } else {
+                    self.cfg.clean.older_than_days.unwrap_or(30) as u64
+                };
                 let on = !self.cfg.clean.auto;
                 let dir = self.cwd.clone();
                 self.spawn("clean", move || {
                     let mut last = Ok(String::new());
                     if on {
                         for r in &roots {
-                            last = run_self(&dir, &["clean", "--auto", "on", r, "--older-than", &days.to_string()]);
+                            last = run_self(
+                                &dir,
+                                &[
+                                    "clean",
+                                    "--auto",
+                                    "on",
+                                    r,
+                                    "--older-than",
+                                    &days.to_string(),
+                                ],
+                            );
                             if last.is_err() {
                                 break;
                             }
@@ -2797,14 +3977,24 @@ impl App {
                         last = run_self(&dir, &["clean", "--auto", "off"]);
                     }
                     match last {
-                        Ok(_) if on => JobResult::Done { msg: format!("Automatic cleanup on ({days} days)"), refresh: true },
-                        Ok(_) => JobResult::Done { msg: "Automatic cleanup off".into(), refresh: true },
+                        Ok(_) if on => JobResult::Done {
+                            msg: format!("Automatic cleanup on ({days} days)"),
+                            refresh: true,
+                        },
+                        Ok(_) => JobResult::Done {
+                            msg: "Automatic cleanup off".into(),
+                            refresh: true,
+                        },
                         Err(e) => JobResult::Failed(e.to_string()),
                     }
                 });
             }
             KeyCode::Char(' ') => {
-                if let Some(label) = self.visible_clean().get(self.clean_pane.selected()).map(|e| e.label.clone()) {
+                if let Some(label) = self
+                    .visible_clean()
+                    .get(self.clean_pane.selected())
+                    .map(|e| e.label.clone())
+                {
                     if !self.clean_marked.remove(&label) {
                         self.clean_marked.insert(label);
                     }
@@ -2812,7 +4002,12 @@ impl App {
                 }
             }
             KeyCode::Char('a') => {
-                let labels: Vec<String> = self.visible_clean().iter().filter(|e| e.age.is_some()).map(|e| e.label.clone()).collect();
+                let labels: Vec<String> = self
+                    .visible_clean()
+                    .iter()
+                    .filter(|e| e.age.is_some())
+                    .map(|e| e.label.clone())
+                    .collect();
                 if labels.iter().all(|l| self.clean_marked.contains(l)) {
                     self.clean_marked.clear();
                 } else {
@@ -2820,16 +4015,37 @@ impl App {
                 }
             }
             KeyCode::Char('D') => {
-                let mut list: Vec<crate::clean::Entry> = self.visible_clean().into_iter().filter(|e| self.clean_marked.contains(&e.label)).cloned().collect();
+                let mut list: Vec<crate::clean::Entry> = self
+                    .visible_clean()
+                    .into_iter()
+                    .filter(|e| self.clean_marked.contains(&e.label))
+                    .cloned()
+                    .collect();
                 if list.is_empty() {
-                    list.extend(self.visible_clean().get(self.clean_pane.selected()).map(|e| (*e).clone()));
+                    list.extend(
+                        self.visible_clean()
+                            .get(self.clean_pane.selected())
+                            .map(|e| (*e).clone()),
+                    );
                 }
                 if list.is_empty() {
                     return;
                 }
                 let size: u64 = list.iter().map(|e| e.size).sum();
-                let what = if list.len() == 1 { list[0].label.clone() } else { format!("{} folders/caches", list.len()) };
-                self.confirm("Delete build output", &format!("Delete {what} ({})? It is rebuilt or reinstalled when needed.", crate::sysinfo::human_bytes(size)), ConfirmAction::CleanDelete(list), true);
+                let what = if list.len() == 1 {
+                    list[0].label.clone()
+                } else {
+                    format!("{} folders/caches", list.len())
+                };
+                self.confirm(
+                    "Delete build output",
+                    &format!(
+                        "Delete {what} ({})? It is rebuilt or reinstalled when needed.",
+                        crate::sysinfo::human_bytes(size)
+                    ),
+                    ConfirmAction::CleanDelete(list),
+                    true,
+                );
             }
             _ => {}
         }
@@ -2838,7 +4054,9 @@ impl App {
 
     /// URL of `row` on this device, forwarding remote ports first.
     fn port_url(&mut self, row: &PortRow, forward: bool) -> Option<String> {
-        let Some(slug) = row.slug.clone() else { return Some(format!("http://localhost:{}", row.l.port)) };
+        let Some(slug) = row.slug.clone() else {
+            return Some(format!("http://localhost:{}", row.l.port));
+        };
         if let Some(local) = self.forwarded(row) {
             return Some(format!("http://localhost:{local}"));
         }
@@ -2849,7 +4067,10 @@ impl App {
             Ok(f) => {
                 let local = f.local;
                 self.forwards.insert((slug, row.l.port), f);
-                self.toast(Level::Success, format!("localhost:{local} → {} port {}", row.device, row.l.port));
+                self.toast(
+                    Level::Success,
+                    format!("localhost:{local} → {} port {}", row.device, row.l.port),
+                );
                 Some(format!("http://localhost:{local}"))
             }
             Err(e) => {
@@ -2873,7 +4094,9 @@ impl App {
             }
             _ => {}
         }
-        let Some(row) = self.selected_port() else { return };
+        let Some(row) = self.selected_port() else {
+            return;
+        };
         match key.code {
             KeyCode::Enter | KeyCode::Char('o') => {
                 if let Some(url) = self.port_url(&row, true)
@@ -2886,7 +4109,10 @@ impl App {
                 None => self.toast(Level::Info, "Runs on this device – nothing to forward"),
                 Some(slug) => {
                     if let Some(f) = self.forwards.remove(&(slug.clone(), row.l.port)) {
-                        self.toast(Level::Info, format!("Stopped forwarding localhost:{}", f.local));
+                        self.toast(
+                            Level::Info,
+                            format!("Stopped forwarding localhost:{}", f.local),
+                        );
                     } else {
                         self.port_url(&row, true);
                     }
@@ -2918,8 +4144,12 @@ impl App {
 
     /// While the pairing code is shown: close the dialog once a device paired.
     fn check_pairing(&mut self) -> bool {
-        let Some(Modal::Pairing { known, .. }) = &self.modal else { return false };
-        let Ok(cfg) = crate::config::Config::load() else { return false };
+        let Some(Modal::Pairing { known, .. }) = &self.modal else {
+            return false;
+        };
+        let Ok(cfg) = crate::config::Config::load() else {
+            return false;
+        };
         if let Some(p) = cfg.peers.iter().find(|p| !known.contains(&p.id)) {
             let name = p.name.clone();
             self.cfg = cfg;
@@ -2938,35 +4168,83 @@ impl App {
     }
 
     fn clone_selected(&mut self) {
-        let Some(base) = self.selected_server().map(|s| device_base(&self.cfg, s)) else { return };
-        let Some(r) = self.remote_repos.get(self.repo_pane.selected()).cloned() else { return };
-        let dir = self.repo.as_ref().and_then(|r| r.parent()).unwrap_or(&self.cwd).to_path_buf();
-        let target = dir.join(r.name.trim_end_matches(".git").rsplit('/').next().unwrap_or("repo"));
-        self.input("Clone repository", &format!("Clone {} into", r.name), &target.to_string_lossy(), InputAction::ClonePath { url: format!("{base}/{}", r.name) });
+        let Some(base) = self.selected_server().map(|s| device_base(&self.cfg, s)) else {
+            return;
+        };
+        let Some(r) = self.remote_repos.get(self.repo_pane.selected()).cloned() else {
+            return;
+        };
+        let dir = self
+            .repo
+            .as_ref()
+            .and_then(|r| r.parent())
+            .unwrap_or(&self.cwd)
+            .to_path_buf();
+        let target = dir.join(
+            r.name
+                .trim_end_matches(".git")
+                .rsplit('/')
+                .next()
+                .unwrap_or("repo"),
+        );
+        self.input(
+            "Clone repository",
+            &format!("Clone {} into", r.name),
+            &target.to_string_lossy(),
+            InputAction::ClonePath {
+                url: format!("{base}/{}", r.name),
+            },
+        );
     }
 
     // ------------------------------------------------------------ modals
 
     fn input(&mut self, title: &str, hint: &str, value: &str, action: InputAction) {
-        self.modal = Some(Modal::Input { title: title.into(), editor: Editor::new(value, false), action, hint: hint.into() });
+        self.modal = Some(Modal::Input {
+            title: title.into(),
+            editor: Editor::new(value, false),
+            action,
+            hint: hint.into(),
+        });
     }
 
     fn confirm(&mut self, title: &str, message: &str, action: ConfirmAction, danger: bool) {
-        self.modal = Some(Modal::Confirm { title: title.into(), message: message.into(), action, danger });
+        self.modal = Some(Modal::Confirm {
+            title: title.into(),
+            message: message.into(),
+            action,
+            danger,
+        });
     }
 
     fn modal_key(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let Some(modal) = self.modal.as_mut() else { return };
+        let Some(modal) = self.modal.as_mut() else {
+            return;
+        };
         match modal {
             Modal::Output { scroll, lines, .. } => match key.code {
-                KeyCode::Down | KeyCode::Char('j') => *scroll = (*scroll + 1).min(lines.len().saturating_sub(1)),
+                KeyCode::Down | KeyCode::Char('j') => {
+                    *scroll = (*scroll + 1).min(lines.len().saturating_sub(1))
+                }
                 KeyCode::Up | KeyCode::Char('k') => *scroll = scroll.saturating_sub(1),
                 _ => self.modal = None,
             },
-            Modal::Pick { items, selected, action: PickAction::Browse { slug, device, path }, .. } if matches!(key.code, KeyCode::Backspace | KeyCode::Left | KeyCode::Char('h' | 'd')) => {
+            Modal::Pick {
+                items,
+                selected,
+                action: PickAction::Browse { slug, device, path },
+                ..
+            } if matches!(
+                key.code,
+                KeyCode::Backspace | KeyCode::Left | KeyCode::Char('h' | 'd')
+            ) =>
+            {
                 let (slug, device, path) = (slug.clone(), device.clone(), path.clone());
-                let value = items.get(*selected).map(|i| i.value.clone()).unwrap_or_default();
+                let value = items
+                    .get(*selected)
+                    .map(|i| i.value.clone())
+                    .unwrap_or_default();
                 if key.code == KeyCode::Char('d') {
                     if let Some((_, name)) = value.split_once(':') {
                         self.fetch_remote(slug, device, join_path(&path, name));
@@ -2975,8 +4253,12 @@ impl App {
                     self.browse(slug, device, parent_path(&path));
                 }
             }
-            Modal::Pick { items, selected, .. } => match key.code {
-                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(items.len().saturating_sub(1)),
+            Modal::Pick {
+                items, selected, ..
+            } => match key.code {
+                KeyCode::Down | KeyCode::Char('j') => {
+                    *selected = (*selected + 1).min(items.len().saturating_sub(1))
+                }
                 KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
                 KeyCode::Home | KeyCode::Char('g') => *selected = 0,
                 KeyCode::End | KeyCode::Char('G') => *selected = items.len().saturating_sub(1),
@@ -2996,7 +4278,9 @@ impl App {
                         self.run_confirm(action);
                     }
                 }
-                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => self.modal = None,
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc | KeyCode::Char('q') => {
+                    self.modal = None
+                }
                 _ => {}
             },
             Modal::Input { editor, .. } => match key.code {
@@ -3013,19 +4297,31 @@ impl App {
             Modal::Commit { editor, amend } => match key.code {
                 KeyCode::Esc => {
                     self.commit_draft = editor.text();
-                    if *amend && self.repo.as_ref().and_then(|r| git::last_commit_message(r)).as_deref() == Some(self.commit_draft.as_str()) {
+                    if *amend
+                        && self
+                            .repo
+                            .as_ref()
+                            .and_then(|r| git::last_commit_message(r))
+                            .as_deref()
+                            == Some(self.commit_draft.as_str())
+                    {
                         self.commit_draft.clear();
                     }
                     self.modal = None;
                 }
                 KeyCode::Char('s') if ctrl => self.submit_commit(),
-                KeyCode::Enter if ctrl || key.modifiers.contains(KeyModifiers::ALT) => self.submit_commit(),
+                KeyCode::Enter if ctrl || key.modifiers.contains(KeyModifiers::ALT) => {
+                    self.submit_commit()
+                }
                 KeyCode::Char('a') if ctrl => {
                     *amend = !*amend;
-                    if *amend && editor.is_empty()
-                        && let Some(m) = self.repo.as_ref().and_then(|r| git::last_commit_message(r)) {
-                            editor.set_text(&m);
-                        }
+                    if *amend
+                        && editor.is_empty()
+                        && let Some(m) =
+                            self.repo.as_ref().and_then(|r| git::last_commit_message(r))
+                    {
+                        editor.set_text(&m);
+                    }
                 }
                 _ => {
                     editor.handle_key(key);
@@ -3035,21 +4331,35 @@ impl App {
     }
 
     fn submit_commit(&mut self) {
-        let Some(Modal::Commit { editor, amend }) = &self.modal else { return };
+        let Some(Modal::Commit { editor, amend }) = &self.modal else {
+            return;
+        };
         if editor.is_empty() {
             return self.toast(Level::Error, "Commit message is empty");
         }
         let (msg, amend) = (editor.text(), *amend);
-        let Some(repo) = self.repo.clone() else { return };
+        let Some(repo) = self.repo.clone() else {
+            return;
+        };
         self.modal = None;
         if git::config_bool(&repo, "commit.gpgsign") {
             // Signing may need a pinentry prompt: run in the real terminal.
-            let mut args = vec!["git".to_string(), "commit".into(), "--cleanup=strip".into(), "-m".into(), msg.clone()];
+            let mut args = vec![
+                "git".to_string(),
+                "commit".into(),
+                "--cleanup=strip".into(),
+                "-m".into(),
+                msg.clone(),
+            ];
             if amend {
                 args.push("--amend".into());
             }
             self.commit_draft.clear();
-            self.pending = Some(Effect::Command { dir: repo, args, refresh: true });
+            self.pending = Some(Effect::Command {
+                dir: repo,
+                args,
+                refresh: true,
+            });
             return;
         }
         match git::commit(&repo, &msg, amend) {
@@ -3073,7 +4383,10 @@ impl App {
             InputAction::Tool(f) => f(self, value),
             InputAction::SendFiles { .. } | InputAction::CleanPath if value.is_empty() => {}
             InputAction::SendFiles { to } => {
-                let paths: Vec<String> = shell_words(&value).into_iter().map(|p| util::expand_tilde(&p)).collect();
+                let paths: Vec<String> = shell_words(&value)
+                    .into_iter()
+                    .map(|p| util::expand_tilde(&p))
+                    .collect();
                 let dir = self.cwd.clone();
                 self.spawn("send", move || {
                     let mut args = vec!["send".to_string()];
@@ -3081,7 +4394,10 @@ impl App {
                     args.extend(["--to".to_string(), to]);
                     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
                     match run_self(&dir, &refs) {
-                        Ok(msg) => JobResult::Done { msg: if msg.is_empty() { "Sent".into() } else { msg }, refresh: false },
+                        Ok(msg) => JobResult::Done {
+                            msg: if msg.is_empty() { "Sent".into() } else { msg },
+                            refresh: false,
+                        },
                         Err(e) => JobResult::Failed(e.to_string()),
                     }
                 });
@@ -3114,7 +4430,12 @@ impl App {
                     return;
                 }
                 let path = git::default_worktree_path(&repo, &value);
-                self.input("New worktree", &format!("Path for worktree of {value}"), &path.to_string_lossy(), InputAction::WorktreePath { branch: value });
+                self.input(
+                    "New worktree",
+                    &format!("Path for worktree of {value}"),
+                    &path.to_string_lossy(),
+                    InputAction::WorktreePath { branch: value },
+                );
             }
             InputAction::WorktreePath { branch } => {
                 let Some(repo) = repo else { return };
@@ -3126,7 +4447,11 @@ impl App {
                 if self.tab != Tab::Worktrees {
                     self.set_tab(Tab::Worktrees);
                 }
-                if let Some(i) = self.worktrees.iter().position(|w| w.path == value || w.branch.as_deref() == Some(&branch)) {
+                if let Some(i) = self
+                    .worktrees
+                    .iter()
+                    .position(|w| w.path == value || w.branch.as_deref() == Some(&branch))
+                {
                     self.wt_pane.select(i);
                     self.reload_detail(false);
                 }
@@ -3144,11 +4469,20 @@ impl App {
                 if value.is_empty() {
                     return;
                 }
-                let ep = crate::tls::Endpoint::plain(util::host_port(&url).unwrap_or_default(), Some(value.clone()));
+                let ep = crate::tls::Endpoint::plain(
+                    util::host_port(&url).unwrap_or_default(),
+                    Some(value.clone()),
+                );
                 match server::fetch_info(&ep) {
                     Ok(info) => {
                         if let Some(hp) = util::host_port(&url) {
-                            self.cfg.servers.insert(hp, crate::config::KnownServer { token: value, name: Some(info.name.clone()) });
+                            self.cfg.servers.insert(
+                                hp,
+                                crate::config::KnownServer {
+                                    token: value,
+                                    name: Some(info.name.clone()),
+                                },
+                            );
                             if let Err(e) = self.cfg.save() {
                                 return self.toast(Level::Error, e.to_string());
                             }
@@ -3165,10 +4499,20 @@ impl App {
                     return;
                 }
                 self.ensure_server();
-                self.spawn("pair", move || JobResult::Paired(crate::peers::join(&value, None).map(|p| p.name).map_err(|e| e.to_string())));
+                self.spawn("pair", move || {
+                    JobResult::Paired(
+                        crate::peers::join(&value, None)
+                            .map(|p| p.name)
+                            .map_err(|e| e.to_string()),
+                    )
+                });
             }
             InputAction::Share { url } => {
-                let name = if value.ends_with(".git") { value } else { format!("{value}.git") };
+                let name = if value.ends_with(".git") {
+                    value
+                } else {
+                    format!("{value}.git")
+                };
                 if !util::valid_repo_name(&name) {
                     return self.toast(Level::Error, format!("Invalid repository name {name}"));
                 }
@@ -3178,7 +4522,10 @@ impl App {
                     Some(s) => s.slug.clone().unwrap_or_else(|| util::slug(&s.name)),
                     None => "lan".to_string(),
                 };
-                self.spawn_git("share", "Shared", move |r| git::share(r, &remote, &remote_url).map(|_| format!("remote '{remote}' → {remote_url}")));
+                self.spawn_git("share", "Shared", move |r| {
+                    git::share(r, &remote, &remote_url)
+                        .map(|_| format!("remote '{remote}' → {remote_url}"))
+                });
             }
             InputAction::ClonePath { url } => {
                 if value.is_empty() {
@@ -3186,7 +4533,10 @@ impl App {
                 }
                 let target = PathBuf::from(&value);
                 self.spawn("clone", move || match git::clone(&url, &target) {
-                    Ok(_) => JobResult::Done { msg: format!("Cloned into {}", target.display()), refresh: false },
+                    Ok(_) => JobResult::Done {
+                        msg: format!("Cloned into {}", target.display()),
+                        refresh: false,
+                    },
                     Err(e) => JobResult::Failed(e.to_string()),
                 });
             }
@@ -3239,20 +4589,30 @@ impl App {
             }
             return self.report(res, "Initialised empty repository");
         }
-        let Some(repo) = self.repo.clone() else { return };
+        let Some(repo) = self.repo.clone() else {
+            return;
+        };
         match action {
             ConfirmAction::Discard(f) => {
                 let res = git::discard(&repo, &f).map(|_| String::new());
                 self.report(res, &format!("Discarded {}", f.path));
             }
             ConfirmAction::DiscardAll => {
-                let res = git::run_verbose(&repo, &["reset", "--hard", "-q"]).and_then(|_| git::run_verbose(&repo, &["clean", "-fd", "-q"]));
+                let res = git::run_verbose(&repo, &["reset", "--hard", "-q"])
+                    .and_then(|_| git::run_verbose(&repo, &["clean", "-fd", "-q"]));
                 self.report(res, "Working tree reset");
             }
             ConfirmAction::DeleteBranch { name, force } => {
-                let res = git::run_verbose(&repo, &["branch", if force { "-D" } else { "-d" }, &name]);
-                if res.as_ref().is_err_and(|e| e.to_string().contains("not fully merged")) {
-                    self.toast(Level::Error, format!("{name} is not fully merged – press X to force delete"));
+                let res =
+                    git::run_verbose(&repo, &["branch", if force { "-D" } else { "-d" }, &name]);
+                if res
+                    .as_ref()
+                    .is_err_and(|e| e.to_string().contains("not fully merged"))
+                {
+                    self.toast(
+                        Level::Error,
+                        format!("{name} is not fully merged – press X to force delete"),
+                    );
                     return;
                 }
                 self.report(res, &format!("Deleted {name}"));
@@ -3272,8 +4632,14 @@ impl App {
                 }
                 args.push(&path);
                 let res = git::run_verbose(&repo, &args);
-                if res.as_ref().is_err_and(|e| e.to_string().contains("--force")) {
-                    self.toast(Level::Error, "Worktree has local changes – press X to force remove");
+                if res
+                    .as_ref()
+                    .is_err_and(|e| e.to_string().contains("--force"))
+                {
+                    self.toast(
+                        Level::Error,
+                        "Worktree has local changes – press X to force remove",
+                    );
                     return;
                 }
                 self.report(res, "Worktree removed");
@@ -3298,7 +4664,13 @@ impl App {
                 let res = git::run_verbose(&repo, &["revert", "--no-edit", &h]);
                 self.report(res, &format!("Reverted {h}"));
             }
-            ConfirmAction::GitInit | ConfirmAction::TakeOther(_) | ConfirmAction::Unpair { .. } | ConfirmAction::CleanDelete(_) | ConfirmAction::Extra(_) | ConfirmAction::GitX(_) | ConfirmAction::Tool(_) => unreachable!(),
+            ConfirmAction::GitInit
+            | ConfirmAction::TakeOther(_)
+            | ConfirmAction::Unpair { .. }
+            | ConfirmAction::CleanDelete(_)
+            | ConfirmAction::Extra(_)
+            | ConfirmAction::GitX(_)
+            | ConfirmAction::Tool(_) => unreachable!(),
         }
     }
 
@@ -3306,9 +4678,18 @@ impl App {
 
     pub fn on_mouse(&mut self, m: MouseEvent) {
         let pos = Position::new(m.column, m.row);
-        let hit = self.hits.iter().rev().find(|(r, _)| r.contains(pos)).map(|(r, h)| (*r, *h));
+        let hit = self
+            .hits
+            .iter()
+            .rev()
+            .find(|(r, _)| r.contains(pos))
+            .map(|(r, h)| (*r, *h));
         match m.kind {
-            MouseEventKind::Down(MouseButton::Left) if self.modal.is_none() && !self.help && matches!(hit, Some((_, Hit::Divider | Hit::Edge))) => {
+            MouseEventKind::Down(MouseButton::Left)
+                if self.modal.is_none()
+                    && !self.help
+                    && matches!(hit, Some((_, Hit::Divider | Hit::Edge))) =>
+            {
                 self.drag = match hit {
                     Some((_, Hit::Edge)) => Some(Drag::Sidebar),
                     _ => self.divider.map(Drag::Split),
@@ -3320,7 +4701,9 @@ impl App {
                 self.drag = None;
             }
             MouseEventKind::Down(MouseButton::Left) => {
-                let double = self.last_click.is_some_and(|(t, x, y)| t.elapsed() < Duration::from_millis(400) && x == m.column && y == m.row);
+                let double = self.last_click.is_some_and(|(t, x, y)| {
+                    t.elapsed() < Duration::from_millis(400) && x == m.column && y == m.row
+                });
                 self.last_click = Some((Instant::now(), m.column, m.row));
                 if self.help {
                     self.help = false;
@@ -3334,7 +4717,9 @@ impl App {
                 match hit {
                     Hit::Key(code, mods) => self.press_hint(code, mods),
                     Hit::Editor => match self.modal.as_mut() {
-                        Some(Modal::Commit { editor, .. }) | Some(Modal::Input { editor, .. }) => editor.click(self.editor_area, m.column, m.row),
+                        Some(Modal::Commit { editor, .. }) | Some(Modal::Input { editor, .. }) => {
+                            editor.click(self.editor_area, m.column, m.row)
+                        }
                         _ => {}
                     },
                     Hit::Launcher(i) => self.launcher_click(i),
@@ -3352,11 +4737,15 @@ impl App {
                     Hit::Fold(tab) => gitview::fold(self, tab),
                     Hit::Divider | Hit::Edge => {}
                     Hit::Detail => self.focus = Focus::Detail,
-                    Hit::Pane(detail) => self.focus = if detail { Focus::Detail } else { Focus::List },
+                    Hit::Pane(detail) => {
+                        self.focus = if detail { Focus::Detail } else { Focus::List }
+                    }
                     Hit::Start(i) => start::click(self, i, double),
                     Hit::List(id) => {
                         // Another panel of the Git tool: focus it first.
-                        if let Some(p) = gitview::panel_of(id).filter(|p| *p != self.tab && gitview::is_panel(self.tab)) {
+                        if let Some(p) = gitview::panel_of(id)
+                            .filter(|p| *p != self.tab && gitview::is_panel(self.tab))
+                        {
                             gitview::switch(self, p);
                         }
                         let inner_y = rect.y;
@@ -3365,10 +4754,16 @@ impl App {
                         if row >= self.pane_mut(id).len {
                             return;
                         }
-                        if id == ListId::Status && !matches!(self.status_rows.get(row), Some(StatusRow::File(_))) {
+                        if id == ListId::Status
+                            && !matches!(self.status_rows.get(row), Some(StatusRow::File(_)))
+                        {
                             return;
                         }
-                        self.focus = if id == ListId::Repos { Focus::Detail } else { Focus::List };
+                        self.focus = if id == ListId::Repos {
+                            Focus::Detail
+                        } else {
+                            Focus::List
+                        };
                         let changed = self.pane_mut(id).selected() != row;
                         self.pane_mut(id).select(row);
                         if changed {
@@ -3381,13 +4776,19 @@ impl App {
                 }
             }
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
-                let delta: isize = if m.kind == MouseEventKind::ScrollDown { 3 } else { -3 };
+                let delta: isize = if m.kind == MouseEventKind::ScrollDown {
+                    3
+                } else {
+                    -3
+                };
                 if self.launcher.is_some() || self.picker.is_some() {
                     return self.overlay_scroll(delta.signum());
                 }
                 match self.modal.as_mut() {
                     Some(Modal::Output { scroll, lines, .. }) => {
-                        *scroll = (*scroll as isize + delta).clamp(0, lines.len().saturating_sub(1) as isize) as usize;
+                        *scroll = (*scroll as isize + delta)
+                            .clamp(0, lines.len().saturating_sub(1) as isize)
+                            as usize;
                         return;
                     }
                     Some(_) => return,
@@ -3411,7 +4812,8 @@ impl App {
         match self.drag {
             Some(Drag::Split(d)) => {
                 let tool = self.tab.tool().id;
-                self.layout.drag_ratio(tool, d.pct(x, y), self.focus == Focus::Detail, done);
+                self.layout
+                    .drag_ratio(tool, d.pct(x, y), self.focus == Focus::Detail, done);
             }
             Some(Drag::Sidebar) => self.layout.drag_sidebar(x + 1, done),
             None => {}
@@ -3428,12 +4830,18 @@ impl App {
             return h;
         }
         if self.repo.is_none() && self.tab.needs_repo() {
-            return vec![hint("i", "git init", KeyCode::Char('i')), hint("/", "tools", KeyCode::Char('/'))];
+            return vec![
+                hint("i", "git init", KeyCode::Char('i')),
+                hint("/", "tools", KeyCode::Char('/')),
+            ];
         }
         let mut h = (super::tools::view(self.tab).hints)(self);
         h.extend(super::gitx::tab_hints(self));
         if self.tab.needs_repo() {
-            h.extend([hint("f", "fetch", KeyCode::Char('f')), hint("P", "push", KeyCode::Char('P'))]);
+            h.extend([
+                hint("f", "fetch", KeyCode::Char('f')),
+                hint("P", "push", KeyCode::Char('P')),
+            ]);
         }
         if gitview::is_panel(self.tab) {
             h.push(hint("tab", "panels", KeyCode::Tab));
@@ -3455,7 +4863,15 @@ impl App {
             ],
             Tab::Log => vec![
                 hint("⏎", "details", KeyCode::Enter),
-                hint("a", if self.log_all { "current branch" } else { "all branches" }, KeyCode::Char('a')),
+                hint(
+                    "a",
+                    if self.log_all {
+                        "current branch"
+                    } else {
+                        "all branches"
+                    },
+                    KeyCode::Char('a'),
+                ),
                 hint("b", "branch here", KeyCode::Char('b')),
                 hint("c", "checkout", KeyCode::Char('c')),
                 hint("r", "revert", KeyCode::Char('r')),
@@ -3522,15 +4938,39 @@ impl App {
                 hint("a", "mark all", KeyCode::Char('a')),
                 hint("D", "delete", KeyCode::Char('D')),
                 hint("o", "older than", KeyCode::Char('o')),
-                hint("c", if self.clean_caches { "hide caches" } else { "caches" }, KeyCode::Char('c')),
-                hint("A", if self.cfg.clean.auto { "auto off" } else { "auto on" }, KeyCode::Char('A')),
+                hint(
+                    "c",
+                    if self.clean_caches {
+                        "hide caches"
+                    } else {
+                        "caches"
+                    },
+                    KeyCode::Char('c'),
+                ),
+                hint(
+                    "A",
+                    if self.cfg.clean.auto {
+                        "auto off"
+                    } else {
+                        "auto on"
+                    },
+                    KeyCode::Char('A'),
+                ),
                 hint("p", "add folder", KeyCode::Char('p')),
             ],
             Tab::Ports => vec![
                 hint("⏎", "open", KeyCode::Enter),
                 hint("f", "forward", KeyCode::Char('f')),
                 hint("y", "copy url", KeyCode::Char('y')),
-                hint("a", if self.ports_all { "dev servers" } else { "all ports" }, KeyCode::Char('a')),
+                hint(
+                    "a",
+                    if self.ports_all {
+                        "dev servers"
+                    } else {
+                        "all ports"
+                    },
+                    KeyCode::Char('a'),
+                ),
                 hint("r", "refresh", KeyCode::Char('r')),
             ],
             Tab::Monitor | Tab::Security | Tab::Repos => self.extra_hints(),
@@ -3557,11 +4997,18 @@ impl App {
 }
 
 fn join_path(dir: &str, name: &str) -> String {
-    if dir.is_empty() { name.to_string() } else { format!("{}/{name}", dir.trim_end_matches('/')) }
+    if dir.is_empty() {
+        name.to_string()
+    } else {
+        format!("{}/{name}", dir.trim_end_matches('/'))
+    }
 }
 
 fn parent_path(p: &str) -> String {
-    p.trim_end_matches('/').rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default()
+    p.trim_end_matches('/')
+        .rsplit_once('/')
+        .map(|(d, _)| d.to_string())
+        .unwrap_or_default()
 }
 
 /// Clipboard (text or an image) to or from the paired device `slug`; what moved.
@@ -3589,11 +5036,16 @@ fn output_line(t: &str) -> Line<'static> {
     let s = t.trim_start();
     let color = if s.starts_with('✓') || s.starts_with("ok") {
         theme::GREEN
-    } else if s.starts_with('✗') || s.starts_with("error") || s.starts_with("FAIL") || s.contains("panicked") {
+    } else if s.starts_with('✗')
+        || s.starts_with("error")
+        || s.starts_with("FAIL")
+        || s.contains("panicked")
+    {
         theme::RED
     } else if s.starts_with('!') || s.starts_with("warning") {
         theme::YELLOW
-    } else if s.starts_with('$') || s.starts_with('▶') || s.starts_with('●') || s.starts_with('■') {
+    } else if s.starts_with('$') || s.starts_with('▶') || s.starts_with('●') || s.starts_with('■')
+    {
         theme::ACCENT
     } else {
         theme::TEXT
@@ -3639,23 +5091,44 @@ fn shell_words(s: &str) -> Vec<String> {
 
 /// Runs this devcmd binary in `dir`; output without colors.
 fn run_self(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = std::process::Command::new(util::self_exe()).args(args).current_dir(dir).env("NO_COLOR", "1").stdin(std::process::Stdio::null()).output()?;
+    let out = std::process::Command::new(util::self_exe())
+        .args(args)
+        .current_dir(dir)
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null())
+        .output()?;
     let strip = |b: &[u8]| util::strip_ansi(&String::from_utf8_lossy(b));
     if out.status.success() {
         // The first line says what happened ("✓ Handed off …").
-        Ok(strip(&out.stdout).lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim_start_matches('✓').trim().to_string())
+        Ok(strip(&out.stdout)
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("")
+            .trim_start_matches('✓')
+            .trim()
+            .to_string())
     } else {
         let err = strip(&out.stderr);
-        Err(anyhow::anyhow!("{}", err.trim().trim_start_matches("error:").trim()))
+        Err(anyhow::anyhow!(
+            "{}",
+            err.trim().trim_start_matches("error:").trim()
+        ))
     }
 }
 
 fn last_line(s: &str) -> Option<String> {
-    s.lines().rev().map(str::trim).find(|l| !l.is_empty()).map(str::to_string)
+    s.lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(str::to_string)
 }
 
 fn files_signature(st: &Status) -> Vec<(String, Section, char)> {
-    st.files.iter().map(|f| (f.path.clone(), f.section, f.code)).collect()
+    st.files
+        .iter()
+        .map(|f| (f.path.clone(), f.section, f.code))
+        .collect()
 }
 
 /// Copies text via OSC 52 – works in most modern terminals, also over SSH.
@@ -3669,13 +5142,48 @@ pub(super) fn copy_to_clipboard(text: &str) {
 }
 
 /// Commit card followed by the colourised stat + patch of `rev`.
-fn commit_view(repo: &std::path::Path, rev: &str) -> Result<(Vec<Line<'static>>, highlight::DiffStats)> {
-    let meta = git::run(repo, &["log", "-1", "--no-color", "--date=format:%Y-%m-%d %H:%M", "--format=%H%x1f%an%x1f%ae%x1f%ar%x1f%ad%x1f%D%x1f%B", rev, "--"])?;
+fn commit_view(
+    repo: &std::path::Path,
+    rev: &str,
+) -> Result<(Vec<Line<'static>>, highlight::DiffStats)> {
+    let meta = git::run(
+        repo,
+        &[
+            "log",
+            "-1",
+            "--no-color",
+            "--date=format:%Y-%m-%d %H:%M",
+            "--format=%H%x1f%an%x1f%ae%x1f%ar%x1f%ad%x1f%D%x1f%B",
+            rev,
+            "--",
+        ],
+    )?;
     let f: Vec<&str> = meta.splitn(7, '\x1f').collect();
     let get = |i: usize| f.get(i).copied().unwrap_or("").to_string();
-    let card = highlight::CommitMeta { hash: get(0), author: get(1), email: get(2), relative: get(3), date: get(4), refs: get(5), message: get(6) };
+    let card = highlight::CommitMeta {
+        hash: get(0),
+        author: get(1),
+        email: get(2),
+        relative: get(3),
+        date: get(4),
+        refs: get(5),
+        message: get(6),
+    };
     let mut lines = highlight::commit_card(&card);
-    let patch = git::run(repo, &["show", "--no-color", "--no-ext-diff", "--format=", "--patch", "--first-parent", "-m", rev, "--"])?;
+    let patch = git::run(
+        repo,
+        &[
+            "show",
+            "--no-color",
+            "--no-ext-diff",
+            "--format=",
+            "--patch",
+            "--first-parent",
+            "-m",
+            rev,
+            "--",
+        ],
+    )?;
     let (diff, stats) = highlight::diff_view(&patch, true);
     lines.extend(diff);
     Ok((lines, stats))
@@ -3686,9 +5194,24 @@ fn worktree_view(dir: &Path) -> Result<Vec<Line<'static>>> {
     use super::theme::*;
     use ratatui::style::Style;
     let status = git::run(dir, &["status", "--porcelain=v1", "--untracked-files=all"])?;
-    let log = git::run(dir, &["log", "--no-color", "-n", "30", "--format=%h%x1f%s%x1f%ar"]).unwrap_or_default();
-    let head = |t: &str, n: usize, c| Line::from(vec![Span::styled(t.to_string(), bold(c)), Span::styled(format!("  {n}"), Style::new().fg(OVERLAY))]);
-    let mut out = vec![Line::from(vec![Span::styled("path    ", subtle()), Span::styled(dir.display().to_string(), text())]), Line::raw("")];
+    let log = git::run(
+        dir,
+        &["log", "--no-color", "-n", "30", "--format=%h%x1f%s%x1f%ar"],
+    )
+    .unwrap_or_default();
+    let head = |t: &str, n: usize, c| {
+        Line::from(vec![
+            Span::styled(t.to_string(), bold(c)),
+            Span::styled(format!("  {n}"), Style::new().fg(OVERLAY)),
+        ])
+    };
+    let mut out = vec![
+        Line::from(vec![
+            Span::styled("path    ", subtle()),
+            Span::styled(dir.display().to_string(), text()),
+        ]),
+        Line::raw(""),
+    ];
     let changes: Vec<&str> = status.lines().filter(|l| l.len() > 3).collect();
     out.push(head("CHANGES", changes.len(), YELLOW));
     if changes.is_empty() {
@@ -3697,7 +5220,10 @@ fn worktree_view(dir: &Path) -> Result<Vec<Line<'static>>> {
     for l in changes {
         let (code, path) = l.split_at(2);
         let c = code.chars().find(|c| *c != ' ').unwrap_or(' ');
-        out.push(Line::from(vec![Span::styled(format!("{code} "), bold(status_color(c))), Span::styled(path.trim_start().to_string(), text())]));
+        out.push(Line::from(vec![
+            Span::styled(format!("{code} "), bold(status_color(c))),
+            Span::styled(path.trim_start().to_string(), text()),
+        ]));
     }
     out.push(Line::raw(""));
     let commits: Vec<&str> = log.lines().collect();
@@ -3705,7 +5231,11 @@ fn worktree_view(dir: &Path) -> Result<Vec<Line<'static>>> {
     for l in commits {
         let f: Vec<&str> = l.splitn(3, '\x1f').collect();
         if let [h, subj, when] = f[..] {
-            out.push(Line::from(vec![Span::styled(format!("{h} "), Style::new().fg(YELLOW)), Span::styled(subj.to_string(), text()), Span::styled(format!("  {when}"), subtle())]));
+            out.push(Line::from(vec![
+                Span::styled(format!("{h} "), Style::new().fg(YELLOW)),
+                Span::styled(subj.to_string(), text()),
+                Span::styled(format!("  {when}"), subtle()),
+            ]));
         }
     }
     Ok(out)
@@ -3731,22 +5261,47 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("devcmd-gen-{}", std::process::id()));
         let mut app = App::new(dir.clone());
         app.repo = Some(dir.clone());
-        let branch = |name: &str| Branch { name: name.into(), ..Default::default() };
-        let lists = |generation, name: &str| GitLists { generation, repo: dir.clone(), branches: Some(Ok(vec![branch(name)])), ..Default::default() };
+        let branch = |name: &str| Branch {
+            name: name.into(),
+            ..Default::default()
+        };
+        let lists = |generation, name: &str| GitLists {
+            generation,
+            repo: dir.clone(),
+            branches: Some(Ok(vec![branch(name)])),
+            ..Default::default()
+        };
         app.git_running = 2;
         app.git_gen = 7;
         app.apply_git_lists(lists(7, "new"));
         app.apply_git_lists(lists(5, "old"));
-        assert_eq!(app.branches.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["new"]);
+        assert_eq!(
+            app.branches
+                .iter()
+                .map(|b| b.name.as_str())
+                .collect::<Vec<_>>(),
+            ["new"]
+        );
         assert_eq!(app.git_running, 0);
         // Another repository's lists are dropped.
-        app.apply_git_lists(GitLists { generation: 9, repo: dir.join("x"), branches: Some(Ok(vec![])), ..Default::default() });
+        app.apply_git_lists(GitLists {
+            generation: 9,
+            repo: dir.join("x"),
+            branches: Some(Ok(vec![])),
+            ..Default::default()
+        });
         assert_eq!(app.branches.len(), 1);
     }
 
     #[test]
     fn shell_words() {
-        assert_eq!(super::shell_words(r#"a 'b c' "d e" f\ g ''"#), vec!["a", "b c", "d e", "f g", ""]);
-        assert_eq!(super::shell_words("  build --on mac  "), vec!["build", "--on", "mac"]);
+        assert_eq!(
+            super::shell_words(r#"a 'b c' "d e" f\ g ''"#),
+            vec!["a", "b c", "d e", "f g", ""]
+        );
+        assert_eq!(
+            super::shell_words("  build --on mac  "),
+            vec!["build", "--on", "mac"]
+        );
     }
 }

@@ -77,23 +77,33 @@ pub fn parse(text: &str) -> Result<Profile> {
 
 /// The folder with `.devcmd.toml`, from `start` upwards.
 pub fn find(start: &Path) -> Option<PathBuf> {
-    start.ancestors().find(|d| d.join(FILE).is_file()).map(Path::to_path_buf)
+    start
+        .ancestors()
+        .find(|d| d.join(FILE).is_file())
+        .map(Path::to_path_buf)
 }
 
 pub fn load(dir: &Path) -> Result<Profile> {
-    let text = std::fs::read_to_string(dir.join(FILE)).with_context(|| format!("{}", dir.join(FILE).display()))?;
+    let text = std::fs::read_to_string(dir.join(FILE))
+        .with_context(|| format!("{}", dir.join(FILE).display()))?;
     parse(&text)
 }
 
 /// Compose project name: the folder's name (compose wants it in lower case).
 pub fn project_name(dir: &Path) -> String {
-    dir.file_name().map(|n| crate::util::slug(&n.to_string_lossy()).to_lowercase()).filter(|s| !s.is_empty()).unwrap_or_else(|| "devcmd".into())
+    dir.file_name()
+        .map(|n| crate::util::slug(&n.to_string_lossy()).to_lowercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "devcmd".into())
 }
 
 /// `docker compose -p <name> [-f file] <args>` for `dir`.
 pub fn compose_command(dir: &Path, file: Option<&str>, args: &[String]) -> Vec<String> {
     let mut full = vec!["docker".to_string(), "compose".to_string()];
-    if !args.iter().any(|a| a == "-p" || a.starts_with("--project-name")) {
+    if !args
+        .iter()
+        .any(|a| a == "-p" || a.starts_with("--project-name"))
+    {
         full.extend(["-p".to_string(), project_name(dir)]);
     }
     if let Some(f) = file {
@@ -119,11 +129,21 @@ fn is_local(device: Option<&str>) -> bool {
 fn compose(dir: &Path, device: Option<&str>, file: Option<&str>, args: &[String]) -> Result<i32> {
     let full = compose_command(dir, file, args);
     if is_local(device) {
-        let status = Command::new(&full[0]).args(&full[1..]).current_dir(dir).status().context("docker is not installed here")?;
+        let status = Command::new(&full[0])
+            .args(&full[1..])
+            .current_dir(dir)
+            .status()
+            .context("docker is not installed here")?;
         return Ok(status.code().unwrap_or(1));
     }
     std::env::set_current_dir(dir)?;
-    crate::build::run(crate::build::Opts { on: device.map(String::from), action: crate::build::Action::Exec, release: false, lang: None, args: full })
+    crate::build::run(crate::build::Opts {
+        on: device.map(String::from),
+        action: crate::build::Action::Exec,
+        release: false,
+        lang: None,
+        args: full,
+    })
 }
 
 pub struct Opts {
@@ -140,11 +160,17 @@ pub fn up(o: Opts) -> Result<()> {
     if o.init {
         return init(&cwd, o.force);
     }
-    let dir = find(&cwd).ok_or_else(|| anyhow!("no {FILE} in this folder or above – devcmd up --init writes one"))?;
+    let dir = find(&cwd).ok_or_else(|| {
+        anyhow!("no {FILE} in this folder or above – devcmd up --init writes one")
+    })?;
     let p = load(&dir)?;
     let device = o.on.clone().or(p.device.clone());
     let local = is_local(device.as_deref());
-    let where_ = if local { "this device".to_string() } else { device.clone().unwrap_or_default() };
+    let where_ = if local {
+        "this device".to_string()
+    } else {
+        device.clone().unwrap_or_default()
+    };
 
     // 1. The compose stack.
     if let Some(c) = &p.compose {
@@ -173,14 +199,23 @@ pub fn up(o: Opts) -> Result<()> {
     // 3. Logs.
     let logs: Vec<String> = p.logs.iter().map(|l| log_source(&dir, l)).collect();
     if !logs.is_empty() && !o.no_logs {
-        println!("\x1b[2mFollowing {} – Ctrl-C ends this (and the forwards); devcmd down stops the stack.\x1b[0m", logs.join(", "));
+        println!(
+            "\x1b[2mFollowing {} – Ctrl-C ends this (and the forwards); devcmd down stops the stack.\x1b[0m",
+            logs.join(", ")
+        );
         let on = if local { None } else { device.clone() };
         let threads: Vec<_> = logs
             .into_iter()
             .map(|source| {
                 let on = on.clone();
                 std::thread::spawn(move || {
-                    if let Err(e) = crate::logs::run(crate::logs::Opts { source: Some(source.clone()), on, follow: true, lines: 20, list: false }) {
+                    if let Err(e) = crate::logs::run(crate::logs::Opts {
+                        source: Some(source.clone()),
+                        on,
+                        follow: true,
+                        lines: 20,
+                        list: false,
+                    }) {
                         eprintln!("\x1b[33m!\x1b[0m {source}: {e:#}");
                     }
                 })
@@ -206,16 +241,28 @@ pub fn down(on: Option<String>) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let dir = find(&cwd).ok_or_else(|| anyhow!("no {FILE} in this folder or above"))?;
     let p = load(&dir)?;
-    let Some(c) = &p.compose else { bail!("{FILE} has no [compose] stack to stop") };
+    let Some(c) = &p.compose else {
+        bail!("{FILE} has no [compose] stack to stop")
+    };
     let device = on.or(p.device.clone());
-    let code = compose(&dir, device.as_deref(), c.file.as_deref(), &["down".to_string()])?;
+    let code = compose(
+        &dir,
+        device.as_deref(),
+        c.file.as_deref(),
+        &["down".to_string()],
+    )?;
     if code != 0 {
         bail!("docker compose down failed (exit code {code})");
     }
     Ok(())
 }
 
-const COMPOSE_FILES: [&str; 4] = ["compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"];
+const COMPOSE_FILES: [&str; 4] = [
+    "compose.yaml",
+    "compose.yml",
+    "docker-compose.yml",
+    "docker-compose.yaml",
+];
 
 /// Services and published host ports of a compose file – a simple line scan,
 /// good enough for a starting point.
@@ -283,17 +330,30 @@ fn init(dir: &Path, force: bool) -> Result<()> {
         bail!("{} exists already (--force overwrites it)", path.display());
     }
     let compose = COMPOSE_FILES.iter().find(|f| dir.join(f).is_file());
-    let (services, ports) = compose.and_then(|f| std::fs::read_to_string(dir.join(f)).ok()).map(|t| scan_compose(&t)).unwrap_or_default();
-    let mut s = String::from("# devcmd up: starts this project's environment (devcmd down stops it).\n\n");
+    let (services, ports) = compose
+        .and_then(|f| std::fs::read_to_string(dir.join(f)).ok())
+        .map(|t| scan_compose(&t))
+        .unwrap_or_default();
+    let mut s =
+        String::from("# devcmd up: starts this project's environment (devcmd down stops it).\n\n");
     s.push_str("# Where it runs – a paired device that accepts builds (default: this device).\n");
     s.push_str("# device = \"workstation\"\n\n");
     s.push_str("# Ports forwarded to localhost here: \"5432\" or \"LOCAL:REMOTE\".\n");
     if ports.is_empty() {
         s.push_str("ports = []\n\n");
     } else {
-        s.push_str(&format!("ports = [{}]\n\n", ports.iter().map(|p| format!("\"{p}\"")).collect::<Vec<_>>().join(", ")));
+        s.push_str(&format!(
+            "ports = [{}]\n\n",
+            ports
+                .iter()
+                .map(|p| format!("\"{p}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
     }
-    s.push_str("# Logs to follow: \"compose:<service>\", \"docker:<container>\", \"unit:<service>\".\n");
+    s.push_str(
+        "# Logs to follow: \"compose:<service>\", \"docker:<container>\", \"unit:<service>\".\n",
+    );
     match services.first() {
         Some(svc) => s.push_str(&format!("logs = [\"compose:{svc}\"]\n")),
         None => s.push_str("logs = []\n"),
@@ -302,14 +362,25 @@ fn init(dir: &Path, force: bool) -> Result<()> {
     if let Some(f) = compose {
         s.push_str("\n[compose]\n");
         s.push_str(&format!("file = \"{f}\"\n"));
-        s.push_str(&format!("# Only some services (default: all): {}\n", services.iter().map(|x| format!("\"{x}\"")).collect::<Vec<_>>().join(", ")));
+        s.push_str(&format!(
+            "# Only some services (default: all): {}\n",
+            services
+                .iter()
+                .map(|x| format!("\"{x}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
         s.push_str("services = []\n");
     } else {
         s.push_str("\n# A compose stack to start:\n# [compose]\n# file = \"compose.yaml\"\n# services = [\"db\"]\n");
     }
     parse(&s).context("generated file does not parse")?;
     std::fs::write(&path, s)?;
-    println!("\x1b[32m✓\x1b[0m {} written{} – edit it, then: devcmd up", path.display(), compose.map(|f| format!(" from {f}")).unwrap_or_default());
+    println!(
+        "\x1b[32m✓\x1b[0m {} written{} – edit it, then: devcmd up",
+        path.display(),
+        compose.map(|f| format!(" from {f}")).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -345,7 +416,10 @@ mod tests {
         let dir = Path::new("/x/My App");
         assert_eq!(log_source(dir, "compose:api"), "docker:my-app-api-1");
         assert_eq!(log_source(dir, "unit:nginx"), "unit:nginx");
-        assert_eq!(compose_command(dir, Some("c.yaml"), &["up".into()]), vec!["docker", "compose", "-p", "my-app", "-f", "c.yaml", "up"]);
+        assert_eq!(
+            compose_command(dir, Some("c.yaml"), &["up".into()]),
+            vec!["docker", "compose", "-p", "my-app", "-f", "c.yaml", "up"]
+        );
     }
 
     #[test]
@@ -353,7 +427,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("devcmd-up-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("compose.yaml"), "services:\n  db:\n    ports:\n      - \"5432:5432\"\n").unwrap();
+        std::fs::write(
+            dir.join("compose.yaml"),
+            "services:\n  db:\n    ports:\n      - \"5432:5432\"\n",
+        )
+        .unwrap();
         init(&dir, false).unwrap();
         let p = load(&dir).unwrap();
         assert_eq!(p.ports, vec!["5432"]);

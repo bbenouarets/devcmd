@@ -55,7 +55,10 @@ pub struct Skill {
 
 impl Skill {
     pub fn agent(&self) -> &'static str {
-        AGENT_DIRS.iter().find(|a| a.1 == self.dir).map_or("?", |a| a.0)
+        AGENT_DIRS
+            .iter()
+            .find(|a| a.1 == self.dir)
+            .map_or("?", |a| a.0)
     }
 }
 
@@ -73,7 +76,9 @@ pub struct Manifest {
 pub fn scan(home: &Path) -> Manifest {
     let mut m = Manifest::default();
     for (_, dir) in AGENT_DIRS {
-        let Ok(rd) = std::fs::read_dir(home.join(dir)) else { continue };
+        let Ok(rd) = std::fs::read_dir(home.join(dir)) else {
+            continue;
+        };
         let mut entries: Vec<_> = rd.flatten().collect();
         entries.sort_by_key(|e| e.file_name());
         for e in entries {
@@ -83,7 +88,14 @@ pub fn scan(home: &Path) -> Manifest {
             }
             let key = format!("{dir}/{name}");
             match describe(&e.path()) {
-                Ok((repo, url, path, target)) => m.skills.push(Skill { dir: dir.to_string(), name, repo, url, path, target }),
+                Ok((repo, url, path, target)) => m.skills.push(Skill {
+                    dir: dir.to_string(),
+                    name,
+                    repo,
+                    url,
+                    path,
+                    target,
+                }),
                 Err(why) => m.skipped.push((key, why)),
             }
         }
@@ -94,12 +106,27 @@ pub fn scan(home: &Path) -> Manifest {
 /// Repository, origin, path inside and target of a link.
 fn describe(link: &Path) -> Result<(String, Option<String>, String, String), String> {
     let target = std::fs::canonicalize(link).map_err(|_| "the link is broken".to_string())?;
-    let dir = if target.is_dir() { target.clone() } else { target.parent().map(Path::to_path_buf).unwrap_or_default() };
-    let root = git::run(&dir, &["rev-parse", "--show-toplevel"]).map_err(|_| "not inside a git repository".to_string())?;
+    let dir = if target.is_dir() {
+        target.clone()
+    } else {
+        target.parent().map(Path::to_path_buf).unwrap_or_default()
+    };
+    let root = git::run(&dir, &["rev-parse", "--show-toplevel"])
+        .map_err(|_| "not inside a git repository".to_string())?;
     let root = std::fs::canonicalize(root.trim()).map_err(|e| e.to_string())?;
-    let path = target.strip_prefix(&root).map_err(|_| "outside its repository".to_string())?.to_string_lossy().to_string();
-    let repo = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let url = git::run(&root, &["remote", "get-url", "origin"]).ok().map(|u| u.trim().to_string()).filter(|u| !u.is_empty());
+    let path = target
+        .strip_prefix(&root)
+        .map_err(|_| "outside its repository".to_string())?
+        .to_string_lossy()
+        .to_string();
+    let repo = root
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let url = git::run(&root, &["remote", "get-url", "origin"])
+        .ok()
+        .map(|u| u.trim().to_string())
+        .filter(|u| !u.is_empty());
     Ok((repo, url, path, target.to_string_lossy().to_string()))
 }
 
@@ -127,13 +154,19 @@ pub struct Local {
 impl Local {
     pub fn scan(cfg: &Config, home: &Path) -> Local {
         let roots = crate::tui::devtabs::clean_roots(cfg, home);
-        let mut l = Local { by_url: BTreeMap::new(), by_name: BTreeMap::new(), roots: roots.clone() };
+        let mut l = Local {
+            by_url: BTreeMap::new(),
+            by_name: BTreeMap::new(),
+            roots: roots.clone(),
+        };
         for p in crate::tui::repos::find(&roots) {
             if let Ok(u) = git::run(&p, &["remote", "get-url", "origin"]) {
                 l.by_url.entry(norm_url(&u)).or_insert_with(|| p.clone());
             }
             if let Some(n) = p.file_name() {
-                l.by_name.entry(n.to_string_lossy().to_string()).or_insert(p);
+                l.by_name
+                    .entry(n.to_string_lossy().to_string())
+                    .or_insert(p);
             }
         }
         l
@@ -141,7 +174,10 @@ impl Local {
 
     /// The local copy of a skill's repository.
     pub fn find(&self, s: &Skill) -> Option<&PathBuf> {
-        s.url.as_ref().and_then(|u| self.by_url.get(&norm_url(u))).or_else(|| self.by_name.get(&s.repo))
+        s.url
+            .as_ref()
+            .and_then(|u| self.by_url.get(&norm_url(u)))
+            .or_else(|| self.by_name.get(&s.repo))
     }
 }
 
@@ -162,16 +198,35 @@ pub enum State {
 
 pub fn state(home: &Path, local: &Local, s: &Skill) -> State {
     let at = home.join(&s.dir).join(&s.name);
-    let want = local.find(s).map(|r| if s.path.is_empty() { r.clone() } else { r.join(&s.path) });
+    let want = local.find(s).map(|r| {
+        if s.path.is_empty() {
+            r.clone()
+        } else {
+            r.join(&s.path)
+        }
+    });
     let exists = std::fs::symlink_metadata(&at).is_ok();
     // A broken link (its repository moved or is not on this device) is repaired.
-    let broken = exists && std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) && std::fs::canonicalize(&at).is_err();
+    let broken = exists
+        && std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink())
+        && std::fs::canonicalize(&at).is_err();
     if exists && !broken {
         let here = std::fs::canonicalize(&at).ok();
         return match (&here, &want) {
-            (Some(h), Some(w)) if std::fs::canonicalize(w).ok().as_ref() == Some(h) => State::Linked,
+            (Some(h), Some(w)) if std::fs::canonicalize(w).ok().as_ref() == Some(h) => {
+                State::Linked
+            }
             // Linked into the same repository and path under another folder name still counts.
-            (Some(_), _) if describe(&at).is_ok_and(|(repo, url, path, _)| path == s.path && (repo == s.repo || (url.is_some() && url.as_deref().map(norm_url) == s.url.as_deref().map(norm_url)))) => State::Linked,
+            (Some(_), _)
+                if describe(&at).is_ok_and(|(repo, url, path, _)| {
+                    path == s.path
+                        && (repo == s.repo
+                            || (url.is_some()
+                                && url.as_deref().map(norm_url) == s.url.as_deref().map(norm_url)))
+                }) =>
+            {
+                State::Linked
+            }
             (Some(h), _) => State::Taken(h.display().to_string()),
             (None, _) => State::Taken("unreadable".into()),
         };
@@ -188,12 +243,15 @@ pub fn state(home: &Path, local: &Local, s: &Skill) -> State {
 /// `GET /api/skills` for paired devices.
 pub fn serve(req: Request, own_token: Option<&str>, password: Option<String>) -> Result<()> {
     if crate::build::requester(own_token, password.as_deref()).is_none() {
-        return req.respond(Response::from_string("only for paired devices\n").with_status_code(403)).map_err(Into::into);
+        return req
+            .respond(Response::from_string("only for paired devices\n").with_status_code(403))
+            .map_err(Into::into);
     }
     let home = dirs::home_dir().unwrap_or_default();
     let mut m = scan(&home);
     m.device = Config::load().map(|c| c.device_name()).unwrap_or_default();
-    req.respond(Response::from_string(serde_json::to_string(&m)?)).map_err(Into::into)
+    req.respond(Response::from_string(serde_json::to_string(&m)?))
+        .map_err(Into::into)
 }
 
 /// The linked skills of the paired devices (all, or `from`); unreachable
@@ -203,7 +261,11 @@ pub type Unreachable = Vec<(String, String)>;
 
 pub fn remote(cfg: &mut Config, from: Option<&str>) -> Result<(Vec<Manifest>, Unreachable)> {
     let list: Vec<_> = match from {
-        Some(spec) => vec![cfg.peer(spec).cloned().ok_or_else(|| anyhow!("'{spec}' is not paired – see `devcmd devices`"))?],
+        Some(spec) => vec![
+            cfg.peer(spec)
+                .cloned()
+                .ok_or_else(|| anyhow!("'{spec}' is not paired – see `devcmd devices`"))?,
+        ],
         None => cfg.peers.clone(),
     };
     if list.iter().any(|p| p.addr.is_empty()) {
@@ -217,17 +279,30 @@ pub fn remote(cfg: &mut Config, from: Option<&str>) -> Result<(Vec<Manifest>, Un
                 let p = cfg.peer(&p.id).cloned().unwrap_or_else(|| p.clone());
                 sc.spawn(move || {
                     let ep = peers::endpoint(cfg, Some(&p));
-                    let r = crate::server::http("GET", &ep, "/api/skills", None, Duration::from_secs(6)).map_err(|e| anyhow!("not reachable ({e})")).and_then(|(status, body)| match status {
+                    let r = crate::server::http(
+                        "GET",
+                        &ep,
+                        "/api/skills",
+                        None,
+                        Duration::from_secs(6),
+                    )
+                    .map_err(|e| anyhow!("not reachable ({e})"))
+                    .and_then(|(status, body)| match status {
                         200 => Ok(serde_json::from_str::<Manifest>(&body)?),
-                        404 => bail!("runs an older devcmd without skill sync – devcmd update --all"),
+                        404 => {
+                            bail!("runs an older devcmd without skill sync – devcmd update --all")
+                        }
                         s => bail!("HTTP {s}: {}", body.trim()),
                     });
-                    (p.name.clone(), r.map(|mut m| {
-                        if m.device.is_empty() {
-                            m.device = p.name.clone();
-                        }
-                        m
-                    }))
+                    (
+                        p.name.clone(),
+                        r.map(|mut m| {
+                            if m.device.is_empty() {
+                                m.device = p.name.clone();
+                            }
+                            m
+                        }),
+                    )
                 })
             })
             .collect();
@@ -249,7 +324,8 @@ pub fn wanted(lists: &[Manifest]) -> Vec<(String, Skill)> {
     let mut seen = BTreeMap::new();
     for m in lists {
         for s in &m.skills {
-            seen.entry((s.dir.clone(), s.name.clone())).or_insert_with(|| (m.device.clone(), s.clone()));
+            seen.entry((s.dir.clone(), s.name.clone()))
+                .or_insert_with(|| (m.device.clone(), s.clone()));
         }
     }
     seen.into_values().collect()
@@ -279,14 +355,20 @@ pub fn apply(home: &Path, local: &mut Local, lists: &[Manifest], clone: bool, dr
                 (Some(url), Some(root)) => {
                     let dest = root.join(&s.repo);
                     if dest.exists() {
-                        r.open.push((key, format!("{} exists but is another repository", dest.display())));
+                        r.open.push((
+                            key,
+                            format!("{} exists but is another repository", dest.display()),
+                        ));
                         continue;
                     }
                     if dry {
                         r.cloned.push(format!("{url} → {}", dest.display()));
                         st = State::Ready(dest.join(&s.path));
                     } else {
-                        match git::run_verbose(root, &["clone", "--quiet", url, &dest.to_string_lossy()]) {
+                        match git::run_verbose(
+                            root,
+                            &["clone", "--quiet", url, &dest.to_string_lossy()],
+                        ) {
                             Ok(_) => {
                                 r.cloned.push(format!("{url} → {}", dest.display()));
                                 local.by_url.insert(norm_url(url), dest.clone());
@@ -294,14 +376,23 @@ pub fn apply(home: &Path, local: &mut Local, lists: &[Manifest], clone: bool, dr
                                 st = state(home, local, &s);
                             }
                             Err(e) => {
-                                r.open.push((key, format!("clone of {url} failed: {}", e.to_string().lines().next().unwrap_or(""))));
+                                r.open.push((
+                                    key,
+                                    format!(
+                                        "clone of {url} failed: {}",
+                                        e.to_string().lines().next().unwrap_or("")
+                                    ),
+                                ));
                                 continue;
                             }
                         }
                     }
                 }
                 (None, _) => {
-                    r.open.push((key, format!("{} on {device} has no origin to clone from", s.repo)));
+                    r.open.push((
+                        key,
+                        format!("{} on {device} has no origin to clone from", s.repo),
+                    ));
                     continue;
                 }
                 (_, None) => {
@@ -322,15 +413,27 @@ pub fn apply(home: &Path, local: &mut Local, lists: &[Manifest], clone: bool, dr
                 if std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
                     let _ = std::fs::remove_file(&at);
                 }
-                let made = std::fs::create_dir_all(home.join(&s.dir)).and_then(|_| symlink(&target, &at));
+                let made =
+                    std::fs::create_dir_all(home.join(&s.dir)).and_then(|_| symlink(&target, &at));
                 match made {
                     Ok(()) => r.linked.push(format!("{key} → {}", target.display())),
                     Err(e) => r.open.push((key, e.to_string())),
                 }
             }
-            State::NoRepo => r.open.push((key, format!("repository {} is not here (from {device}) – devcmd skills sync --clone", s.url.as_deref().unwrap_or(&s.repo)))),
-            State::NoPath(p) => r.open.push((key, format!("{} is missing – pull the repository", p.display()))),
-            State::Taken(what) => r.open.push((key, format!("the name is taken here ({what})"))),
+            State::NoRepo => r.open.push((
+                key,
+                format!(
+                    "repository {} is not here (from {device}) – devcmd skills sync --clone",
+                    s.url.as_deref().unwrap_or(&s.repo)
+                ),
+            )),
+            State::NoPath(p) => r.open.push((
+                key,
+                format!("{} is missing – pull the repository", p.display()),
+            )),
+            State::Taken(what) => r
+                .open
+                .push((key, format!("the name is taken here ({what})"))),
         }
     }
     r
@@ -383,10 +486,23 @@ pub fn list(from: Option<String>) -> Result<()> {
     let own = scan(&home);
     println!("\x1b[1mLinked skills here\x1b[0m");
     if own.skills.is_empty() {
-        println!("  \x1b[2mnone – skills that are symlinks into a git repository below {}\x1b[0m", AGENT_DIRS.map(|a| format!("~/{}", a.1)).join(", "));
+        println!(
+            "  \x1b[2mnone – skills that are symlinks into a git repository below {}\x1b[0m",
+            AGENT_DIRS.map(|a| format!("~/{}", a.1)).join(", ")
+        );
     }
     for s in &own.skills {
-        println!("  {:<28} \x1b[2m{:<12}\x1b[0m {}{}", s.name, s.agent(), s.repo, if s.path.is_empty() { String::new() } else { format!("/{}", s.path) });
+        println!(
+            "  {:<28} \x1b[2m{:<12}\x1b[0m {}{}",
+            s.name,
+            s.agent(),
+            s.repo,
+            if s.path.is_empty() {
+                String::new()
+            } else {
+                format!("/{}", s.path)
+            }
+        );
     }
     for (k, why) in &own.skipped {
         println!("  \x1b[33m▲\x1b[0m {k}: {why} \x1b[2m(not synced)\x1b[0m");
@@ -402,18 +518,35 @@ pub fn list(from: Option<String>) -> Result<()> {
         for s in &m.skills {
             let (glyph, text) = match state(&home, &local, s) {
                 State::Linked => ("\x1b[32m✓\x1b[0m", "linked here".to_string()),
-                State::Ready(p) => ("\x1b[34m●\x1b[0m", format!("can be linked → {}", p.display())),
+                State::Ready(p) => (
+                    "\x1b[34m●\x1b[0m",
+                    format!("can be linked → {}", p.display()),
+                ),
                 State::NoRepo => ("\x1b[33m○\x1b[0m", format!("{} missing (--clone)", s.repo)),
-                State::NoPath(p) => ("\x1b[33m▲\x1b[0m", format!("{} missing – pull", p.display())),
+                State::NoPath(p) => (
+                    "\x1b[33m▲\x1b[0m",
+                    format!("{} missing – pull", p.display()),
+                ),
                 State::Taken(w) => ("\x1b[31m✗\x1b[0m", format!("name taken ({w})")),
             };
-            println!("  {glyph} {:<28} \x1b[2m{:<12}\x1b[0m {text}", s.name, s.agent());
+            println!(
+                "  {glyph} {:<28} \x1b[2m{:<12}\x1b[0m {text}",
+                s.name,
+                s.agent()
+            );
         }
     }
     for (d, e) in failed {
         println!("\n\x1b[2m{d}: {e}\x1b[0m");
     }
-    println!("\n\x1b[2mdevcmd skills sync links the missing ones (--clone also clones their repositories); auto: {}\x1b[0m", if cfg.skills.auto { "on" } else { "off (devcmd skills auto on)" });
+    println!(
+        "\n\x1b[2mdevcmd skills sync links the missing ones (--clone also clones their repositories); auto: {}\x1b[0m",
+        if cfg.skills.auto {
+            "on"
+        } else {
+            "off (devcmd skills auto on)"
+        }
+    );
     Ok(())
 }
 
@@ -436,7 +569,12 @@ pub fn run_sync(from: Option<String>, clone: bool, dry: bool) -> Result<()> {
     for (d, e) in &r.unreachable {
         println!("\x1b[2m{d}: {e}\x1b[0m");
     }
-    println!("{} linked, {} already here, {} open", r.linked.len(), r.present, r.open.len());
+    println!(
+        "{} linked, {} already here, {} open",
+        r.linked.len(),
+        r.present,
+        r.open.len()
+    );
     Ok(())
 }
 
@@ -444,7 +582,14 @@ pub fn set_auto(on: bool) -> Result<()> {
     let mut cfg = Config::load()?;
     cfg.skills.auto = on;
     cfg.save()?;
-    println!("{}", if on { "Skills of paired devices are linked automatically (every 10 minutes, no clones)." } else { "Automatic skill sync is off." });
+    println!(
+        "{}",
+        if on {
+            "Skills of paired devices are linked automatically (every 10 minutes, no clones)."
+        } else {
+            "Automatic skill sync is off."
+        }
+    );
     Ok(())
 }
 
@@ -460,7 +605,12 @@ mod tests {
 
     #[test]
     fn urls() {
-        for u in ["git@github.com:Acme/Skills.git", "https://github.com/acme/skills", "ssh://git@github.com/acme/skills.git/", "https://user@github.com/acme/skills.git"] {
+        for u in [
+            "git@github.com:Acme/Skills.git",
+            "https://github.com/acme/skills",
+            "ssh://git@github.com/acme/skills.git/",
+            "https://user@github.com/acme/skills.git",
+        ] {
             assert_eq!(norm_url(u), "github.com/acme/skills", "{u}");
         }
         assert_eq!(norm_url("ssh://git@host:2222/a/b.git"), "host/a/b");
@@ -489,10 +639,17 @@ mod tests {
         // Another repository only A has.
         let other = a.join("Projects/solo");
         git_init(&other, "https://github.com/acme/solo");
-        symlink(&other, &a.join(".codex/skills/solo").parent().map(|p| {
-            std::fs::create_dir_all(p).unwrap();
-            p.join("solo")
-        }).unwrap()).unwrap();
+        symlink(
+            &other,
+            &a.join(".codex/skills/solo")
+                .parent()
+                .map(|p| {
+                    std::fs::create_dir_all(p).unwrap();
+                    p.join("solo")
+                })
+                .unwrap(),
+        )
+        .unwrap();
         let mut m = scan(&a);
         m.device = "a".into();
         let names: Vec<&str> = m.skills.iter().map(|s| s.name.as_str()).collect();
@@ -515,25 +672,55 @@ mod tests {
         // A dry run changes nothing.
         let r = apply(&b, &mut local, std::slice::from_ref(&m), false, true);
         assert_eq!(r.linked.len(), 1);
-        assert_eq!(std::fs::read_link(b.join(".claude/skills/lint")).unwrap(), b.join("old/lint"));
+        assert_eq!(
+            std::fs::read_link(b.join(".claude/skills/lint")).unwrap(),
+            b.join("old/lint")
+        );
         let r = apply(&b, &mut local, std::slice::from_ref(&m), false, false);
         assert_eq!(r.linked.len(), 1, "{r:?}");
-        assert_eq!(std::fs::canonicalize(b.join(".claude/skills/lint")).unwrap(), std::fs::canonicalize(repo_b.join("lint")).unwrap());
+        assert_eq!(
+            std::fs::canonicalize(b.join(".claude/skills/lint")).unwrap(),
+            std::fs::canonicalize(repo_b.join("lint")).unwrap()
+        );
         let open: Vec<&str> = r.open.iter().map(|o| o.0.as_str()).collect();
-        assert_eq!(open, [".claude/skills/deploy", ".codex/skills/solo"], "{r:?}");
-        assert!(r.open[0].1.contains("taken") && r.open[1].1.contains("--clone"), "{r:?}");
+        assert_eq!(
+            open,
+            [".claude/skills/deploy", ".codex/skills/solo"],
+            "{r:?}"
+        );
+        assert!(
+            r.open[0].1.contains("taken") && r.open[1].1.contains("--clone"),
+            "{r:?}"
+        );
         // Again: everything that could be linked is there.
         let r = apply(&b, &mut local, std::slice::from_ref(&m), false, false);
         assert_eq!((r.linked.len(), r.present), (0, 1));
         // --clone clones the missing repository (from a local origin here) and links it.
         let src = base.join("origin-solo");
         git_init(&src, "x");
-        git::run(&src, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "i"]).unwrap();
+        git::run(
+            &src,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "i",
+            ],
+        )
+        .unwrap();
         let mut m2 = m.clone();
         m2.skills[2].url = Some(src.to_string_lossy().to_string());
         let r = apply(&b, &mut local, &[m2], true, false);
         assert_eq!(r.cloned.len(), 1, "{r:?}");
-        assert_eq!(std::fs::canonicalize(b.join(".codex/skills/solo")).unwrap(), std::fs::canonicalize(b.join("code/solo")).unwrap());
+        assert_eq!(
+            std::fs::canonicalize(b.join(".codex/skills/solo")).unwrap(),
+            std::fs::canonicalize(b.join("code/solo")).unwrap()
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 }

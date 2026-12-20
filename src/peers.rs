@@ -32,7 +32,10 @@ const MAX_ATTEMPTS: u32 = 5;
 pub const SCHEME: &str = "devcmd://";
 
 fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 // ---------------------------------------------------------------- pairing mode
@@ -45,7 +48,10 @@ struct PairingState {
 }
 
 fn state_path() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("devcmd").join("pairing.json")
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("devcmd")
+        .join("pairing.json")
 }
 
 fn read_state() -> Option<PairingState> {
@@ -72,7 +78,11 @@ fn write_state(s: &PairingState) -> Result<()> {
 pub fn start_pairing() -> Result<String> {
     let n = u64::from_str_radix(&util::random_token()[..12], 16).unwrap_or(0) % 1_000_000;
     let code = format!("{n:06}");
-    write_state(&PairingState { code: code.clone(), expires: now() + PAIR_SECS, attempts: 0 })?;
+    write_state(&PairingState {
+        code: code.clone(),
+        expires: now() + PAIR_SECS,
+        attempts: 0,
+    })?;
     Ok(code)
 }
 
@@ -87,7 +97,11 @@ pub fn pairing_secs_left() -> Option<u64> {
 
 /// `123456` → `123 456`
 pub fn format_code(code: &str) -> String {
-    if code.len() == 6 { format!("{} {}", &code[..3], &code[3..]) } else { code.to_string() }
+    if code.len() == 6 {
+        format!("{} {}", &code[..3], &code[3..])
+    } else {
+        code.to_string()
+    }
 }
 
 // Pairing protocol (SPAKE2, so the 6-digit code cannot be guessed offline):
@@ -158,18 +172,32 @@ fn mac_input(label: &str, a: &str, b: &str) -> Vec<u8> {
 }
 
 fn mac(key: &[u8], label: &str, a: &str, b: &str) -> String {
-    ring::hmac::sign(&mac_key(key), &mac_input(label, a, b)).as_ref().iter().map(|x| format!("{x:02x}")).collect()
+    ring::hmac::sign(&mac_key(key), &mac_input(label, a, b))
+        .as_ref()
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
 }
 
 fn mac_ok(key: &[u8], label: &str, a: &str, b: &str, hex: &str) -> bool {
-    let Some(tag) = (0..hex.len()).step_by(2).map(|i| hex.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok())).collect::<Option<Vec<u8>>>() else {
+    let Some(tag) = (0..hex.len())
+        .step_by(2)
+        .map(|i| {
+            hex.get(i..i + 2)
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+        })
+        .collect::<Option<Vec<u8>>>()
+    else {
         return false;
     };
     ring::hmac::verify(&mac_key(key), &mac_input(label, a, b), &tag).is_ok()
 }
 
 fn spake(code: &str) -> (spake2::Spake2<spake2::Ed25519Group>, Vec<u8>) {
-    spake2::Spake2::<spake2::Ed25519Group>::start_symmetric(&spake2::Password::new(code.as_bytes()), &spake2::Identity::new(SPAKE_ID))
+    spake2::Spake2::<spake2::Ed25519Group>::start_symmetric(
+        &spake2::Password::new(code.as_bytes()),
+        &spake2::Identity::new(SPAKE_ID),
+    )
 }
 
 /// Pairing sessions between step 1 and 3: (id, key, expires).
@@ -179,9 +207,15 @@ static PAIR_LOCK: Mutex<()> = Mutex::new(());
 /// Server side of `POST /api/pair/start`.
 pub fn handle_pair_start(body: &str) -> (u16, String) {
     let _guard = PAIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(mut state) = read_state() else { return (404, json_error("not in pairing mode")) };
-    let Ok(req) = serde_json::from_str::<PairStart>(body) else { return (400, json_error("invalid request")) };
-    let Ok(msg) = b64().decode(req.msg.trim()) else { return (400, json_error("invalid request")) };
+    let Some(mut state) = read_state() else {
+        return (404, json_error("not in pairing mode"));
+    };
+    let Ok(req) = serde_json::from_str::<PairStart>(body) else {
+        return (400, json_error("invalid request"));
+    };
+    let Ok(msg) = b64().decode(req.msg.trim()) else {
+        return (400, json_error("invalid request"));
+    };
     // Every attempt is one guess of the code.
     state.attempts += 1;
     if state.attempts > MAX_ATTEMPTS {
@@ -190,7 +224,9 @@ pub fn handle_pair_start(body: &str) -> (u16, String) {
     }
     let _ = write_state(&state);
     let (spake, own_msg) = spake(&state.code);
-    let Ok(key) = spake.finish(&msg) else { return (400, json_error("invalid pairing message")) };
+    let Ok(key) = spake.finish(&msg) else {
+        return (400, json_error("invalid pairing message"));
+    };
     let own_fp = match crate::tls::identity() {
         Ok(id) => id.fp.clone(),
         Err(e) => return (500, json_error(&e.to_string())),
@@ -199,17 +235,26 @@ pub fn handle_pair_start(body: &str) -> (u16, String) {
     let mut sessions = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
     sessions.retain(|(_, _, exp)| *exp > now());
     sessions.push((session.clone(), key.clone(), now() + 60));
-    let reply = PairStartReply { session, msg: b64().encode(own_msg), confirm: mac(&key, "server", &own_fp, "") };
+    let reply = PairStartReply {
+        session,
+        msg: b64().encode(own_msg),
+        confirm: mac(&key, "server", &own_fp, ""),
+    };
     (200, serde_json::to_string(&reply).unwrap_or_default())
 }
 
 /// Server side of `POST /api/pair/finish`.
 pub fn handle_pair_finish(body: &str, peer_ip: Option<IpAddr>) -> (u16, String) {
     let _guard = PAIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Ok(req) = serde_json::from_str::<PairFinish>(body) else { return (400, json_error("invalid request")) };
+    let Ok(req) = serde_json::from_str::<PairFinish>(body) else {
+        return (400, json_error("invalid request"));
+    };
     let key = {
         let mut sessions = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(i) = sessions.iter().position(|(id, _, exp)| util::secure_eq(id, &req.session) && *exp > now()) else {
+        let Some(i) = sessions
+            .iter()
+            .position(|(id, _, exp)| util::secure_eq(id, &req.session) && *exp > now())
+        else {
             return (404, json_error("pairing session expired – try again"));
         };
         sessions.remove(i).1
@@ -237,10 +282,26 @@ pub fn handle_pair_finish(body: &str, peer_ip: Option<IpAddr>) -> (u16, String) 
         let ip = peer_ip.ok_or_else(|| anyhow!("unknown peer address"))?;
         let grant = util::random_token();
         let addr = SocketAddr::new(ip, req.port).to_string();
-        upsert(&mut cfg, Peer { id: req.id, name: req.name, slug: String::new(), token: req.token, grant: grant.clone(), addr, fp: req.fp, ..Default::default() });
+        upsert(
+            &mut cfg,
+            Peer {
+                id: req.id,
+                name: req.name,
+                slug: String::new(),
+                token: req.token,
+                grant: grant.clone(),
+                addr,
+                fp: req.fp,
+                ..Default::default()
+            },
+        );
         cfg.save()?;
         let _ = write_gitconfig(&cfg);
-        Ok(PairResponse { id: my_id, name: cfg.device_name(), token: grant })
+        Ok(PairResponse {
+            id: my_id,
+            name: cfg.device_name(),
+            token: grant,
+        })
     })();
     match result {
         Ok(r) => (200, serde_json::to_string(&r).unwrap_or_default()),
@@ -253,7 +314,10 @@ pub fn normalize_code(code: &str) -> String {
 }
 
 fn error_of(text: &str) -> String {
-    serde_json::from_str::<serde_json::Value>(text).ok().and_then(|v| v["error"].as_str().map(String::from)).unwrap_or_else(|| text.trim().to_string())
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|v| v["error"].as_str().map(String::from))
+        .unwrap_or_else(|| text.trim().to_string())
 }
 
 enum Attempt {
@@ -268,13 +332,20 @@ enum Attempt {
 fn try_pair(cfg: &mut Config, addr: &str, code: &str, my_id: &str, my_fp: &str) -> Result<Attempt> {
     let timeout = Duration::from_secs(10);
     let (spake, msg) = spake(code);
-    let body = serde_json::to_string(&PairStart { msg: b64().encode(msg) })?;
-    let ep = Endpoint { addr: addr.to_string(), token: None, trust: Trust::Any };
-    let (status, text, seen) = match crate::server::http_fp("POST", &ep, "/api/pair/start", Some(&body), timeout) {
-        Ok(r) => r,
-        Err(e) if format!("{e:#}").contains("older devcmd") => return Ok(Attempt::Old),
-        Err(e) => return Ok(Attempt::Failed(format!("{e:#}"))),
+    let body = serde_json::to_string(&PairStart {
+        msg: b64().encode(msg),
+    })?;
+    let ep = Endpoint {
+        addr: addr.to_string(),
+        token: None,
+        trust: Trust::Any,
     };
+    let (status, text, seen) =
+        match crate::server::http_fp("POST", &ep, "/api/pair/start", Some(&body), timeout) {
+            Ok(r) => r,
+            Err(e) if format!("{e:#}").contains("older devcmd") => return Ok(Attempt::Old),
+            Err(e) => return Ok(Attempt::Failed(format!("{e:#}"))),
+        };
     match status {
         200 => {}
         404 if text.contains("pairing") => return Ok(Attempt::NotWaiting),
@@ -282,10 +353,16 @@ fn try_pair(cfg: &mut Config, addr: &str, code: &str, my_id: &str, my_fp: &str) 
         403 => return Ok(Attempt::Failed(error_of(&text))),
         s => return Ok(Attempt::Failed(format!("HTTP {s}: {}", error_of(&text)))),
     }
-    let Some(server_fp) = seen else { return Ok(Attempt::Failed("no certificate".into())) };
+    let Some(server_fp) = seen else {
+        return Ok(Attempt::Failed("no certificate".into()));
+    };
     let reply: PairStartReply = serde_json::from_str(&text).context("unexpected pairing answer")?;
-    let Ok(other) = b64().decode(reply.msg.trim()) else { return Ok(Attempt::Failed("invalid pairing answer".into())) };
-    let Ok(key) = spake.finish(&other) else { return Ok(Attempt::Failed("invalid pairing answer".into())) };
+    let Ok(other) = b64().decode(reply.msg.trim()) else {
+        return Ok(Attempt::Failed("invalid pairing answer".into()));
+    };
+    let Ok(key) = spake.finish(&other) else {
+        return Ok(Attempt::Failed("invalid pairing answer".into()));
+    };
     // Wrong code – or someone between us presenting another certificate.
     if !mac_ok(&key, "server", &server_fp, "", &reply.confirm) {
         return Ok(Attempt::WrongCode);
@@ -300,12 +377,35 @@ fn try_pair(cfg: &mut Config, addr: &str, code: &str, my_id: &str, my_fp: &str) 
         token: grant.clone(),
         fp: my_fp.to_string(),
     };
-    let ep = Endpoint { addr: addr.to_string(), token: None, trust: Trust::Pinned(server_fp.clone()) };
-    let (status, text, _) = crate::server::http_fp("POST", &ep, "/api/pair/finish", Some(&serde_json::to_string(&finish)?), timeout)?;
+    let ep = Endpoint {
+        addr: addr.to_string(),
+        token: None,
+        trust: Trust::Pinned(server_fp.clone()),
+    };
+    let (status, text, _) = crate::server::http_fp(
+        "POST",
+        &ep,
+        "/api/pair/finish",
+        Some(&serde_json::to_string(&finish)?),
+        timeout,
+    )?;
     match status {
         200 => {
-            let r: PairResponse = serde_json::from_str(&text).context("unexpected pairing answer")?;
-            let peer = upsert(cfg, Peer { id: r.id, name: r.name, slug: String::new(), token: r.token, grant, addr: addr.to_string(), fp: server_fp, ..Default::default() });
+            let r: PairResponse =
+                serde_json::from_str(&text).context("unexpected pairing answer")?;
+            let peer = upsert(
+                cfg,
+                Peer {
+                    id: r.id,
+                    name: r.name,
+                    slug: String::new(),
+                    token: r.token,
+                    grant,
+                    addr: addr.to_string(),
+                    fp: server_fp,
+                    ..Default::default()
+                },
+            );
             cfg.save()?;
             write_gitconfig(cfg)?;
             Ok(Attempt::Paired(Box::new(peer)))
@@ -326,7 +426,9 @@ pub fn join(code: &str, host: Option<&str>) -> Result<Peer> {
     let my_id = cfg.ensure_device_id()?;
     let my_fp = crate::tls::identity()?.fp.clone();
     let candidates: Vec<String> = match host {
-        Some(h) => vec![util::host_port(&util::server_base_url(h)).unwrap_or_else(|| h.to_string())],
+        Some(h) => {
+            vec![util::host_port(&util::server_base_url(h)).unwrap_or_else(|| h.to_string())]
+        }
         None => {
             let own_port = cfg.server.port;
             crate::discovery::discover(Duration::from_millis(2500))?
@@ -337,7 +439,9 @@ pub fn join(code: &str, host: Option<&str>) -> Result<Peer> {
         }
     };
     if candidates.is_empty() {
-        bail!("no other devcmd device found in the network – is devcmd running there? (else: devcmd pair <code> --host <ip>)");
+        bail!(
+            "no other devcmd device found in the network – is devcmd running there? (else: devcmd pair <code> --host <ip>)"
+        );
     }
     let (mut wrong, mut old, mut errors) = (false, false, Vec::new());
     for addr in &candidates {
@@ -350,7 +454,9 @@ pub fn join(code: &str, host: Option<&str>) -> Result<Peer> {
         }
     }
     if wrong {
-        bail!("wrong code – check the code shown on the other device (after 5 wrong codes it has to show a new one)");
+        bail!(
+            "wrong code – check the code shown on the other device (after 5 wrong codes it has to show a new one)"
+        );
     }
     if let Some(e) = errors.first() {
         bail!("pairing failed – {e}");
@@ -358,7 +464,9 @@ pub fn join(code: &str, host: Option<&str>) -> Result<Peer> {
     if old {
         bail!("the other device runs an older devcmd without encryption – update it there first");
     }
-    bail!("no device is waiting for pairing – run `devcmd pair` on the other device first (codes expire after 5 minutes)")
+    bail!(
+        "no device is waiting for pairing – run `devcmd pair` on the other device first (codes expire after 5 minutes)"
+    )
 }
 
 /// Adds or updates a peer (matched by id) and returns the stored entry.
@@ -392,8 +500,17 @@ fn upsert(cfg: &mut Config, mut peer: Peer) -> Peer {
 /// Removes a peer here and asks it to forget us as well.
 pub fn unpair(spec: &str) -> Result<Peer> {
     let mut cfg = Config::load()?;
-    let peer = cfg.peer(spec).cloned().ok_or_else(|| anyhow!("no paired device '{spec}' – see `devcmd devices`"))?;
-    let _ = crate::server::http("POST", &endpoint(&cfg, Some(&peer)), "/api/unpair", Some("{}"), Duration::from_secs(3));
+    let peer = cfg
+        .peer(spec)
+        .cloned()
+        .ok_or_else(|| anyhow!("no paired device '{spec}' – see `devcmd devices`"))?;
+    let _ = crate::server::http(
+        "POST",
+        &endpoint(&cfg, Some(&peer)),
+        "/api/unpair",
+        Some("{}"),
+        Duration::from_secs(3),
+    );
     cfg.peers.retain(|p| p.id != peer.id);
     cfg.save()?;
     write_gitconfig(&cfg)?;
@@ -402,7 +519,9 @@ pub fn unpair(spec: &str) -> Result<Peer> {
 
 /// Server side of `POST /api/unpair`: the peer authenticated with `grant` leaves.
 pub fn handle_unpair(grant: &str) -> u16 {
-    let Ok(mut cfg) = Config::load() else { return 500 };
+    let Ok(mut cfg) = Config::load() else {
+        return 500;
+    };
     let before = cfg.peers.len();
     cfg.peers.retain(|p| !util::secure_eq(&p.grant, grant));
     if cfg.peers.len() == before {
@@ -421,7 +540,15 @@ pub fn grants() -> Vec<String> {
     let mtime = fs::metadata(Config::path()).and_then(|m| m.modified()).ok();
     let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if c.0 != mtime || mtime.is_none() {
-        c.1 = Config::load().map(|cfg| cfg.peers.into_iter().map(|p| p.grant).filter(|g| !g.is_empty()).collect()).unwrap_or_default();
+        c.1 = Config::load()
+            .map(|cfg| {
+                cfg.peers
+                    .into_iter()
+                    .map(|p| p.grant)
+                    .filter(|g| !g.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
         c.0 = mtime;
     }
     c.1.clone()
@@ -466,13 +593,26 @@ pub fn refresh(cfg: &mut Config) -> Vec<Discovered> {
 /// Addresses to try for a peer: the last known one, then those set with
 /// `devcmd address`, then the other addresses it reported.
 pub fn candidates(p: &Peer) -> Vec<String> {
-    let port = p.addr.rsplit_once(':').and_then(|(_, port)| port.parse::<u16>().ok()).unwrap_or(crate::config::DEFAULT_PORT);
+    let port = p
+        .addr
+        .rsplit_once(':')
+        .and_then(|(_, port)| port.parse::<u16>().ok())
+        .unwrap_or(crate::config::DEFAULT_PORT);
     let with_port = |a: &str| -> String {
-        let has_port = a.rsplit_once(':').is_some_and(|(h, port)| !h.is_empty() && !h.ends_with(':') && port.parse::<u16>().is_ok());
-        if has_port { a.to_string() } else { format!("{a}:{port}") }
+        let has_port = a.rsplit_once(':').is_some_and(|(h, port)| {
+            !h.is_empty() && !h.ends_with(':') && port.parse::<u16>().is_ok()
+        });
+        if has_port {
+            a.to_string()
+        } else {
+            format!("{a}:{port}")
+        }
     };
     let mut out: Vec<String> = Vec::new();
-    for a in std::iter::once(p.addr.as_str()).chain(p.extra.iter().map(String::as_str)).chain(p.seen.iter().map(String::as_str)) {
+    for a in std::iter::once(p.addr.as_str())
+        .chain(p.extra.iter().map(String::as_str))
+        .chain(p.seen.iter().map(String::as_str))
+    {
         if a.is_empty() {
             continue;
         }
@@ -485,7 +625,12 @@ pub fn candidates(p: &Peer) -> Vec<String> {
 }
 
 /// `/api/info` of a peer at a given address (its certificate stays pinned).
-pub fn info_at(cfg: &Config, p: &Peer, addr: &str, timeout: Duration) -> Result<crate::server::ServerInfo> {
+pub fn info_at(
+    cfg: &Config,
+    p: &Peer,
+    addr: &str,
+    timeout: Duration,
+) -> Result<crate::server::ServerInfo> {
     let mut ep = endpoint(cfg, Some(p));
     ep.addr = addr.to_string();
     let (status, body) = crate::server::http("GET", &ep, "/api/info", None, timeout)?;
@@ -502,7 +647,9 @@ pub fn info_at(cfg: &Config, p: &Peer, addr: &str, timeout: Duration) -> Result<
 /// Remembers what a peer reported about its network (MAC, other addresses).
 pub fn learn(cfg: &mut Config, id: &str, info: &crate::server::ServerInfo) -> bool {
     let Some(net) = &info.net else { return false };
-    let Some(p) = cfg.peers.iter_mut().find(|p| p.id == id) else { return false };
+    let Some(p) = cfg.peers.iter_mut().find(|p| p.id == id) else {
+        return false;
+    };
     let mut changed = false;
     if let Some(mac) = &net.mac
         && &p.mac != mac
@@ -524,9 +671,14 @@ pub fn locate(cfg: &mut Config, id: &str, timeout: Duration) -> Option<crate::se
     let cands = candidates(&p);
     let found = std::thread::scope(|s| {
         let cfg = &*cfg;
-        let handles: Vec<_> = cands.iter().map(|a| (a.clone(), s.spawn(|| info_at(cfg, &p, a, timeout)))).collect();
+        let handles: Vec<_> = cands
+            .iter()
+            .map(|a| (a.clone(), s.spawn(|| info_at(cfg, &p, a, timeout))))
+            .collect();
         // In order of preference: the first candidate that answered.
-        handles.into_iter().find_map(|(a, h)| h.join().ok().and_then(|r| r.ok()).map(|i| (a, i)))
+        handles
+            .into_iter()
+            .find_map(|(a, h)| h.join().ok().and_then(|r| r.ok()).map(|i| (a, i)))
     });
     let (addr, info) = found?;
     let peer = cfg.peers.iter_mut().find(|p| p.id == id)?;
@@ -539,7 +691,11 @@ pub fn locate(cfg: &mut Config, id: &str, timeout: Duration) -> Option<crate::se
 /// the config) and copies what it learned about the peer – address, MAC, other
 /// addresses – back. Returns the ids for which `f` returned true. A slow or
 /// unreachable device costs one timeout instead of one per device.
-pub fn each_peer(cfg: &mut Config, ids: &[String], f: impl Fn(&mut Config, &str) -> bool + Sync) -> Vec<String> {
+pub fn each_peer(
+    cfg: &mut Config,
+    ids: &[String],
+    f: impl Fn(&mut Config, &str) -> bool + Sync,
+) -> Vec<String> {
     let results: Vec<(String, bool, Option<Peer>)> = std::thread::scope(|s| {
         let (cfg, f) = (&*cfg, &f);
         let handles: Vec<_> = ids
@@ -572,8 +728,15 @@ pub fn each_peer(cfg: &mut Config, ids: &[String], f: impl Fn(&mut Config, &str)
 /// network, without mDNS). Saves the config if anything changed.
 pub fn probe_all(cfg: &mut Config, skip: &[String]) {
     let before = serde_json::to_string(&cfg.peers).unwrap_or_default();
-    let ids: Vec<String> = cfg.peers.iter().map(|p| p.id.clone()).filter(|id| !skip.contains(id)).collect();
-    each_peer(cfg, &ids, |cfg, id| locate(cfg, id, Duration::from_secs(3)).is_some());
+    let ids: Vec<String> = cfg
+        .peers
+        .iter()
+        .map(|p| p.id.clone())
+        .filter(|id| !skip.contains(id))
+        .collect();
+    each_peer(cfg, &ids, |cfg, id| {
+        locate(cfg, id, Duration::from_secs(3)).is_some()
+    });
     if serde_json::to_string(&cfg.peers).unwrap_or_default() != before {
         let _ = cfg.save();
         let _ = write_gitconfig(cfg);
@@ -605,7 +768,9 @@ pub fn wait_online(cfg: &mut Config, id: &str, max: Duration) -> bool {
 /// Wakes a sleeping peer with a known MAC address and waits for it (builds,
 /// shell, … on a device that is not reachable). False if it cannot be woken.
 pub fn wake(cfg: &mut Config, id: &str) -> bool {
-    let Some(p) = cfg.peers.iter().find(|p| p.id == id).cloned() else { return false };
+    let Some(p) = cfg.peers.iter().find(|p| p.id == id).cloned() else {
+        return false;
+    };
     if p.mac.is_empty() {
         return false;
     }
@@ -635,13 +800,23 @@ fn proxy_base(cfg: &Config, slug: &str) -> String {
 /// route of each paired device and supplies the token. Included by every
 /// linked repository.
 pub fn write_gitconfig(cfg: &Config) -> Result<()> {
-    let exe = std::env::current_exe()?.to_string_lossy().replace('\'', "'\\''");
+    let exe = std::env::current_exe()?
+        .to_string_lossy()
+        .replace('\'', "'\\''");
     let mut text = String::from("# Generated by devcmd – links to paired devices. Do not edit.\n");
     for p in &cfg.peers {
-        text.push_str(&format!("[url \"{}\"]\n\tinsteadOf = {SCHEME}{}/\n", proxy_base(cfg, &p.slug), p.slug));
+        text.push_str(&format!(
+            "[url \"{}\"]\n\tinsteadOf = {SCHEME}{}/\n",
+            proxy_base(cfg, &p.slug),
+            p.slug
+        ));
     }
     if !cfg.peers.is_empty() {
-        text.push_str(&format!("[credential \"{}\"]\n\thelper =\n\thelper = {}\n\tusername = devcmd\n", cfg.self_url(), quote(&format!("!'{exe}' credential"))));
+        text.push_str(&format!(
+            "[credential \"{}\"]\n\thelper =\n\thelper = {}\n\tusername = devcmd\n",
+            cfg.self_url(),
+            quote(&format!("!'{exe}' credential"))
+        ));
     }
     let path = gitconfig_path();
     if fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()) {
@@ -662,22 +837,33 @@ pub fn remote_url(cfg: &Config, device: Option<&str>, repo: &str) -> Result<Stri
         None => Ok(format!("{}/{repo}", cfg.self_url())),
         Some(d) if is_self(cfg, d) => Ok(format!("{}/{repo}", cfg.self_url())),
         Some(d) => {
-            let p = cfg.peer(d).ok_or_else(|| anyhow!("'{d}' is not paired – run `devcmd pair` on it and enter the code here"))?;
+            let p = cfg.peer(d).ok_or_else(|| {
+                anyhow!("'{d}' is not paired – run `devcmd pair` on it and enter the code here")
+            })?;
             Ok(format!("{SCHEME}{}/{repo}", p.slug))
         }
     }
 }
 
 fn is_self(cfg: &Config, spec: &str) -> bool {
-    spec.eq_ignore_ascii_case(&cfg.device_name()) || util::slug(&cfg.device_name()).eq_ignore_ascii_case(spec) || spec == "self" || spec == "this"
+    spec.eq_ignore_ascii_case(&cfg.device_name())
+        || util::slug(&cfg.device_name()).eq_ignore_ascii_case(spec)
+        || spec == "self"
+        || spec == "this"
 }
 
 /// `devcmd://peer/x.git` → URL git can use: the local proxy route to the
 /// peer (other URLs unchanged). Needs this device's server running.
 pub fn http_url(cfg: &Config, url: &str) -> Result<String> {
-    let Some(rest) = url.strip_prefix(SCHEME) else { return Ok(url.to_string()) };
+    let Some(rest) = url.strip_prefix(SCHEME) else {
+        return Ok(url.to_string());
+    };
     let (slug, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let p = cfg.peers.iter().find(|p| p.slug == slug).ok_or_else(|| anyhow!("unknown device '{slug}'"))?;
+    let p = cfg
+        .peers
+        .iter()
+        .find(|p| p.slug == slug)
+        .ok_or_else(|| anyhow!("unknown device '{slug}'"))?;
     Ok(format!("{}{path}", proxy_base(cfg, &p.slug)))
 }
 
@@ -688,9 +874,16 @@ pub fn endpoint(cfg: &Config, device: Option<&Peer>) -> Endpoint {
             addr: p.addr.clone(),
             token: Some(p.token.clone()),
             // Paired before encryption existed: refused with a hint to pair again.
-            trust: if p.fp.is_empty() { Trust::Plain } else { Trust::Pinned(p.fp.clone()) },
+            trust: if p.fp.is_empty() {
+                Trust::Plain
+            } else {
+                Trust::Pinned(p.fp.clone())
+            },
         },
-        None => Endpoint::plain(format!("127.0.0.1:{}", cfg.server.port), cfg.server.token.clone()),
+        None => Endpoint::plain(
+            format!("127.0.0.1:{}", cfg.server.port),
+            cfg.server.token.clone(),
+        ),
     }
 }
 
@@ -709,7 +902,8 @@ pub fn endpoint_for_url(cfg: &Config, url: &str) -> Option<Endpoint> {
 pub fn link_repo(dir: &Path, url: &str) -> Result<()> {
     if url.starts_with(SCHEME) {
         let inc = gitconfig_path().to_string_lossy().to_string();
-        let present = crate::git::run(dir, &["config", "--get-all", "include.path"]).unwrap_or_default();
+        let present =
+            crate::git::run(dir, &["config", "--get-all", "include.path"]).unwrap_or_default();
         if !present.lines().any(|l| l.trim() == inc) {
             crate::git::run(dir, &["config", "--add", "include.path", &inc])?;
         }
@@ -728,7 +922,11 @@ mod tests {
     fn each_peer_runs_in_parallel() {
         let mut cfg = Config::default();
         for id in ["a", "b", "c"] {
-            cfg.peers.push(Peer { id: id.into(), addr: "old:1".into(), ..Default::default() });
+            cfg.peers.push(Peer {
+                id: id.into(),
+                addr: "old:1".into(),
+                ..Default::default()
+            });
         }
         let ids: Vec<String> = cfg.peers.iter().map(|p| p.id.clone()).collect();
         let t = std::time::Instant::now();
@@ -738,9 +936,19 @@ mod tests {
             p.addr = format!("{id}:2");
             id != "b"
         });
-        assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
+        assert!(
+            t.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            t.elapsed()
+        );
         assert_eq!(hits, ["a", "c"]);
-        assert_eq!(cfg.peers.iter().map(|p| p.addr.as_str()).collect::<Vec<_>>(), ["a:2", "b:2", "c:2"]);
+        assert_eq!(
+            cfg.peers
+                .iter()
+                .map(|p| p.addr.as_str())
+                .collect::<Vec<_>>(),
+            ["a:2", "b:2", "c:2"]
+        );
     }
 
     #[test]
@@ -753,9 +961,30 @@ mod tests {
     #[test]
     fn slugs_are_unique() {
         let mut cfg = Config::default();
-        let a = upsert(&mut cfg, Peer { id: "a".into(), name: "Laptop".into(), ..Default::default() });
-        let b = upsert(&mut cfg, Peer { id: "b".into(), name: "laptop".into(), ..Default::default() });
-        let a2 = upsert(&mut cfg, Peer { id: "a".into(), name: "Laptop neu".into(), ..Default::default() });
+        let a = upsert(
+            &mut cfg,
+            Peer {
+                id: "a".into(),
+                name: "Laptop".into(),
+                ..Default::default()
+            },
+        );
+        let b = upsert(
+            &mut cfg,
+            Peer {
+                id: "b".into(),
+                name: "laptop".into(),
+                ..Default::default()
+            },
+        );
+        let a2 = upsert(
+            &mut cfg,
+            Peer {
+                id: "a".into(),
+                name: "Laptop neu".into(),
+                ..Default::default()
+            },
+        );
         assert_eq!(a.slug, "laptop");
         assert_eq!(b.slug, "laptop-2");
         assert_eq!(a2.slug, "laptop");

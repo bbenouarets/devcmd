@@ -11,14 +11,20 @@ use crate::config::{Config, ShareKind};
 use crate::tui::devtabs;
 
 fn peer_name(cfg: &Config, id: &str) -> String {
-    cfg.peers.iter().find(|p| p.id == id).map(|p| p.name.clone()).unwrap_or_else(|| id.to_string())
+    cfg.peers
+        .iter()
+        .find(|p| p.id == id)
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| id.to_string())
 }
 
 /// Configuration and local state: this device, paired devices, shares, vaults,
 /// mirrors, schedules, revoked devices.
 fn state() -> Result<Value> {
     let cfg = Config::load()?;
-    let fp = crate::tls::identity().map(|i| i.fp.clone()).unwrap_or_default();
+    let fp = crate::tls::identity()
+        .map(|i| i.fp.clone())
+        .unwrap_or_default();
     let info = crate::build::local_info(cfg.build.accept);
     let shares: Vec<Value> = ShareKind::ALL
         .iter()
@@ -34,7 +40,8 @@ fn state() -> Result<Value> {
             })
         })
         .collect();
-    let sched_state: std::collections::BTreeMap<String, crate::schedule::RunState> = crate::schedule::load_state();
+    let sched_state: std::collections::BTreeMap<String, crate::schedule::RunState> =
+        crate::schedule::load_state();
     Ok(json!({
         "device": {
             "name": cfg.device_name(),
@@ -94,7 +101,9 @@ fn state() -> Result<Value> {
 fn overview() -> Value {
     let cfg = Config::load().unwrap_or_default();
     let all = crate::dashboard::collect();
-    let slugs: Vec<Option<String>> = std::iter::once(None).chain(cfg.peers.iter().map(|p| Some(p.slug.clone()))).collect();
+    let slugs: Vec<Option<String>> = std::iter::once(None)
+        .chain(cfg.peers.iter().map(|p| Some(p.slug.clone())))
+        .collect();
     Value::Array(
         all.into_iter()
             .zip(slugs)
@@ -138,7 +147,9 @@ fn ports() -> Value {
 fn log_sources(device: Option<&str>) -> Value {
     let cfg = Config::load().unwrap_or_default();
     match devtabs::log_sources(&cfg, device.filter(|d| *d != "local")) {
-        Ok(list) => json!({"sources": list.iter().map(|(label, id)| json!({"label": label, "id": id})).collect::<Vec<_>>()}),
+        Ok(list) => {
+            json!({"sources": list.iter().map(|(label, id)| json!({"label": label, "id": id})).collect::<Vec<_>>()})
+        }
         Err(e) => json!({"sources": [], "error": e}),
     }
 }
@@ -148,7 +159,10 @@ fn repos(device: Option<&str>) -> Result<Value> {
     let list = match device.filter(|d| *d != "local") {
         None => crate::server::list_repos(&cfg.repo_root()),
         Some(d) => {
-            let p = cfg.peer(d).cloned().ok_or_else(|| anyhow::anyhow!("'{d}' is not paired"))?;
+            let p = cfg
+                .peer(d)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("'{d}' is not paired"))?;
             crate::peers::refresh(&mut cfg);
             let p = cfg.peer(&p.id).cloned().unwrap_or(p);
             crate::server::fetch_info(&crate::peers::endpoint(&cfg, Some(&p)))?.repos
@@ -177,11 +191,36 @@ fn clean(path: Option<PathBuf>, caches: bool) -> Value {
 
 /// Project info for a folder: language, git branch, whether it can build.
 fn project(path: PathBuf) -> Value {
-    let lang = path.ancestors().find_map(crate::build::Lang::detect).map(|l| l.label().to_string());
-    let branch = std::process::Command::new("git").args(["-C"]).arg(&path).args(["rev-parse", "--abbrev-ref", "HEAD"]).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-    let root = std::process::Command::new("git").args(["-C"]).arg(&path).args(["rev-parse", "--show-toplevel"]).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-    let devcontainer = path.join(".devcontainer/devcontainer.json").exists() || path.join(".devcontainer.json").exists();
-    let compose = ["compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"].iter().any(|f| path.join(f).exists());
+    let lang = path
+        .ancestors()
+        .find_map(crate::build::Lang::detect)
+        .map(|l| l.label().to_string());
+    let branch = std::process::Command::new("git")
+        .args(["-C"])
+        .arg(&path)
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    let root = std::process::Command::new("git")
+        .args(["-C"])
+        .arg(&path)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    let devcontainer = path.join(".devcontainer/devcontainer.json").exists()
+        || path.join(".devcontainer.json").exists();
+    let compose = [
+        "compose.yaml",
+        "compose.yml",
+        "docker-compose.yml",
+        "docker-compose.yaml",
+    ]
+    .iter()
+    .any(|f| path.join(f).exists());
     json!({"path": path, "lang": lang, "branch": branch, "gitRoot": root, "devcontainer": devcontainer, "compose": compose})
 }
 
@@ -203,7 +242,9 @@ pub fn run(query: &str, arg: Option<String>, caches: bool) -> Result<()> {
             Some("deep") => serde_json::to_value(crate::space::scan(true))?,
             other => serde_json::to_value(crate::space::fetch(other, false)?)?,
         },
-        q => bail!("unknown query '{q}': state, overview, containers, ports, log-sources [device], repos [device], clean [path], project [path], update, top [device], space [deep|device], audit"),
+        q => bail!(
+            "unknown query '{q}': state, overview, containers, ports, log-sources [device], repos [device], clean [path], project [path], update, top [device], space [deep|device], audit"
+        ),
     };
     println!("{}", serde_json::to_string(&v)?);
     Ok(())

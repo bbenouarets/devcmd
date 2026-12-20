@@ -29,16 +29,76 @@ struct ProjectAction {
 }
 
 const ACTIONS: &[ProjectAction] = &[
-    ProjectAction { id: "hooks-status", label: "Hooks: status", detail: "pre-push hook and its last result", args: &["hooks", "status"], device: DeviceArg::None },
-    ProjectAction { id: "hooks-install", label: "Hooks: install", detail: "run the tests on another device before every push", args: &["hooks", "install"], device: DeviceArg::Optional("--on", "auto: the least busy device") },
-    ProjectAction { id: "hooks-uninstall", label: "Hooks: remove", detail: "remove devcmd's part of the pre-push hook", args: &["hooks", "uninstall"], device: DeviceArg::None },
-    ProjectAction { id: "env-status", label: "Env: status", detail: "which .env files are synced, with whom and when", args: &["env", "status"], device: DeviceArg::None },
-    ProjectAction { id: "env-sync", label: "Env: keep in sync", detail: "sync the .env files with the same project there (encrypted)", args: &["env", "sync", "on"], device: DeviceArg::Optional("--with", "all paired devices") },
-    ProjectAction { id: "env-push", label: "Env: send once", detail: "send the .env files to a device (its versions are kept)", args: &["env", "push"], device: DeviceArg::Required("--to") },
-    ProjectAction { id: "env-pull", label: "Env: fetch once", detail: "fetch the .env files from a device (yours are kept)", args: &["env", "pull"], device: DeviceArg::Required("--from") },
-    ProjectAction { id: "stash-to", label: "Stash: park on device", detail: "uncommitted changes as a stash entry there", args: &["stash"], device: DeviceArg::Required("--to") },
-    ProjectAction { id: "stash-from", label: "Stash: fetch from device", detail: "the newest changes parked there", args: &["stash"], device: DeviceArg::Required("--from") },
-    ProjectAction { id: "cache-status", label: "Cache: status", detail: "shared build cache: host, hits, size", args: &["cache", "status"], device: DeviceArg::None },
+    ProjectAction {
+        id: "hooks-status",
+        label: "Hooks: status",
+        detail: "pre-push hook and its last result",
+        args: &["hooks", "status"],
+        device: DeviceArg::None,
+    },
+    ProjectAction {
+        id: "hooks-install",
+        label: "Hooks: install",
+        detail: "run the tests on another device before every push",
+        args: &["hooks", "install"],
+        device: DeviceArg::Optional("--on", "auto: the least busy device"),
+    },
+    ProjectAction {
+        id: "hooks-uninstall",
+        label: "Hooks: remove",
+        detail: "remove devcmd's part of the pre-push hook",
+        args: &["hooks", "uninstall"],
+        device: DeviceArg::None,
+    },
+    ProjectAction {
+        id: "env-status",
+        label: "Env: status",
+        detail: "which .env files are synced, with whom and when",
+        args: &["env", "status"],
+        device: DeviceArg::None,
+    },
+    ProjectAction {
+        id: "env-sync",
+        label: "Env: keep in sync",
+        detail: "sync the .env files with the same project there (encrypted)",
+        args: &["env", "sync", "on"],
+        device: DeviceArg::Optional("--with", "all paired devices"),
+    },
+    ProjectAction {
+        id: "env-push",
+        label: "Env: send once",
+        detail: "send the .env files to a device (its versions are kept)",
+        args: &["env", "push"],
+        device: DeviceArg::Required("--to"),
+    },
+    ProjectAction {
+        id: "env-pull",
+        label: "Env: fetch once",
+        detail: "fetch the .env files from a device (yours are kept)",
+        args: &["env", "pull"],
+        device: DeviceArg::Required("--from"),
+    },
+    ProjectAction {
+        id: "stash-to",
+        label: "Stash: park on device",
+        detail: "uncommitted changes as a stash entry there",
+        args: &["stash"],
+        device: DeviceArg::Required("--to"),
+    },
+    ProjectAction {
+        id: "stash-from",
+        label: "Stash: fetch from device",
+        detail: "the newest changes parked there",
+        args: &["stash"],
+        device: DeviceArg::Required("--from"),
+    },
+    ProjectAction {
+        id: "cache-status",
+        label: "Cache: status",
+        detail: "shared build cache: host, hits, size",
+        args: &["cache", "status"],
+        device: DeviceArg::None,
+    },
 ];
 
 fn action(id: &str) -> Option<&'static ProjectAction> {
@@ -49,7 +109,9 @@ fn action(id: &str) -> Option<&'static ProjectAction> {
 fn action_args(a: &ProjectAction, device: &str) -> Vec<String> {
     let mut args: Vec<String> = a.args.iter().map(|s| s.to_string()).collect();
     match a.device {
-        DeviceArg::Required(flag) | DeviceArg::Optional(flag, _) if !device.is_empty() => args.extend([flag.to_string(), device.to_string()]),
+        DeviceArg::Required(flag) | DeviceArg::Optional(flag, _) if !device.is_empty() => {
+            args.extend([flag.to_string(), device.to_string()])
+        }
         _ => {}
     }
     args
@@ -58,9 +120,17 @@ fn action_args(a: &ProjectAction, device: &str) -> Vec<String> {
 impl App {
     /// The project actions menu.
     pub(super) fn open_project_actions(&mut self) {
-        let items = ACTIONS.iter().map(|a| PickItem::new(a.label, a.detail, a.id)).collect();
+        let items = ACTIONS
+            .iter()
+            .map(|a| PickItem::new(a.label, a.detail, a.id))
+            .collect();
         let title = format!("{} – project actions", self.repo_name);
-        self.modal = Some(Modal::Pick { title, items, selected: 0, action: PickAction::Extra(ExtraPick::Project) });
+        self.modal = Some(Modal::Pick {
+            title,
+            items,
+            selected: 0,
+            action: PickAction::Extra(ExtraPick::Project),
+        });
     }
 
     pub(super) fn project_action_chosen(&mut self, id: &str) {
@@ -72,31 +142,69 @@ impl App {
             DeviceArg::Required(_) => {}
         }
         for p in &self.cfg.peers {
-            items.push(PickItem::new(p.name.clone(), if p.addr.is_empty() { "offline?" } else { "" }, p.slug.clone()));
+            items.push(PickItem::new(
+                p.name.clone(),
+                if p.addr.is_empty() { "offline?" } else { "" },
+                p.slug.clone(),
+            ));
         }
         if items.is_empty() {
             return self.toast(Level::Info, "Pair a device first (Devices tab, p)");
         }
-        self.modal = Some(Modal::Pick { title: format!("{} – on …", a.label), items, selected: 0, action: PickAction::Extra(ExtraPick::ProjectDevice { action: id.to_string() }) });
+        self.modal = Some(Modal::Pick {
+            title: format!("{} – on …", a.label),
+            items,
+            selected: 0,
+            action: PickAction::Extra(ExtraPick::ProjectDevice {
+                action: id.to_string(),
+            }),
+        });
     }
 
     pub(super) fn start_project_action(&mut self, id: &str, device: &str) {
         let Some(a) = action(id) else { return };
-        let on = if device.is_empty() { String::new() } else { format!(" · {}", self.cfg.peer(device).map(|p| p.name.clone()).unwrap_or_else(|| device.to_string())) };
-        self.add_proc(ProcKind::Task, format!("{}{on}", a.label), &action_args(a, device));
+        let on = if device.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " · {}",
+                self.cfg
+                    .peer(device)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| device.to_string())
+            )
+        };
+        self.add_proc(
+            ProcKind::Task,
+            format!("{}{on}", a.label),
+            &action_args(a, device),
+        );
     }
 
     /// Device picker for `devcmd dev`.
     pub(super) fn pick_dev_device(&mut self) {
-        let mut items = vec![PickItem::new("default", ".devcmd.toml device, or the only build device", "")];
+        let mut items = vec![PickItem::new(
+            "default",
+            ".devcmd.toml device, or the only build device",
+            "",
+        )];
         items.push(PickItem::new("auto", "the least busy device", "auto"));
         for p in &self.cfg.peers {
-            items.push(PickItem::new(p.name.clone(), if p.addr.is_empty() { "offline?" } else { "" }, p.slug.clone()));
+            items.push(PickItem::new(
+                p.name.clone(),
+                if p.addr.is_empty() { "offline?" } else { "" },
+                p.slug.clone(),
+            ));
         }
         if self.cfg.peers.is_empty() {
             return self.toast(Level::Info, "Pair a device first (Devices tab, p)");
         }
-        self.modal = Some(Modal::Pick { title: format!("dev server of {} on …", self.repo_name), items, selected: 0, action: PickAction::Extra(ExtraPick::Dev) });
+        self.modal = Some(Modal::Pick {
+            title: format!("dev server of {} on …", self.repo_name),
+            items,
+            selected: 0,
+            action: PickAction::Extra(ExtraPick::Dev),
+        });
     }
 
     pub(super) fn start_dev(&mut self, device: &str) {
@@ -107,7 +215,11 @@ impl App {
         let on = match device {
             "" => "default".to_string(),
             "auto" => "auto".to_string(),
-            d => self.cfg.peer(d).map(|p| p.name.clone()).unwrap_or_else(|| d.to_string()),
+            d => self
+                .cfg
+                .peer(d)
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| d.to_string()),
         };
         self.add_proc(ProcKind::Dev, format!("{} · {on}", self.repo_name), &args);
     }
@@ -121,8 +233,17 @@ impl App {
         }
         for s in crate::devsession::list() {
             let args = vec!["dev".to_string(), "attach".to_string(), s.id.clone()];
-            let name = s.dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            if let Ok(p) = Proc::start(ProcKind::Dev, format!("{name} · {} · {}", s.device_name, s.id), &s.dir, &args) {
+            let name = s
+                .dir
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if let Ok(p) = Proc::start(
+                ProcKind::Dev,
+                format!("{name} · {} · {}", s.device_name, s.id),
+                &s.dir,
+                &args,
+            ) {
                 self.procs.push(p);
             }
         }
@@ -131,7 +252,9 @@ impl App {
 
     /// Opens the first forwarded URL of the selected dev server.
     pub(super) fn open_dev_url(&mut self) {
-        let Some(p) = self.procs.get(self.proc_pane.selected()) else { return };
+        let Some(p) = self.procs.get(self.proc_pane.selected()) else {
+            return;
+        };
         let urls = dev_state(&p.lines).urls;
         match urls.first() {
             Some(u) => {
@@ -158,7 +281,9 @@ pub fn parse_dev(lines: &[String]) -> DevState {
     let mut s = DevState::default();
     for l in lines {
         let t = l.trim();
-        if let Some(rest) = t.strip_prefix("● ").and_then(|r| r.split_whitespace().next())
+        if let Some(rest) = t
+            .strip_prefix("● ")
+            .and_then(|r| r.split_whitespace().next())
             && rest.starts_with("http://localhost:")
             && !s.urls.iter().any(|u| u == rest)
         {
@@ -180,10 +305,17 @@ pub fn dev_header(lines: &Arc<Mutex<Vec<String>>>) -> Vec<Line<'static>> {
     let s = dev_state(lines);
     let mut out = Vec::new();
     if s.urls.is_empty() {
-        out.push(Line::styled("waiting for the dev server to open a port …", theme::subtle()));
+        out.push(Line::styled(
+            "waiting for the dev server to open a port …",
+            theme::subtle(),
+        ));
     }
     for u in &s.urls {
-        out.push(Line::from(vec![Span::styled("● ", theme::bold(theme::GREEN)), Span::styled(u.clone(), theme::bold(theme::ACCENT)), Span::styled("  o opens it", theme::subtle())]));
+        out.push(Line::from(vec![
+            Span::styled("● ", theme::bold(theme::GREEN)),
+            Span::styled(u.clone(), theme::bold(theme::ACCENT)),
+            Span::styled("  o opens it", theme::subtle()),
+        ]));
     }
     let reload = match &s.last_reload {
         Some(r) => format!("{} change(s) synced · last: {r}", s.reloads),

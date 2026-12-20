@@ -49,7 +49,10 @@ static SIZE: Mutex<Option<u64>> = Mutex::new(None);
 static HOST_DOWN: Mutex<Option<Instant>> = Mutex::new(None);
 
 pub fn dir() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("devcmd").join("cache")
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("devcmd")
+        .join("cache")
 }
 
 // ------------------------------------------------------------ store
@@ -59,15 +62,30 @@ pub fn dir() -> PathBuf {
 pub fn parse_path(rest: &str) -> Option<(String, Vec<String>)> {
     let mut parts = rest.split('/');
     let ns = parts.next()?;
-    if ns.is_empty() || ns.len() > 32 || !ns.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') {
+    if ns.is_empty()
+        || ns.len() > 32
+        || !ns
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    {
         return None;
     }
-    let key: Vec<String> = parts.filter(|s| !s.is_empty()).map(str::to_string).collect();
+    let key: Vec<String> = parts
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
     if key.is_empty() || key.len() > 8 {
         return None;
     }
     for seg in &key {
-        if seg == "." || seg == ".." || seg.len() > 200 || seg.starts_with(".tmp-") || !seg.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) {
+        if seg == "."
+            || seg == ".."
+            || seg.len() > 200
+            || seg.starts_with(".tmp-")
+            || !seg
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        {
             return None;
         }
     }
@@ -92,7 +110,11 @@ fn objects(root: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
             if m.is_dir() {
                 stack.push(e.path());
             } else if m.is_file() {
-                out.push((e.path(), m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)));
+                out.push((
+                    e.path(),
+                    m.len(),
+                    m.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                ));
             }
         }
     }
@@ -136,7 +158,14 @@ fn max_bytes(cfg: &Config) -> u64 {
 }
 
 /// Stores `body` (of length `len`) atomically under `ns/key`.
-fn put_local(root: &Path, ns: &str, key: &[String], body: &mut dyn Read, len: u64, max: u64) -> io::Result<()> {
+fn put_local(
+    root: &Path,
+    ns: &str,
+    key: &[String],
+    body: &mut dyn Read,
+    len: u64,
+    max: u64,
+) -> io::Result<()> {
     let path = object_path(root, ns, key);
     let dir = path.parent().unwrap_or(root);
     fs::create_dir_all(dir)?;
@@ -145,7 +174,10 @@ fn put_local(root: &Path, ns: &str, key: &[String], body: &mut dyn Read, len: u6
         let mut f = File::create(&tmp)?;
         let n = io::copy(&mut body.take(len), &mut f)?;
         if n != len {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "body shorter than announced"));
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "body shorter than announced",
+            ));
         }
         f.sync_all().ok();
         fs::rename(&tmp, &path)
@@ -175,7 +207,8 @@ fn header(name: &str, value: &str) -> Header {
 }
 
 fn reply(req: Request, code: u16, text: &str) -> Result<()> {
-    req.respond(Response::from_string(text).with_status_code(code)).map_err(Into::into)
+    req.respond(Response::from_string(text).with_status_code(code))
+        .map_err(Into::into)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -193,14 +226,33 @@ pub struct Stats {
 fn stats(cfg: &Config) -> Stats {
     let list = objects(&dir());
     let size = list.iter().map(|(_, s, _)| s).sum();
-    Stats { host: cfg.cache.host, size, max: max_bytes(cfg), objects: list.len() as u64, hits: HITS.load(Ordering::Relaxed), misses: MISSES.load(Ordering::Relaxed), writes: WRITES.load(Ordering::Relaxed) }
+    Stats {
+        host: cfg.cache.host,
+        size,
+        max: max_bytes(cfg),
+        objects: list.len() as u64,
+        hits: HITS.load(Ordering::Relaxed),
+        misses: MISSES.load(Ordering::Relaxed),
+        writes: WRITES.load(Ordering::Relaxed),
+    }
 }
 
 /// Who may use `/cache/`: tools on this machine with the cache token or the own
 /// token (`local`), and paired devices when this device hosts the cache.
-fn caller(cfg: &Config, own_token: Option<&str>, password: Option<&str>, from_here: bool) -> Option<String> {
+fn caller(
+    cfg: &Config,
+    own_token: Option<&str>,
+    password: Option<&str>,
+    from_here: bool,
+) -> Option<String> {
     let pass = password?;
-    if from_here && cfg.cache.token.as_deref().is_some_and(|t| !t.is_empty() && util::secure_eq(t, pass)) {
+    if from_here
+        && cfg
+            .cache
+            .token
+            .as_deref()
+            .is_some_and(|t| !t.is_empty() && util::secure_eq(t, pass))
+    {
         return Some("local".into());
     }
     match crate::build::requester(own_token, Some(pass))? {
@@ -210,42 +262,80 @@ fn caller(cfg: &Config, own_token: Option<&str>, password: Option<&str>, from_he
 }
 
 fn basic_password(req: &Request) -> Option<String> {
-    let auth = req.headers().iter().find(|h| h.field.equiv("Authorization")).map(|h| h.value.as_str())?;
-    let b64 = auth.strip_prefix("Basic ").or_else(|| auth.strip_prefix("basic "))?;
-    let raw = base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()?;
+    let auth = req
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Authorization"))
+        .map(|h| h.value.as_str())?;
+    let b64 = auth
+        .strip_prefix("Basic ")
+        .or_else(|| auth.strip_prefix("basic "))?;
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .ok()?;
     let raw = String::from_utf8_lossy(&raw);
-    Some(raw.split_once(':').map(|(_, p)| p.to_string()).unwrap_or_else(|| raw.to_string()))
+    Some(
+        raw.split_once(':')
+            .map(|(_, p)| p.to_string())
+            .unwrap_or_else(|| raw.to_string()),
+    )
 }
 
 /// Entry point for `/cache/...` (before the server's own authentication: the
 /// cache token is not a server token).
-pub fn serve(req: Request, path: &str, own_token: Option<&str>, from_here: bool, log: &dyn Fn(String)) -> Result<()> {
+pub fn serve(
+    req: Request,
+    path: &str,
+    own_token: Option<&str>,
+    from_here: bool,
+    log: &dyn Fn(String),
+) -> Result<()> {
     let cfg = Config::load().unwrap_or_default();
     let Some(who) = caller(&cfg, own_token, basic_password(&req).as_deref(), from_here) else {
-        let resp = Response::from_string("authentication required\n").with_status_code(401).with_header(header("WWW-Authenticate", "Basic realm=\"devcmd cache\""));
+        let resp = Response::from_string("authentication required\n")
+            .with_status_code(401)
+            .with_header(header("WWW-Authenticate", "Basic realm=\"devcmd cache\""));
         return req.respond(resp).map_err(Into::into);
     };
     let rest = path.trim_start_matches("/cache").trim_start_matches('/');
     if who != "local" && !cfg.cache.host {
-        return reply(req, 404, "this device does not host a build cache (devcmd cache host on)\n");
+        return reply(
+            req,
+            404,
+            "this device does not host a build cache (devcmd cache host on)\n",
+        );
     }
     if rest.is_empty() {
         let s = serde_json::to_string(&stats(&cfg))?;
-        return req.respond(Response::from_string(s).with_header(header("Content-Type", "application/json"))).map_err(Into::into);
+        return req
+            .respond(
+                Response::from_string(s).with_header(header("Content-Type", "application/json")),
+            )
+            .map_err(Into::into);
     }
     // WebDAV clients that create folders first (older sccache): folders are implicit.
     match req.method() {
-        Method::NonStandard(m) if m.as_str().eq_ignore_ascii_case("MKCOL") => return reply(req, 201, ""),
+        Method::NonStandard(m) if m.as_str().eq_ignore_ascii_case("MKCOL") => {
+            return reply(req, 201, "");
+        }
         Method::NonStandard(m) if m.as_str().eq_ignore_ascii_case("PROPFIND") => {
             let href = format!("/cache/{rest}");
             let xml = format!(
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>{href}</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>"
             );
-            return req.respond(Response::from_string(xml).with_status_code(207).with_header(header("Content-Type", "application/xml; charset=utf-8"))).map_err(Into::into);
+            return req
+                .respond(
+                    Response::from_string(xml)
+                        .with_status_code(207)
+                        .with_header(header("Content-Type", "application/xml; charset=utf-8")),
+                )
+                .map_err(Into::into);
         }
         _ => {}
     }
-    let Some((ns, key)) = parse_path(rest) else { return reply(req, 400, "invalid cache key\n") };
+    let Some((ns, key)) = parse_path(rest) else {
+        return reply(req, 400, "invalid cache key\n");
+    };
     // Builds on this device: to the host, unless this is the host.
     if who == "local"
         && !cfg.cache.host
@@ -255,8 +345,13 @@ pub fn serve(req: Request, path: &str, own_token: Option<&str>, from_here: bool,
         match forward(&cfg, host, req, rest) {
             Ok(()) => return Ok(()),
             Err((req, e)) => {
-                let name = cfg.peer(host).map(|p| p.name.clone()).unwrap_or_else(|| host.to_string());
-                log(format!("build cache: {name} not reachable ({e:#}) – using the local cache for a while"));
+                let name = cfg
+                    .peer(host)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| host.to_string());
+                log(format!(
+                    "build cache: {name} not reachable ({e:#}) – using the local cache for a while"
+                ));
                 *HOST_DOWN.lock().unwrap() = Some(Instant::now());
                 return local(req, &cfg, &ns, &key);
             }
@@ -266,7 +361,10 @@ pub fn serve(req: Request, path: &str, own_token: Option<&str>, from_here: bool,
 }
 
 fn host_up() -> bool {
-    HOST_DOWN.lock().unwrap().is_none_or(|t| t.elapsed() > Duration::from_secs(60))
+    HOST_DOWN
+        .lock()
+        .unwrap()
+        .is_none_or(|t| t.elapsed() > Duration::from_secs(60))
 }
 
 /// GET/HEAD/PUT/DELETE against the store of this device.
@@ -277,8 +375,18 @@ fn local(mut req: Request, cfg: &Config, ns: &str, key: &[String]) -> Result<()>
             Some((f, len)) => {
                 HITS.fetch_add(1, Ordering::Relaxed);
                 let head = *req.method() == Method::Head;
-                let body: Box<dyn Read + Send> = if head { Box::new(io::empty()) } else { Box::new(f) };
-                let resp = Response::new(200.into(), vec![header("Content-Type", "application/octet-stream")], body, Some(len as usize), None);
+                let body: Box<dyn Read + Send> = if head {
+                    Box::new(io::empty())
+                } else {
+                    Box::new(f)
+                };
+                let resp = Response::new(
+                    200.into(),
+                    vec![header("Content-Type", "application/octet-stream")],
+                    body,
+                    Some(len as usize),
+                    None,
+                );
                 req.respond(resp).map_err(Into::into)
             }
             None => {
@@ -287,7 +395,9 @@ fn local(mut req: Request, cfg: &Config, ns: &str, key: &[String]) -> Result<()>
             }
         },
         Method::Put => {
-            let Some(len) = req.body_length().map(|l| l as u64) else { return reply(req, 411, "length required\n") };
+            let Some(len) = req.body_length().map(|l| l as u64) else {
+                return reply(req, 411, "length required\n");
+            };
             if len > MAX_OBJECT {
                 return reply(req, 413, "object too large\n");
             }
@@ -311,22 +421,42 @@ fn local(mut req: Request, cfg: &Config, ns: &str, key: &[String]) -> Result<()>
 /// was away). On a connection error the request comes back for the local store.
 /// The request comes back when the host cannot be reached.
 #[allow(clippy::result_large_err)]
-fn forward(cfg: &Config, host: &str, mut req: Request, rest: &str) -> std::result::Result<(), (Request, anyhow::Error)> {
-    let Some(peer) = cfg.peer(host).cloned() else { return Err((req, anyhow!("'{host}' is not paired"))) };
+fn forward(
+    cfg: &Config,
+    host: &str,
+    mut req: Request,
+    rest: &str,
+) -> std::result::Result<(), (Request, anyhow::Error)> {
+    let Some(peer) = cfg.peer(host).cloned() else {
+        return Err((req, anyhow!("'{host}' is not paired")));
+    };
     if peer.addr.is_empty() || peer.fp.is_empty() {
         return Err((req, anyhow!("address of {} unknown", peer.name)));
     }
     let ep = crate::peers::endpoint(cfg, Some(&peer));
     let method = req.method().as_str().to_string();
-    let len = if *req.method() == Method::Put { req.body_length().unwrap_or(0) as u64 } else { 0 };
-    let connected = crate::tls::connect(&ep, crate::latency::timeout(&ep.addr, Duration::from_secs(3)));
+    let len = if *req.method() == Method::Put {
+        req.body_length().unwrap_or(0) as u64
+    } else {
+        0
+    };
+    let connected = crate::tls::connect(
+        &ep,
+        crate::latency::timeout(&ep.addr, Duration::from_secs(3)),
+    );
     let (mut conn, _) = match connected {
         Ok(c) => c,
         Err(e) => return Err((req, e)),
     };
-    let mut head = format!("{method} /cache/{rest} HTTP/1.0\r\nHost: {}\r\nUser-Agent: devcmd\r\nContent-Length: {len}\r\n", ep.addr);
+    let mut head = format!(
+        "{method} /cache/{rest} HTTP/1.0\r\nHost: {}\r\nUser-Agent: devcmd\r\nContent-Length: {len}\r\n",
+        ep.addr
+    );
     if let Some(t) = &ep.token {
-        head.push_str(&format!("Authorization: Basic {}\r\n", base64::engine::general_purpose::STANDARD.encode(format!("devcmd:{t}"))));
+        head.push_str(&format!(
+            "Authorization: Basic {}\r\n",
+            base64::engine::general_purpose::STANDARD.encode(format!("devcmd:{t}"))
+        ));
     }
     head.push_str("\r\n");
     let sent = (|| -> io::Result<()> {
@@ -363,14 +493,28 @@ fn forward(cfg: &Config, host: &str, mut req: Request, rest: &str) -> std::resul
         }
     }
     if get {
-        if status == 200 { HITS.fetch_add(1, Ordering::Relaxed) } else { MISSES.fetch_add(1, Ordering::Relaxed) };
+        if status == 200 {
+            HITS.fetch_add(1, Ordering::Relaxed)
+        } else {
+            MISSES.fetch_add(1, Ordering::Relaxed)
+        };
     } else if (200..300).contains(&status) {
         WRITES.fetch_add(1, Ordering::Relaxed);
     }
     let body: Box<dyn Read + Send> = Box::new(io::Cursor::new(rest_bytes).chain(conn));
     let head_req = *req.method() == Method::Head;
-    let body: Box<dyn Read + Send> = if head_req { Box::new(io::empty()) } else { body };
-    let resp = Response::new(status.into(), vec![header("Content-Type", "application/octet-stream")], body, body_len.map(|l| l as usize), None);
+    let body: Box<dyn Read + Send> = if head_req {
+        Box::new(io::empty())
+    } else {
+        body
+    };
+    let resp = Response::new(
+        status.into(),
+        vec![header("Content-Type", "application/octet-stream")],
+        body,
+        body_len.map(|l| l as usize),
+        None,
+    );
     let _ = req.respond(resp);
     Ok(())
 }
@@ -383,10 +527,17 @@ pub(crate) fn read_head(conn: &mut dyn Read) -> Result<(u16, Option<u64>, Vec<u8
         if let Some(i) = find(&buf, b"\r\n\r\n") {
             let head = String::from_utf8_lossy(&buf[..i]).to_string();
             let rest = buf[i + 4..].to_vec();
-            let status = head.split_whitespace().nth(1).and_then(|s| s.parse().ok()).ok_or_else(|| anyhow!("invalid answer"))?;
+            let status = head
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| anyhow!("invalid answer"))?;
             let len = head.lines().find_map(|l| {
                 let (k, v) = l.split_once(':')?;
-                k.trim().eq_ignore_ascii_case("content-length").then(|| v.trim().parse().ok()).flatten()
+                k.trim()
+                    .eq_ignore_ascii_case("content-length")
+                    .then(|| v.trim().parse().ok())
+                    .flatten()
             });
             return Ok((status, len, rest));
         }
@@ -418,8 +569,13 @@ fn endpoint(cfg: &Config, ns: &str) -> String {
 
 /// Environment for builds devcmd runs: sccache through the shared cache.
 pub fn build_env(sccache: Option<&Path>) -> Vec<(String, String)> {
-    let Ok(cfg) = Config::load() else { return Vec::new() };
-    let (Some(token), Some(sccache)) = (cfg.cache.token.clone().filter(|_| active(&cfg)), sccache) else { return Vec::new() };
+    let Ok(cfg) = Config::load() else {
+        return Vec::new();
+    };
+    let (Some(token), Some(sccache)) = (cfg.cache.token.clone().filter(|_| active(&cfg)), sccache)
+    else {
+        return Vec::new();
+    };
     vec![
         ("RUSTC_WRAPPER".into(), sccache.display().to_string()),
         ("SCCACHE_WEBDAV_ENDPOINT".into(), endpoint(&cfg, "sccache")),
@@ -433,7 +589,8 @@ pub fn build_env(sccache: Option<&Path>) -> Vec<(String, String)> {
 /// GOCACHEPROG for builds devcmd runs: Go's cache through the shared cache.
 pub fn go_prog() -> Option<String> {
     let cfg = Config::load().ok()?;
-    (active(&cfg) && cfg.cache.token.as_deref().is_some_and(|t| !t.is_empty())).then(crate::gocache::prog)
+    (active(&cfg) && cfg.cache.token.as_deref().is_some_and(|t| !t.is_empty()))
+        .then(crate::gocache::prog)
 }
 
 /// GRADLE_OPTS for builds devcmd runs: turns Gradle's build cache on, whose
@@ -447,7 +604,11 @@ pub fn gradle_opts() -> Option<String> {
     if old.contains("org.gradle.caching") {
         return None;
     }
-    Some(format!("{old} -Dorg.gradle.caching=true").trim().to_string())
+    Some(
+        format!("{old} -Dorg.gradle.caching=true")
+            .trim()
+            .to_string(),
+    )
 }
 
 fn gradle_init() -> Option<PathBuf> {
@@ -478,7 +639,9 @@ fn gradle_script(cfg: &Config, token: &str) -> String {
 
 /// Writes or removes Gradle's init script to match the configuration.
 fn sync_gradle(cfg: &Config) -> Result<()> {
-    let Some(path) = gradle_init() else { return Ok(()) };
+    let Some(path) = gradle_init() else {
+        return Ok(());
+    };
     match cfg.cache.token.as_deref().filter(|_| active(cfg)) {
         Some(token) => {
             fs::create_dir_all(path.parent().unwrap())?;
@@ -510,7 +673,10 @@ pub fn parse_gb(s: &str) -> Result<u32> {
         Some('M') => (&s[..s.len() - 1], 0.001),
         _ => (s, 1.0),
     };
-    let n: f64 = num.trim().parse().map_err(|_| anyhow!("invalid size {s:?} – e.g. 20G or 500M"))?;
+    let n: f64 = num
+        .trim()
+        .parse()
+        .map_err(|_| anyhow!("invalid size {s:?} – e.g. 20G or 500M"))?;
     Ok(((n * mult).ceil() as u32).max(1))
 }
 
@@ -538,11 +704,19 @@ pub fn host(on: bool, max: Option<String>) -> Result<()> {
     cfg.save()?;
     sync_gradle(&cfg)?;
     if on {
-        println!("\x1b[32m✓\x1b[0m This device hosts the build cache (up to {} GB) for all paired devices.", cfg.cache.max_gb.unwrap_or(DEFAULT_MAX_GB));
-        println!("  On the other devices: devcmd cache use {}", cfg.device_name());
+        println!(
+            "\x1b[32m✓\x1b[0m This device hosts the build cache (up to {} GB) for all paired devices.",
+            cfg.cache.max_gb.unwrap_or(DEFAULT_MAX_GB)
+        );
+        println!(
+            "  On the other devices: devcmd cache use {}",
+            cfg.device_name()
+        );
         hints(&cfg);
     } else {
-        println!("This device no longer hosts the build cache (its contents stay until devcmd cache clear).");
+        println!(
+            "This device no longer hosts the build cache (its contents stay until devcmd cache clear)."
+        );
     }
     Ok(())
 }
@@ -553,10 +727,20 @@ pub fn use_host(device: &str) -> Result<()> {
         cfg.cache.use_ = None;
         cfg.save()?;
         sync_gradle(&cfg)?;
-        println!("Builds here no longer use a shared cache{}.", if cfg.cache.host { " of another device (this device still hosts one)" } else { "" });
+        println!(
+            "Builds here no longer use a shared cache{}.",
+            if cfg.cache.host {
+                " of another device (this device still hosts one)"
+            } else {
+                ""
+            }
+        );
         return Ok(());
     }
-    let peer = cfg.peer(device).cloned().ok_or_else(|| anyhow!("'{device}' is not paired – see devcmd devices"))?;
+    let peer = cfg
+        .peer(device)
+        .cloned()
+        .ok_or_else(|| anyhow!("'{device}' is not paired – see devcmd devices"))?;
     // The id: names change (mDNS renames, devcmd rename), ids do not.
     cfg.cache.use_ = Some(peer.id.clone());
     cfg.cache.host = false;
@@ -566,11 +750,27 @@ pub fn use_host(device: &str) -> Result<()> {
     // Is it a host?
     let ep = crate::peers::endpoint(&cfg, Some(&peer));
     match crate::server::http("GET", &ep, "/cache/", None, Duration::from_secs(10)) {
-        Ok((200, _)) => println!("\x1b[32m✓\x1b[0m Builds here use the build cache on {}.", peer.name),
-        Ok((404, body)) if body.contains("does not host") => println!("\x1b[33m!\x1b[0m Set up – but {} does not host a cache yet: devcmd cache host on (there)", peer.name),
-        Ok((404, _)) => println!("\x1b[33m!\x1b[0m Set up – but {} runs an older devcmd without the build cache: devcmd update --all", peer.name),
-        Ok((s, body)) => println!("\x1b[33m!\x1b[0m Set up – {} answered HTTP {s}: {}", peer.name, body.trim()),
-        Err(e) => println!("\x1b[33m!\x1b[0m Set up – {} is not reachable right now ({e:#}); until it is, a local cache stands in.", peer.name),
+        Ok((200, _)) => println!(
+            "\x1b[32m✓\x1b[0m Builds here use the build cache on {}.",
+            peer.name
+        ),
+        Ok((404, body)) if body.contains("does not host") => println!(
+            "\x1b[33m!\x1b[0m Set up – but {} does not host a cache yet: devcmd cache host on (there)",
+            peer.name
+        ),
+        Ok((404, _)) => println!(
+            "\x1b[33m!\x1b[0m Set up – but {} runs an older devcmd without the build cache: devcmd update --all",
+            peer.name
+        ),
+        Ok((s, body)) => println!(
+            "\x1b[33m!\x1b[0m Set up – {} answered HTTP {s}: {}",
+            peer.name,
+            body.trim()
+        ),
+        Err(e) => println!(
+            "\x1b[33m!\x1b[0m Set up – {} is not reachable right now ({e:#}); until it is, a local cache stands in.",
+            peer.name
+        ),
     }
     hints(&cfg);
     Ok(())
@@ -580,7 +780,9 @@ fn hints(cfg: &Config) {
     let sccache = which("sccache");
     match sccache {
         Some(_) => println!("  Rust: builds devcmd runs use sccache with the shared cache."),
-        None => println!("  Rust: install sccache to share compiled crates (cargo install sccache / brew install sccache)."),
+        None => println!(
+            "  Rust: install sccache to share compiled crates (cargo install sccache / brew install sccache)."
+        ),
     }
     if which("go").is_some() {
         println!("  Go: builds devcmd runs use the shared cache (GOCACHEPROG, Go 1.24 or newer).");
@@ -589,14 +791,20 @@ fn hints(cfg: &Config) {
         println!("  Gradle: {} enables the shared build cache.", p.display());
     }
     if !crate::sync::service::installed() {
-        println!("  \x1b[33m!\x1b[0m The cache is served by the background service: devcmd service install");
+        println!(
+            "  \x1b[33m!\x1b[0m The cache is served by the background service: devcmd service install"
+        );
     }
     let _ = cfg;
     println!("  \x1b[2mYour own shell (sccache, Go), Bazel: devcmd cache env\x1b[0m");
 }
 
 fn which(tool: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|paths| std::env::split_paths(&paths).map(|d| d.join(tool)).find(|p| p.is_file()))
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|d| d.join(tool))
+            .find(|p| p.is_file())
+    })
 }
 
 /// `devcmd cache env`: shell lines to use the cache outside devcmd builds.
@@ -606,30 +814,56 @@ pub fn env() -> Result<()> {
         bail!("no build cache set up – devcmd cache host on, or devcmd cache use <device>");
     }
     let token = cfg.cache.token.clone().unwrap_or_default();
-    let sccache = which("sccache").map(|p| p.display().to_string()).unwrap_or_else(|| "sccache".into());
+    let sccache = which("sccache")
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "sccache".into());
     for (k, v) in build_env(Some(Path::new(&sccache))) {
         println!("export {k}={}", shell_quote(&v));
     }
     if which("go").is_some() {
-        println!("export GOCACHEPROG={}", shell_quote(&crate::gocache::prog()));
+        println!(
+            "export GOCACHEPROG={}",
+            shell_quote(&crate::gocache::prog())
+        );
     }
-    let base = cfg.self_url().replacen("http://", &format!("http://devcmd:{token}@"), 1);
+    let base = cfg
+        .self_url()
+        .replacen("http://", &format!("http://devcmd:{token}@"), 1);
     println!("# Bazel: build --remote_cache={base}/cache/bazel");
-    println!("# Gradle: {}", gradle_init().map(|p| p.display().to_string()).unwrap_or_default());
+    println!(
+        "# Gradle: {}",
+        gradle_init()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default()
+    );
     Ok(())
 }
 
 fn shell_quote(s: &str) -> String {
-    if s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-:".contains(c)) { s.to_string() } else { format!("'{}'", s.replace('\'', "'\\''")) }
+    if s.chars()
+        .all(|c| c.is_ascii_alphanumeric() || "/._-:".contains(c))
+    {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
 }
 
 pub fn status() -> Result<()> {
     let cfg = Config::load()?;
     let local = stats(&cfg);
     if cfg.cache.host {
-        println!("\x1b[1mThis device hosts the build cache\x1b[0m: {} in {} object(s), limit {}", human_bytes(local.size), local.objects, human_bytes(local.max));
+        println!(
+            "\x1b[1mThis device hosts the build cache\x1b[0m: {} in {} object(s), limit {}",
+            human_bytes(local.size),
+            local.objects,
+            human_bytes(local.max)
+        );
     } else if let Some(id) = cfg.cache.use_.as_deref().filter(|h| !h.is_empty()) {
-        let h = cfg.peer(id).map(|p| p.name.clone()).unwrap_or_else(|| id.to_string());
+        let h = cfg
+            .peer(id)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| id.to_string());
         println!("\x1b[1mBuilds use the build cache on {h}\x1b[0m");
         match cfg.peer(id).cloned() {
             Some(peer) => {
@@ -637,32 +871,73 @@ pub fn status() -> Result<()> {
                 match crate::server::http("GET", &ep, "/cache/", None, Duration::from_secs(10)) {
                     Ok((200, body)) => {
                         let s: Stats = serde_json::from_str(&body).unwrap_or_default();
-                        println!("  {}: {} in {} object(s), limit {} · since its start {} hits, {} misses, {} writes", peer.name, human_bytes(s.size), s.objects, human_bytes(s.max), s.hits, s.misses, s.writes);
+                        println!(
+                            "  {}: {} in {} object(s), limit {} · since its start {} hits, {} misses, {} writes",
+                            peer.name,
+                            human_bytes(s.size),
+                            s.objects,
+                            human_bytes(s.max),
+                            s.hits,
+                            s.misses,
+                            s.writes
+                        );
                     }
-                    Ok((s, body)) => println!("  \x1b[33m!\x1b[0m {} answered HTTP {s}: {}", peer.name, body.trim()),
+                    Ok((s, body)) => println!(
+                        "  \x1b[33m!\x1b[0m {} answered HTTP {s}: {}",
+                        peer.name,
+                        body.trim()
+                    ),
                     Err(e) => println!("  \x1b[33m!\x1b[0m {} is not reachable: {e:#}", peer.name),
                 }
             }
-            None => println!("  \x1b[33m!\x1b[0m '{h}' is not paired any more – devcmd cache use off"),
+            None => {
+                println!("  \x1b[33m!\x1b[0m '{h}' is not paired any more – devcmd cache use off")
+            }
         }
         if local.objects > 0 {
-            println!("  Local stand-in (while {h} was away): {} in {} object(s)", human_bytes(local.size), local.objects);
+            println!(
+                "  Local stand-in (while {h} was away): {} in {} object(s)",
+                human_bytes(local.size),
+                local.objects
+            );
         }
     } else {
-        println!("No shared build cache. Set one up: devcmd cache host on (on the device that keeps it), devcmd cache use <device> (on the others)");
+        println!(
+            "No shared build cache. Set one up: devcmd cache host on (on the device that keeps it), devcmd cache use <device> (on the others)"
+        );
         return Ok(());
     }
     // Counters of this device's service (requests of its builds).
-    let me = crate::tls::Endpoint::plain(cfg.self_url().trim_start_matches("http://"), cfg.cache.token.clone());
-    if let Ok((200, body)) = crate::server::http("GET", &me, "/cache/", None, Duration::from_secs(5)) {
+    let me = crate::tls::Endpoint::plain(
+        cfg.self_url().trim_start_matches("http://"),
+        cfg.cache.token.clone(),
+    );
+    if let Ok((200, body)) =
+        crate::server::http("GET", &me, "/cache/", None, Duration::from_secs(5))
+    {
         let s: Stats = serde_json::from_str(&body).unwrap_or_default();
-        println!("  This device's service since its start: {} hits, {} misses, {} writes", s.hits, s.misses, s.writes);
+        println!(
+            "  This device's service since its start: {} hits, {} misses, {} writes",
+            s.hits, s.misses, s.writes
+        );
     }
     println!(
         "  sccache: {}  ·  Go: {}  ·  Gradle init script: {}",
-        if which("sccache").is_some() { "installed" } else { "not installed" },
-        if which("go").is_some() { "GOCACHEPROG in devcmd builds" } else { "not installed" },
-        if gradle_init().is_some_and(|p| p.exists()) { "yes" } else { "no" }
+        if which("sccache").is_some() {
+            "installed"
+        } else {
+            "not installed"
+        },
+        if which("go").is_some() {
+            "GOCACHEPROG in devcmd builds"
+        } else {
+            "not installed"
+        },
+        if gradle_init().is_some_and(|p| p.exists()) {
+            "yes"
+        } else {
+            "no"
+        }
     );
     Ok(())
 }
@@ -675,7 +950,11 @@ pub fn clear() -> Result<()> {
         fs::remove_dir_all(&root)?;
     }
     *SIZE.lock().unwrap() = Some(0);
-    println!("Removed {} ({} object(s)) from the build cache on this device.", human_bytes(size), list.len());
+    println!(
+        "Removed {} ({} object(s)) from the build cache on this device.",
+        human_bytes(size),
+        list.len()
+    );
     Ok(())
 }
 
@@ -685,8 +964,17 @@ mod tests {
 
     #[test]
     fn keys_are_validated() {
-        assert_eq!(parse_path("sccache/2/b/5/2b5a69").unwrap(), ("sccache".into(), vec!["2".into(), "b".into(), "5".into(), "2b5a69".into()]));
-        assert_eq!(parse_path("sccache/.sccache_check").unwrap().1, vec![".sccache_check".to_string()]);
+        assert_eq!(
+            parse_path("sccache/2/b/5/2b5a69").unwrap(),
+            (
+                "sccache".into(),
+                vec!["2".into(), "b".into(), "5".into(), "2b5a69".into()]
+            )
+        );
+        assert_eq!(
+            parse_path("sccache/.sccache_check").unwrap().1,
+            vec![".sccache_check".to_string()]
+        );
         assert_eq!(parse_path("bazel/ac/0123abcd").unwrap().1.len(), 2);
         assert!(parse_path("sccache/../etc/passwd").is_none());
         assert!(parse_path("sccache/a/../../x").is_none());
@@ -719,10 +1007,16 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
         *SIZE.lock().unwrap() = None;
         put_local(&root, "t", &key("c"), &mut &[3u8; 400][..], 400, 1_000).unwrap();
-        assert!(get_local(&root, "t", &key("b")).is_none(), "least recently used evicted");
+        assert!(
+            get_local(&root, "t", &key("b")).is_none(),
+            "least recently used evicted"
+        );
         assert!(get_local(&root, "t", &key("a")).is_some());
         assert!(get_local(&root, "t", &key("c")).is_some());
-        let left: Vec<_> = objects(&root).into_iter().map(|(p, _, _)| p.file_name().unwrap().to_string_lossy().to_string()).collect();
+        let left: Vec<_> = objects(&root)
+            .into_iter()
+            .map(|(p, _, _)| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
         assert!(!left.iter().any(|n| n.starts_with(".tmp-")));
         fs::remove_dir_all(&root).unwrap();
     }

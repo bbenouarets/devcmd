@@ -13,7 +13,13 @@ use anyhow::{Context, Result, anyhow, bail};
 pub fn qr_text(data: &str) -> Result<String> {
     let code = qrcode::QrCode::new(data.as_bytes()).map_err(|e| anyhow!("QR code: {e}"))?;
     let w = code.width();
-    let dark = |x: isize, y: isize| x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < w && code[(x as usize, y as usize)] == qrcode::Color::Dark;
+    let dark = |x: isize, y: isize| {
+        x >= 0
+            && y >= 0
+            && (x as usize) < w
+            && (y as usize) < w
+            && code[(x as usize, y as usize)] == qrcode::Color::Dark
+    };
     let mut out = String::new();
     let q = 2isize;
     let mut y = -q;
@@ -58,20 +64,38 @@ fn pipe(mut a: TcpStream, mut b: TcpStream) {
 }
 
 pub fn run(port: u16, minutes: u64, path: Option<String>) -> Result<()> {
-    TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(2)).with_context(|| format!("nothing listens on localhost:{port}"))?;
-    let ip = crate::util::primary_ip().filter(|ip| !ip.is_loopback()).ok_or_else(|| anyhow!("no network address found"))?;
+    TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(2))
+        .with_context(|| format!("nothing listens on localhost:{port}"))?;
+    let ip = crate::util::primary_ip()
+        .filter(|ip| !ip.is_loopback())
+        .ok_or_else(|| anyhow!("no network address found"))?;
     if ip.is_ipv6() {
         bail!("only IPv4 networks are supported");
     }
     // Same port if free, else the next free one above.
-    let listener = (0..20u16).filter_map(|i| port.checked_add(if i == 0 { 0 } else { 10000 + i })).find_map(|p| TcpListener::bind((ip, p)).ok()).ok_or_else(|| anyhow!("no free port on {ip}"))?;
+    let listener = (0..20u16)
+        .filter_map(|i| port.checked_add(if i == 0 { 0 } else { 10000 + i }))
+        .find_map(|p| TcpListener::bind((ip, p)).ok())
+        .ok_or_else(|| anyhow!("no free port on {ip}"))?;
     let lport = listener.local_addr()?.port();
-    let path = path.map(|p| if p.starts_with('/') { p } else { format!("/{p}") }).unwrap_or_default();
+    let path = path
+        .map(|p| {
+            if p.starts_with('/') {
+                p
+            } else {
+                format!("/{p}")
+            }
+        })
+        .unwrap_or_default();
     let url = format!("http://{ip}:{lport}{path}");
     println!("{}", qr_text(&url)?);
     println!("\x1b[32m●\x1b[0m \x1b[1m{url}\x1b[0m → localhost:{port}");
-    println!("\x1b[2m  reachable by everyone in this network for {minutes} min – Ctrl-C ends it earlier.\x1b[0m");
-    println!("\x1b[2m  Dev servers often check the Host header: Vite needs server.allowedHosts / --host, Django ALLOWED_HOSTS.\x1b[0m");
+    println!(
+        "\x1b[2m  reachable by everyone in this network for {minutes} min – Ctrl-C ends it earlier.\x1b[0m"
+    );
+    println!(
+        "\x1b[2m  Dev servers often check the Host header: Vite needs server.allowedHosts / --host, Django ALLOWED_HOSTS.\x1b[0m"
+    );
     let stop = Arc::new(AtomicBool::new(false));
     let conns = Arc::new(AtomicUsize::new(0));
     listener.set_nonblocking(true)?;
@@ -83,7 +107,11 @@ pub fn run(port: u16, minutes: u64, path: Option<String>) -> Result<()> {
                 let _ = client.set_nonblocking(false);
                 let n = conns.fetch_add(1, Ordering::Relaxed) + 1;
                 if n == 1 || n - last_report >= 25 {
-                    println!("\x1b[2m  {} connection(s), last from {}\x1b[0m", n, from.ip());
+                    println!(
+                        "\x1b[2m  {} connection(s), last from {}\x1b[0m",
+                        n,
+                        from.ip()
+                    );
                     last_report = n;
                 }
                 std::thread::spawn(move || {
@@ -92,7 +120,9 @@ pub fn run(port: u16, minutes: u64, path: Option<String>) -> Result<()> {
                     }
                 });
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(100)),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(100))
+            }
             Err(_) => std::thread::sleep(Duration::from_millis(100)),
         }
     }
@@ -107,6 +137,10 @@ mod tests {
         let t = super::qr_text("http://192.168.1.2:5173").unwrap();
         let lines: Vec<&str> = t.lines().collect();
         assert!(lines.len() > 10);
-        assert!(lines.iter().all(|l| l.chars().count() == lines[0].chars().count()));
+        assert!(
+            lines
+                .iter()
+                .all(|l| l.chars().count() == lines[0].chars().count())
+        );
     }
 }

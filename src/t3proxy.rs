@@ -28,7 +28,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
 use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose, NameConstraints, SanType, SerialNumber,
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose,
+    GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose, NameConstraints, SanType, SerialNumber,
 };
 use rustls::ServerConfig;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -43,7 +44,14 @@ pub const DEFAULT_PORT: u16 = 13773;
 pub const DEFAULT_UPSTREAM: u16 = 3773;
 
 /// Domains the CA may sign for (plus the host name itself).
-const LOCAL_DOMAINS: &[&str] = &["localhost", "local", "lan", "home.arpa", "internal", "ts.net"];
+const LOCAL_DOMAINS: &[&str] = &[
+    "localhost",
+    "local",
+    "lan",
+    "home.arpa",
+    "internal",
+    "ts.net",
+];
 
 /// Address ranges the CA may sign for: private, CGNAT/Tailscale, link-local, loopback.
 fn local_ranges() -> Vec<(IpAddr, u8)> {
@@ -62,11 +70,19 @@ fn local_ranges() -> Vec<(IpAddr, u8)> {
 fn in_range(ip: &IpAddr, (net, bits): &(IpAddr, u8)) -> bool {
     match (ip, net) {
         (IpAddr::V4(a), IpAddr::V4(n)) => {
-            let mask = if *bits == 0 { 0 } else { u32::MAX << (32 - *bits as u32) };
+            let mask = if *bits == 0 {
+                0
+            } else {
+                u32::MAX << (32 - *bits as u32)
+            };
             u32::from(*a) & mask == u32::from(*n) & mask
         }
         (IpAddr::V6(a), IpAddr::V6(n)) => {
-            let mask = if *bits == 0 { 0 } else { u128::MAX << (128 - *bits as u32) };
+            let mask = if *bits == 0 {
+                0
+            } else {
+                u128::MAX << (128 - *bits as u32)
+            };
             u128::from(*a) & mask == u128::from(*n) & mask
         }
         _ => false,
@@ -80,11 +96,20 @@ pub fn is_local_ip(ip: &IpAddr) -> bool {
 /// `name` is under one of the permitted DNS subtrees.
 fn permitted(name: &str, subtrees: &[String]) -> bool {
     let name = name.trim_end_matches('.').to_ascii_lowercase();
-    subtrees.iter().any(|s| name == *s || name.ends_with(&format!(".{s}")))
+    subtrees
+        .iter()
+        .any(|s| name == *s || name.ends_with(&format!(".{s}")))
 }
 
 fn valid_dns(name: &str) -> bool {
-    !name.is_empty() && name.len() < 254 && name.split('.').all(|l| !l.is_empty() && l.len() < 64 && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && !l.starts_with('-'))
+    !name.is_empty()
+        && name.len() < 254
+        && name.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() < 64
+                && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && !l.starts_with('-')
+        })
 }
 
 // ---------------------------------------------------------------- names and addresses
@@ -98,7 +123,9 @@ fn host_name() -> String {
         // within it (the last byte stays 0 when it is truncated).
         if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len() - 1) } == 0 {
             let end = buf.iter().position(|b| *b == 0).unwrap_or(0);
-            let h = String::from_utf8_lossy(&buf[..end]).trim().to_ascii_lowercase();
+            let h = String::from_utf8_lossy(&buf[..end])
+                .trim()
+                .to_ascii_lowercase();
             if !h.is_empty() {
                 return h;
             }
@@ -109,7 +136,10 @@ fn host_name() -> String {
 
 /// This machine's addresses (all interfaces).
 fn interface_ips() -> Vec<IpAddr> {
-    let mut out = vec![IpAddr::V4(Ipv4Addr::LOCALHOST), IpAddr::V6(Ipv6Addr::LOCALHOST)];
+    let mut out = vec![
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(Ipv6Addr::LOCALHOST),
+    ];
     #[cfg(unix)]
     // SAFETY: getifaddrs' list is only read while it lives and freed once; each
     // address is read as the struct its family says it is.
@@ -123,7 +153,9 @@ fn interface_ips() -> Vec<IpAddr> {
                     match (*a).sa_family as i32 {
                         libc::AF_INET => {
                             let sin = a as *const libc::sockaddr_in;
-                            out.push(IpAddr::V4(Ipv4Addr::from(u32::from_be((*sin).sin_addr.s_addr))));
+                            out.push(IpAddr::V4(Ipv4Addr::from(u32::from_be(
+                                (*sin).sin_addr.s_addr,
+                            ))));
                         }
                         libc::AF_INET6 => {
                             let sin6 = a as *const libc::sockaddr_in6;
@@ -147,9 +179,16 @@ fn interface_ips() -> Vec<IpAddr> {
 
 /// Tailscale's MagicDNS name of this machine, when Tailscale runs.
 fn tailscale_name() -> Option<String> {
-    let out = std::process::Command::new("tailscale").args(["status", "--self", "--json", "--peers=false"]).stderr(std::process::Stdio::null()).output().ok()?;
+    let out = std::process::Command::new("tailscale")
+        .args(["status", "--self", "--json", "--peers=false"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    let n = v["Self"]["DNSName"].as_str()?.trim_end_matches('.').to_ascii_lowercase();
+    let n = v["Self"]["DNSName"]
+        .as_str()?
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     valid_dns(&n).then_some(n)
 }
 
@@ -163,9 +202,18 @@ pub struct Names {
 fn names(p: &T3Proxy, meta: &CaMeta) -> Names {
     let host = host_name();
     let short = host.split('.').next().unwrap_or(&host).to_string();
-    let mut dns = vec!["localhost".to_string(), host.clone(), short.clone(), format!("{short}.local")];
+    let mut dns = vec![
+        "localhost".to_string(),
+        host.clone(),
+        short.clone(),
+        format!("{short}.local"),
+    ];
     dns.extend(tailscale_name());
-    dns.extend(p.names.iter().map(|n| n.trim().trim_end_matches('.').to_ascii_lowercase()));
+    dns.extend(
+        p.names
+            .iter()
+            .map(|n| n.trim().trim_end_matches('.').to_ascii_lowercase()),
+    );
     dns.retain(|n| valid_dns(n) && permitted(n, &meta.dns));
     dns.sort();
     dns.dedup();
@@ -194,7 +242,11 @@ struct Ca {
 
 fn ca_paths() -> (PathBuf, PathBuf, PathBuf) {
     let base = Config::path();
-    (base.with_file_name("t3-ca-cert.der"), base.with_file_name("t3-ca-key.der"), base.with_file_name("t3-ca.json"))
+    (
+        base.with_file_name("t3-ca-cert.der"),
+        base.with_file_name("t3-ca-key.der"),
+        base.with_file_name("t3-ca.json"),
+    )
 }
 
 /// Days since 1970 → (year, month, day).
@@ -207,12 +259,19 @@ pub(crate) fn civil(days: i64) -> (i32, u8, u8) {
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    ((yoe + era * 400 + i64::from(m <= 2)) as i32, m as u8, d as u8)
+    (
+        (yoe + era * 400 + i64::from(m <= 2)) as i32,
+        m as u8,
+        d as u8,
+    )
 }
 
 /// Valid from `from` to `to` days around today.
 fn validity(p: &mut CertificateParams, from: i64, to: i64) {
-    let today = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64 / 86_400).unwrap_or(20_000);
+    let today = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64 / 86_400)
+        .unwrap_or(20_000);
     let (y, m, d) = civil(today + from);
     p.not_before = rcgen::date_time_ymd(y, m, d);
     let (y, m, d) = civil(today + to);
@@ -234,7 +293,13 @@ pub(crate) const CA_VERSION: u32 = 2;
 /// constraints; IP addresses in server certificates are limited to private ones
 /// by [`names`] instead.
 fn constraints(dns: &[String]) -> NameConstraints {
-    NameConstraints { permitted_subtrees: dns.iter().map(|d| GeneralSubtree::DnsName(d.clone())).collect(), excluded_subtrees: vec![] }
+    NameConstraints {
+        permitted_subtrees: dns
+            .iter()
+            .map(|d| GeneralSubtree::DnsName(d.clone()))
+            .collect(),
+        excluded_subtrees: vec![],
+    }
 }
 
 /// The CA's parameters; the issuer of server certificates is rebuilt from them.
@@ -245,7 +310,11 @@ fn ca_params(meta: &CaMeta) -> CertificateParams {
     dn.push(DnType::OrganizationName, "devcmd");
     p.distinguished_name = dn;
     p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
-    p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign, KeyUsagePurpose::DigitalSignature];
+    p.key_usages = vec![
+        KeyUsagePurpose::KeyCertSign,
+        KeyUsagePurpose::CrlSign,
+        KeyUsagePurpose::DigitalSignature,
+    ];
     p
 }
 
@@ -255,16 +324,31 @@ fn create_ca() -> Result<Ca> {
     let short = host.split('.').next().unwrap_or(&host).to_string();
     let mut dns: Vec<String> = LOCAL_DOMAINS.iter().map(|s| s.to_string()).collect();
     dns.extend([host, short].into_iter().filter(|n| valid_dns(n)));
-    dns.extend(cfg.t3.proxy.iter().flat_map(|p| p.names.iter()).map(|n| n.trim().trim_end_matches('.').to_ascii_lowercase()).filter(|n| valid_dns(n)));
+    dns.extend(
+        cfg.t3
+            .proxy
+            .iter()
+            .flat_map(|p| p.names.iter())
+            .map(|n| n.trim().trim_end_matches('.').to_ascii_lowercase())
+            .filter(|n| valid_dns(n)),
+    );
     dns.sort();
     dns.dedup();
-    let meta = CaMeta { v: CA_VERSION, cn: format!("devcmd T3 Code proxy – {}", cfg.device_name()), dns };
+    let meta = CaMeta {
+        v: CA_VERSION,
+        cn: format!("devcmd T3 Code proxy – {}", cfg.device_name()),
+        dns,
+    };
     let mut p = ca_params(&meta);
     p.serial_number = Some(random_serial());
     validity(&mut p, -2, 3650);
     p.name_constraints = Some(constraints(&meta.dns));
     let key = KeyPair::generate().context("creating the T3 proxy key")?;
-    let cert = p.self_signed(&key).context("creating the T3 proxy CA")?.der().to_vec();
+    let cert = p
+        .self_signed(&key)
+        .context("creating the T3 proxy CA")?
+        .der()
+        .to_vec();
     let (cert_path, key_path, meta_path) = ca_paths();
     if let Some(d) = cert_path.parent() {
         fs::create_dir_all(d)?;
@@ -278,7 +362,11 @@ fn create_ca() -> Result<Ca> {
 /// This device's T3 proxy CA, created on first use.
 fn ca() -> Result<Ca> {
     let (cert_path, key_path, meta_path) = ca_paths();
-    match (fs::read(&cert_path), fs::read(&key_path), fs::read_to_string(&meta_path)) {
+    match (
+        fs::read(&cert_path),
+        fs::read(&key_path),
+        fs::read_to_string(&meta_path),
+    ) {
         (Ok(cert), Ok(key), Ok(meta)) => {
             let key = KeyPair::try_from(key.as_slice()).context("reading the T3 proxy key")?;
             let meta: CaMeta = serde_json::from_str(&meta).context("reading t3-ca.json")?;
@@ -293,8 +381,15 @@ fn ca() -> Result<Ca> {
 
 fn pem(der: &[u8]) -> String {
     let b64 = base64::engine::general_purpose::STANDARD.encode(der);
-    let body: Vec<&str> = b64.as_bytes().chunks(64).map(|c| std::str::from_utf8(c).unwrap_or_default()).collect();
-    format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", body.join("\n"))
+    let body: Vec<&str> = b64
+        .as_bytes()
+        .chunks(64)
+        .map(|c| std::str::from_utf8(c).unwrap_or_default())
+        .collect();
+    format!(
+        "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+        body.join("\n")
+    )
 }
 
 /// The CA certificate (PEM) – what other devices trust (`GET /api/t3/ca`).
@@ -306,7 +401,14 @@ pub fn ca_pem() -> Result<String> {
 fn leaf(ca: &Ca, names: &Names) -> Result<Arc<CertifiedKey>> {
     let mut p = CertificateParams::default();
     let mut dn = DistinguishedName::new();
-    dn.push(DnType::CommonName, names.dns.first().cloned().unwrap_or_else(|| "localhost".into()));
+    dn.push(
+        DnType::CommonName,
+        names
+            .dns
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "localhost".into()),
+    );
     p.distinguished_name = dn;
     p.subject_alt_names = names
         .dns
@@ -324,8 +426,17 @@ fn leaf(ca: &Ca, names: &Names) -> Result<Arc<CertifiedKey>> {
     let key = KeyPair::generate()?;
     let issuer = Issuer::new(ca_params(&ca.meta), &ca.key);
     let cert = p.signed_by(&key, &issuer)?.der().to_vec();
-    let signer = rustls::crypto::ring::sign::any_supported_type(&PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()))).map_err(|e| anyhow!("T3 proxy key: {e}"))?;
-    Ok(Arc::new(CertifiedKey::new(vec![CertificateDer::from(cert), CertificateDer::from(ca.cert.clone())], signer)))
+    let signer = rustls::crypto::ring::sign::any_supported_type(&PrivateKeyDer::Pkcs8(
+        PrivatePkcs8KeyDer::from(key.serialize_der()),
+    ))
+    .map_err(|e| anyhow!("T3 proxy key: {e}"))?;
+    Ok(Arc::new(CertifiedKey::new(
+        vec![
+            CertificateDer::from(cert),
+            CertificateDer::from(ca.cert.clone()),
+        ],
+        signer,
+    )))
 }
 
 // ---------------------------------------------------------------- proxy
@@ -361,7 +472,9 @@ impl Drop for Proxy {
 /// Where the proxy forwards to: the configured port, else T3 Code's (when it
 /// runs on another one), else 3773.
 fn upstream(p: &T3Proxy) -> u16 {
-    p.upstream.or_else(crate::t3::server_port).unwrap_or(DEFAULT_UPSTREAM)
+    p.upstream
+        .or_else(crate::t3::server_port)
+        .unwrap_or(DEFAULT_UPSTREAM)
 }
 
 impl Proxy {
@@ -369,15 +482,26 @@ impl Proxy {
         let ca = ca()?;
         let names = names(settings, &ca.meta);
         let cert = Arc::new(Current(Mutex::new(leaf(&ca, &names)?)));
-        let mut cfg = ServerConfig::builder_with_provider(crate::tls::provider()).with_safe_default_protocol_versions()?.with_no_client_auth().with_cert_resolver(cert.clone());
+        let mut cfg = ServerConfig::builder_with_provider(crate::tls::provider())
+            .with_safe_default_protocol_versions()?
+            .with_no_client_auth()
+            .with_cert_resolver(cert.clone());
         cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
-        let listener = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, settings.port)).with_context(|| format!("port {} is already in use", settings.port))?;
+        let listener = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, settings.port))
+            .with_context(|| format!("port {} is already in use", settings.port))?;
         listener.set_nonblocking(true)?;
-        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("devcmd-t3proxy").enable_io().enable_time().build()?;
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("devcmd-t3proxy")
+            .enable_io()
+            .enable_time()
+            .build()?;
         let settings_c = settings.clone();
         rt.spawn(async move {
-            let Ok(listener) = tokio::net::TcpListener::from_std(listener) else { return };
+            let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {
+                return;
+            };
             loop {
                 let (sock, peer) = match listener.accept().await {
                     Ok(c) => c,
@@ -390,14 +514,27 @@ impl Proxy {
                 let up = upstream(&settings_c);
                 tokio::spawn(async move {
                     if let Err(e) = conn(sock, peer, up, acceptor).await
-                        && !matches!(e.kind(), std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::TimedOut)
+                        && !matches!(
+                            e.kind(),
+                            std::io::ErrorKind::UnexpectedEof
+                                | std::io::ErrorKind::ConnectionReset
+                                | std::io::ErrorKind::BrokenPipe
+                                | std::io::ErrorKind::TimedOut
+                        )
                     {
                         log(format!("t3 proxy: {}: {e}", peer.ip()));
                     }
                 });
             }
         });
-        Ok(Proxy { port: settings.port, settings: settings.clone(), names, ca_cert: ca.cert, cert, rt: Some(rt) })
+        Ok(Proxy {
+            port: settings.port,
+            settings: settings.clone(),
+            names,
+            ca_cert: ca.cert,
+            cert,
+            rt: Some(rt),
+        })
     }
 
     /// Renews the certificate when this machine's names or addresses, or the CA, changed.
@@ -410,7 +547,10 @@ impl Proxy {
         match leaf(&ca, &names) {
             Ok(k) => {
                 *self.cert.0.lock().unwrap_or_else(|e| e.into_inner()) = k;
-                log(format!("t3 proxy: certificate renewed for {}", describe(&names)));
+                log(format!(
+                    "t3 proxy: certificate renewed for {}",
+                    describe(&names)
+                ));
                 self.names = names;
                 self.ca_cert = ca.cert;
             }
@@ -420,7 +560,12 @@ impl Proxy {
 }
 
 fn describe(n: &Names) -> String {
-    n.dns.iter().cloned().chain(n.ips.iter().map(|ip| ip.to_string())).collect::<Vec<_>>().join(", ")
+    n.dns
+        .iter()
+        .cloned()
+        .chain(n.ips.iter().map(|ip| ip.to_string()))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 const MAX_HEAD: usize = 64 * 1024;
@@ -449,28 +594,40 @@ fn rewrite_head(head: &str, client: IpAddr) -> (String, Body) {
         let (name, value) = line.split_once(':').unwrap_or((line, ""));
         let lname = name.trim().to_ascii_lowercase();
         match lname.as_str() {
-            "x-forwarded-for" | "x-forwarded-proto" | "x-forwarded-host" | "x-forwarded-port" | "x-real-ip" | "forwarded" => continue,
+            "x-forwarded-for" | "x-forwarded-proto" | "x-forwarded-host" | "x-forwarded-port"
+            | "x-real-ip" | "forwarded" => continue,
             "content-length" => {
                 if body == Body::None {
                     body = value.trim().parse().map(Body::Length).unwrap_or(Body::Raw);
                 }
             }
-            "transfer-encoding" if !value.trim().eq_ignore_ascii_case("identity") => body = Body::Raw,
+            "transfer-encoding" if !value.trim().eq_ignore_ascii_case("identity") => {
+                body = Body::Raw
+            }
             "upgrade" => body = Body::Raw,
             _ => {}
         }
         out.push_str(line);
         out.push_str("\r\n");
     }
-    out.push_str(&format!("X-Forwarded-For: {client}\r\nX-Forwarded-Proto: https\r\n\r\n"));
+    out.push_str(&format!(
+        "X-Forwarded-For: {client}\r\nX-Forwarded-Proto: https\r\n\r\n"
+    ));
     (out, body)
 }
 
 const BAD_GATEWAY: &[u8] = b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\nContent-Length: 39\r\n\r\nT3 Code is not running on this device.\n";
 
-async fn conn(sock: tokio::net::TcpStream, peer: SocketAddr, upstream: u16, acceptor: tokio_rustls::TlsAcceptor) -> std::io::Result<()> {
+async fn conn(
+    sock: tokio::net::TcpStream,
+    peer: SocketAddr,
+    upstream: u16,
+    acceptor: tokio_rustls::TlsAcceptor,
+) -> std::io::Result<()> {
     sock.set_nodelay(true).ok();
-    let mut tls = tokio::time::timeout(Duration::from_secs(15), acceptor.accept(sock)).await.map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))??;
+    let mut tls = tokio::time::timeout(Duration::from_secs(15), acceptor.accept(sock))
+        .await
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))??;
     let up = match tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, upstream)).await {
         Ok(s) => s,
         Err(_) => {
@@ -496,7 +653,11 @@ async fn conn(sock: tokio::net::TcpStream, peer: SocketAddr, upstream: u16, acce
 }
 
 /// Client → T3 Code: rewrites every request head (keep-alive included).
-async fn requests<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(mut cr: R, mut uw: W, client: IpAddr) -> std::io::Result<()> {
+async fn requests<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+    mut cr: R,
+    mut uw: W,
+    client: IpAddr,
+) -> std::io::Result<()> {
     let mut buf: Vec<u8> = Vec::with_capacity(8192);
     loop {
         let end = loop {
@@ -568,7 +729,12 @@ pub fn run_loop(log: fn(String)) {
                     running = None;
                     match Proxy::start(&w, log) {
                         Ok(p) => {
-                            log(format!("t3 proxy: https://0.0.0.0:{} → http://127.0.0.1:{} ({})", p.port, upstream(&w), describe(&p.names)));
+                            log(format!(
+                                "t3 proxy: https://0.0.0.0:{} → http://127.0.0.1:{} ({})",
+                                p.port,
+                                upstream(&w),
+                                describe(&p.names)
+                            ));
                             running = Some(p);
                             failed = None;
                             checked = Instant::now();
@@ -591,7 +757,11 @@ pub fn run_loop(log: fn(String)) {
 // ---------------------------------------------------------------- CLI
 
 fn listening(port: u16) -> bool {
-    std::net::TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), Duration::from_millis(300)).is_ok()
+    std::net::TcpStream::connect_timeout(
+        &SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+        Duration::from_millis(300),
+    )
+    .is_ok()
 }
 
 /// The addresses other devices reach the proxy at: its names, the LAN address
@@ -601,10 +771,20 @@ pub fn urls(p: &T3Proxy) -> Result<Vec<String>> {
     let n = names(p, &ca.meta);
     let primary = crate::util::primary_ip();
     let tailnet = (IpAddr::V4(Ipv4Addr::new(100, 64, 0, 0)), 10);
-    let hosts = n.dns.iter().filter(|d| *d != "localhost").map(|d| d.to_string()).chain(n.ips.iter().filter(|ip| Some(**ip) == primary || in_range(ip, &tailnet)).map(|ip| match ip {
-        IpAddr::V6(v6) => format!("[{v6}]"),
-        v4 => v4.to_string(),
-    }));
+    let hosts = n
+        .dns
+        .iter()
+        .filter(|d| *d != "localhost")
+        .map(|d| d.to_string())
+        .chain(
+            n.ips
+                .iter()
+                .filter(|ip| Some(**ip) == primary || in_range(ip, &tailnet))
+                .map(|ip| match ip {
+                    IpAddr::V6(v6) => format!("[{v6}]"),
+                    v4 => v4.to_string(),
+                }),
+        );
     Ok(hosts.map(|h| format!("https://{h}:{}", p.port)).collect())
 }
 
@@ -641,12 +821,27 @@ pub fn status() -> Result<()> {
         return Ok(());
     };
     let up = upstream(&p);
-    let state = if listening(p.port) { "\x1b[32m●\x1b[0m running" } else { "\x1b[33m○\x1b[0m not running (background service: devcmd service status)" };
+    let state = if listening(p.port) {
+        "\x1b[32m●\x1b[0m running"
+    } else {
+        "\x1b[33m○\x1b[0m not running (background service: devcmd service status)"
+    };
     println!("T3 Code proxy: {state}");
-    println!("  https://0.0.0.0:{} → http://127.0.0.1:{up}{}", p.port, if listening(up) { "" } else { "  \x1b[2m(T3 Code does not answer there)\x1b[0m" });
+    println!(
+        "  https://0.0.0.0:{} → http://127.0.0.1:{up}{}",
+        p.port,
+        if listening(up) {
+            ""
+        } else {
+            "  \x1b[2m(T3 Code does not answer there)\x1b[0m"
+        }
+    );
     println!("  Reachable as:");
     print_urls(&p)?;
-    println!("  \x1b[2mOn another device: devcmd t3 proxy trust {} – then add one of these addresses in T3 Code there.\x1b[0m", crate::util::slug(&cfg.device_name()));
+    println!(
+        "  \x1b[2mOn another device: devcmd t3 proxy trust {} – then add one of these addresses in T3 Code there.\x1b[0m",
+        crate::util::slug(&cfg.device_name())
+    );
     Ok(())
 }
 
@@ -679,22 +874,41 @@ pub fn on(o: OnOpts) -> Result<()> {
     let ca = ca()?;
     for n in &p.names {
         if !permitted(n, &ca.meta.dns) {
-            println!("\x1b[33m!\x1b[0m {n} is not covered by this device's T3 proxy CA (allowed: {}) – it is left out of the certificate", ca.meta.dns.join(", "));
+            println!(
+                "\x1b[33m!\x1b[0m {n} is not covered by this device's T3 proxy CA (allowed: {}) – it is left out of the certificate",
+                ca.meta.dns.join(", ")
+            );
         }
     }
     if crate::sync::service::running() {
         if !wait_listening(p.port, 10) {
-            bail!("the background service did not open port {} – see its log (devcmd service status)", p.port);
+            bail!(
+                "the background service did not open port {} – see its log (devcmd service status)",
+                p.port
+            );
         }
-        println!("\x1b[32m✓\x1b[0m T3 Code over HTTPS: https://0.0.0.0:{} → http://127.0.0.1:{}", p.port, upstream(&p));
+        println!(
+            "\x1b[32m✓\x1b[0m T3 Code over HTTPS: https://0.0.0.0:{} → http://127.0.0.1:{}",
+            p.port,
+            upstream(&p)
+        );
         print_urls(&p)?;
-        println!("  \x1b[2mOther devices trust it with: devcmd t3 proxy trust {}\x1b[0m", crate::util::slug(&cfg.device_name()));
+        println!(
+            "  \x1b[2mOther devices trust it with: devcmd t3 proxy trust {}\x1b[0m",
+            crate::util::slug(&cfg.device_name())
+        );
         return Ok(());
     }
     let _proxy = Proxy::start(&p, |m| eprintln!("{m}"))?;
-    println!("\x1b[32m✓\x1b[0m T3 Code over HTTPS: https://0.0.0.0:{} → http://127.0.0.1:{}", p.port, upstream(&p));
+    println!(
+        "\x1b[32m✓\x1b[0m T3 Code over HTTPS: https://0.0.0.0:{} → http://127.0.0.1:{}",
+        p.port,
+        upstream(&p)
+    );
     print_urls(&p)?;
-    println!("  \x1b[2mNo background service: the proxy runs while this does (Ctrl-C ends it) – devcmd service install keeps it.\x1b[0m");
+    println!(
+        "  \x1b[2mNo background service: the proxy runs while this does (Ctrl-C ends it) – devcmd service install keeps it.\x1b[0m"
+    );
     loop {
         std::thread::sleep(Duration::from_secs(3600));
     }
@@ -707,7 +921,9 @@ pub fn off() -> Result<()> {
         return Ok(());
     }
     cfg.save()?;
-    println!("\x1b[32m✓\x1b[0m T3 Code proxy off – the background service closes the port within seconds.");
+    println!(
+        "\x1b[32m✓\x1b[0m T3 Code proxy off – the background service closes the port within seconds."
+    );
     Ok(())
 }
 
@@ -718,21 +934,36 @@ pub fn print_ca() -> Result<()> {
 }
 
 fn run(cmd: &str, args: &[&str]) -> Result<String> {
-    let out = std::process::Command::new(cmd).args(args).output().with_context(|| format!("{cmd} is missing"))?;
+    let out = std::process::Command::new(cmd)
+        .args(args)
+        .output()
+        .with_context(|| format!("{cmd} is missing"))?;
     if !out.status.success() {
-        bail!("{cmd} {}: {}", args.first().unwrap_or(&""), String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "{cmd} {}: {}",
+            args.first().unwrap_or(&""),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn has(cmd: &str) -> bool {
-    std::process::Command::new(cmd).arg("--help").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok()
+    std::process::Command::new(cmd)
+        .arg("--help")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok()
 }
 
 /// A paired device, with its address looked up when none is known.
 pub(crate) fn paired(device: &str) -> Result<(Config, Peer)> {
     let mut cfg = Config::load()?;
-    let peer = cfg.peer(device).cloned().ok_or_else(|| anyhow!("'{device}' is not paired – see `devcmd devices`"))?;
+    let peer = cfg
+        .peer(device)
+        .cloned()
+        .ok_or_else(|| anyhow!("'{device}' is not paired – see `devcmd devices`"))?;
     if peer.addr.is_empty() {
         peers::refresh(&mut cfg);
     }
@@ -743,10 +974,24 @@ pub(crate) fn paired(device: &str) -> Result<(Config, Peer)> {
 /// `peer`'s CA certificate (PEM), over the paired connection – certificate-pinned,
 /// so it can't be swapped on the way.
 pub(crate) fn fetch_ca(cfg: &Config, peer: &Peer, timeout: Duration) -> Result<String> {
-    let (status, body) = crate::server::http("GET", &peers::endpoint(cfg, Some(peer)), "/api/t3/ca", None, timeout).map_err(|e| e.context(format!("{} is not reachable", peer.name)))?;
+    let (status, body) = crate::server::http(
+        "GET",
+        &peers::endpoint(cfg, Some(peer)),
+        "/api/t3/ca",
+        None,
+        timeout,
+    )
+    .map_err(|e| e.context(format!("{} is not reachable", peer.name)))?;
     match status {
-        200 if body.starts_with("-----BEGIN CERTIFICATE-----") && body.trim_end().ends_with("-----END CERTIFICATE-----") => Ok(body),
-        404 => bail!("{} runs an older devcmd without the T3 proxy – update it (devcmd update --all)", peer.name),
+        200 if body.starts_with("-----BEGIN CERTIFICATE-----")
+            && body.trim_end().ends_with("-----END CERTIFICATE-----") =>
+        {
+            Ok(body)
+        }
+        404 => bail!(
+            "{} runs an older devcmd without the T3 proxy – update it (devcmd update --all)",
+            peer.name
+        ),
         _ => bail!("{}: {}", peer.name, body.trim()),
     }
 }
@@ -775,7 +1020,15 @@ impl Note {
         Note { ok: false, text }
     }
     pub fn line(&self) -> String {
-        format!("{} {}", if self.ok { "\x1b[32m✓\x1b[0m" } else { "\x1b[33m!\x1b[0m" }, self.text)
+        format!(
+            "{} {}",
+            if self.ok {
+                "\x1b[32m✓\x1b[0m"
+            } else {
+                "\x1b[33m!\x1b[0m"
+            },
+            self.text
+        )
     }
 }
 
@@ -799,16 +1052,43 @@ pub(crate) fn install(peer: &Peer, pem: &str, keychain: bool) -> Result<Vec<Note
             notes.push(Note::warn(format!("T3 Code's window: run devcmd t3 proxy trust {} on this Mac (macOS asks for your password)", peer.slug)));
             return Ok(notes);
         }
-        let keychain = dirs::home_dir().unwrap_or_default().join("Library/Keychains/login.keychain-db");
+        let keychain = dirs::home_dir()
+            .unwrap_or_default()
+            .join("Library/Keychains/login.keychain-db");
         println!("macOS asks for your password to trust the certificate …");
         // An older CA of that device (same name) goes first.
         for _ in 0..5 {
-            if run("security", &["delete-certificate", "-t", "-c", &name, &keychain.to_string_lossy()]).is_err() {
+            if run(
+                "security",
+                &[
+                    "delete-certificate",
+                    "-t",
+                    "-c",
+                    &name,
+                    &keychain.to_string_lossy(),
+                ],
+            )
+            .is_err()
+            {
                 break;
             }
         }
-        run("security", &["add-trusted-cert", "-r", "trustRoot", "-p", "ssl", "-k", &keychain.to_string_lossy(), &path])?;
-        notes.push(Note::ok(format!("T3 Code's window: trusted in your login keychain ({name})")));
+        run(
+            "security",
+            &[
+                "add-trusted-cert",
+                "-r",
+                "trustRoot",
+                "-p",
+                "ssl",
+                "-k",
+                &keychain.to_string_lossy(),
+                &path,
+            ],
+        )?;
+        notes.push(Note::ok(format!(
+            "T3 Code's window: trusted in your login keychain ({name})"
+        )));
     } else if cfg!(target_os = "linux") {
         if has("certutil") {
             let db = dirs::home_dir().unwrap_or_default().join(".pki/nssdb");
@@ -818,15 +1098,22 @@ pub(crate) fn install(peer: &Peer, pem: &str, keychain: bool) -> Result<Vec<Note
                 run("certutil", &["-d", &db_arg, "-N", "--empty-password"])?;
             }
             let _ = run("certutil", &["-d", &db_arg, "-D", "-n", &name]);
-            run("certutil", &["-d", &db_arg, "-A", "-t", "C,,", "-n", &name, "-i", &path])?;
-            notes.push(Note::ok(format!("T3 Code's window: trusted in ~/.pki/nssdb ({name})")));
+            run(
+                "certutil",
+                &["-d", &db_arg, "-A", "-t", "C,,", "-n", &name, "-i", &path],
+            )?;
+            notes.push(Note::ok(format!(
+                "T3 Code's window: trusted in ~/.pki/nssdb ({name})"
+            )));
         } else {
             notes.push(Note::warn(
                 "T3 Code's window: certutil is missing – install it (Debian/Ubuntu: sudo apt install libnss3-tools; Fedora: sudo dnf install nss-tools) and run this again.".into(),
             ));
         }
     } else {
-        notes.push(Note::warn(format!("Add {path} to the trusted root certificates of this system.")));
+        notes.push(Note::warn(format!(
+            "Add {path} to the trusted root certificates of this system."
+        )));
     }
     Ok(notes)
 }
@@ -844,12 +1131,22 @@ pub fn trust(device: &str, print_only: bool) -> Result<()> {
         println!("{}", n.line());
     }
     if cfg!(target_os = "linux") {
-        println!("  \x1b[2mFor curl and other tools as well: sudo cp {} /usr/local/share/ca-certificates/devcmd-t3-{}.crt && sudo update-ca-certificates\x1b[0m", peer_pem(&peer.slug).display(), peer.slug);
+        println!(
+            "  \x1b[2mFor curl and other tools as well: sudo cp {} /usr/local/share/ca-certificates/devcmd-t3-{}.crt && sudo update-ca-certificates\x1b[0m",
+            peer_pem(&peer.slug).display(),
+            peer.slug
+        );
     }
     crate::t3::offer_restart(false);
-    println!("  Link T3 Code here with {}: devcmd t3 link {} – or add it in T3 Code with https://<its address>:13773 (there: devcmd t3 proxy).", peer.name, peer.slug);
+    println!(
+        "  Link T3 Code here with {}: devcmd t3 link {} – or add it in T3 Code with https://<its address>:13773 (there: devcmd t3 proxy).",
+        peer.name, peer.slug
+    );
     if cfg!(target_os = "macos") {
-        println!("  \x1b[2mT3 Code's window reads the keychain at start: quit and reopen it to connect to {}.\x1b[0m", peer.name);
+        println!(
+            "  \x1b[2mT3 Code's window reads the keychain at start: quit and reopen it to connect to {}.\x1b[0m",
+            peer.name
+        );
     }
     Ok(())
 }
@@ -862,17 +1159,26 @@ const TRUST_EVERY: Duration = Duration::from_secs(30 * 60);
 /// Re-trusts the CA of every device trusted here (`t3-ca-<slug>.pem`) that
 /// changed – e.g. a new CA after an update there. `true`: one changed.
 fn refresh_trust(log: fn(String)) -> bool {
-    let Ok(cfg) = Config::load() else { return false };
+    let Ok(cfg) = Config::load() else {
+        return false;
+    };
     let mut changed = false;
     for peer in &cfg.peers {
-        let Some(old) = trusted_pem(peer) else { continue };
+        let Some(old) = trusted_pem(peer) else {
+            continue;
+        };
         // Not reachable now: next time.
-        let Ok(pem) = fetch_ca(&cfg, peer, Duration::from_secs(15)) else { continue };
+        let Ok(pem) = fetch_ca(&cfg, peer, Duration::from_secs(15)) else {
+            continue;
+        };
         if pem.trim() == old.trim() {
             continue;
         }
         changed = true;
-        log(format!("t3 proxy: the certificate authority of {} changed – trusting the new one", peer.name));
+        log(format!(
+            "t3 proxy: the certificate authority of {} changed – trusting the new one",
+            peer.name
+        ));
         match install(peer, &pem, false) {
             Ok(notes) => {
                 for n in &notes {
@@ -881,11 +1187,17 @@ fn refresh_trust(log: fn(String)) -> bool {
                 if cfg!(target_os = "macos") {
                     crate::notify::send(
                         &format!("T3 Code: new certificate from {}", peer.name),
-                        &format!("T3 Code's server trusts it. For its window, run: devcmd t3 proxy trust {} (macOS asks for your password)", peer.slug),
+                        &format!(
+                            "T3 Code's server trusts it. For its window, run: devcmd t3 proxy trust {} (macOS asks for your password)",
+                            peer.slug
+                        ),
                     );
                 }
             }
-            Err(e) => log(format!("t3 proxy: trusting the new certificate of {}: {e:#}", peer.name)),
+            Err(e) => log(format!(
+                "t3 proxy: trusting the new certificate of {}: {e:#}",
+                peer.name
+            )),
         }
     }
     changed
@@ -900,7 +1212,10 @@ fn restart_for_trust(log: fn(String), first: bool) -> bool {
     let auto = Config::load().map(|c| c.t3.auto_restart).unwrap_or(false);
     if !auto {
         if first {
-            crate::notify::send("T3 Code needs a restart", "A trusted device's certificate changed – T3 Code reads it at start. Run: devcmd t3 restart --when-idle");
+            crate::notify::send(
+                "T3 Code needs a restart",
+                "A trusted device's certificate changed – T3 Code reads it at start. Run: devcmd t3 restart --when-idle",
+            );
         }
         return false;
     }
@@ -913,7 +1228,10 @@ fn restart_for_trust(log: fn(String), first: bool) -> bool {
         crate::t3::Restarted::NotRunning => false,
         crate::t3::Restarted::No(why) => {
             log(format!("t3 proxy: T3 Code not restarted: {why}"));
-            crate::notify::send("T3 Code needs a restart", "A trusted device's certificate changed – T3 Code reads it at start.");
+            crate::notify::send(
+                "T3 Code needs a restart",
+                "A trusted device's certificate changed – T3 Code reads it at start.",
+            );
             false
         }
     }
@@ -948,11 +1266,18 @@ pub fn bundle_path() -> PathBuf {
 /// Writes [`bundle_path`] from the trusted CAs (only when it changes: its time
 /// tells whether T3 Code must restart).
 fn node_bundle() -> Result<PathBuf> {
-    let dir = Config::path().parent().map(PathBuf::from).unwrap_or_default();
+    let dir = Config::path()
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_default();
     let mut files: Vec<PathBuf> = fs::read_dir(&dir)?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("t3-ca-") && n.ends_with(".pem")))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("t3-ca-") && n.ends_with(".pem"))
+        })
         .collect();
     files.sort();
     let mut out = String::new();
@@ -984,7 +1309,15 @@ fn set_block(file: &std::path::Path, body: &str) -> Result<bool> {
             kept.push('\n');
         }
     }
-    let new = format!("{}{}{BLOCK_START}\n{body}\n{BLOCK_END}\n", kept, if kept.is_empty() || kept.ends_with("\n\n") { "" } else { "\n" });
+    let new = format!(
+        "{}{}{BLOCK_START}\n{body}\n{BLOCK_END}\n",
+        kept,
+        if kept.is_empty() || kept.ends_with("\n\n") {
+            ""
+        } else {
+            "\n"
+        }
+    );
     if new == old {
         return Ok(false);
     }
@@ -1008,7 +1341,9 @@ fn login_shell() -> String {
     unsafe {
         let pw = libc::getpwuid(libc::getuid());
         if !pw.is_null() && !(*pw).pw_shell.is_null() {
-            return std::ffi::CStr::from_ptr((*pw).pw_shell).to_string_lossy().into_owned();
+            return std::ffi::CStr::from_ptr((*pw).pw_shell)
+                .to_string_lossy()
+                .into_owned();
         }
     }
     String::new()
@@ -1023,16 +1358,25 @@ fn node_trust() -> Result<String> {
         && !cur.is_empty()
         && cur != b
     {
-        bail!("NODE_EXTRA_CA_CERTS is already set to {cur} – add the certificates from {b} to that file");
+        bail!(
+            "NODE_EXTRA_CA_CERTS is already set to {cur} – add the certificates from {b} to that file"
+        );
     }
     let home = dirs::home_dir().ok_or_else(|| anyhow!("no home folder"))?;
     let shell = login_shell();
     let shell = shell.rsplit('/').next().unwrap_or_default();
     let posix = format!("[ -z \"$NODE_EXTRA_CA_CERTS\" ] && export NODE_EXTRA_CA_CERTS=\"{b}\"");
     let files: Vec<(PathBuf, String)> = match shell {
-        "fish" => vec![(home.join(".config/fish/conf.d/devcmd-t3.fish"), format!("set -q NODE_EXTRA_CA_CERTS; or set -gx NODE_EXTRA_CA_CERTS \"{b}\""))],
+        "fish" => vec![(
+            home.join(".config/fish/conf.d/devcmd-t3.fish"),
+            format!("set -q NODE_EXTRA_CA_CERTS; or set -gx NODE_EXTRA_CA_CERTS \"{b}\""),
+        )],
         "bash" => {
-            let login = [".bash_profile", ".bash_login"].iter().map(|f| home.join(f)).find(|p| p.exists()).unwrap_or_else(|| home.join(".profile"));
+            let login = [".bash_profile", ".bash_login"]
+                .iter()
+                .map(|f| home.join(f))
+                .find(|p| p.exists())
+                .unwrap_or_else(|| home.join(".profile"));
             vec![(login, posix.clone()), (home.join(".bashrc"), posix)]
         }
         // zsh reads .zshenv for every shell, also `zsh -ilc`.
@@ -1047,7 +1391,10 @@ fn node_trust() -> Result<String> {
     Ok(if changed.is_empty() {
         format!("T3 Code's server: trusts {b} (NODE_EXTRA_CA_CERTS)")
     } else {
-        format!("T3 Code's server: NODE_EXTRA_CA_CERTS={b} set in {}", changed.join(", "))
+        format!(
+            "T3 Code's server: NODE_EXTRA_CA_CERTS={b} set in {}",
+            changed.join(", ")
+        )
     })
 }
 
@@ -1069,7 +1416,10 @@ mod tests {
         assert!(is_local_ip(&"fd7a:115c:a1e0::1".parse().unwrap()));
         assert!(!is_local_ip(&"8.8.8.8".parse().unwrap()));
         assert!(!is_local_ip(&"172.32.0.1".parse().unwrap()));
-        let sub: Vec<String> = ["local", "ts.net", "box"].iter().map(|s| s.to_string()).collect();
+        let sub: Vec<String> = ["local", "ts.net", "box"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         assert!(permitted("Mac.local", &sub));
         assert!(permitted("box", &sub));
         assert!(!permitted("evil-local", &sub));
@@ -1079,12 +1429,31 @@ mod tests {
     #[test]
     fn heads() {
         let ip: IpAddr = "192.168.1.5".parse().unwrap();
-        let (h, b) = rewrite_head("GET / HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: 1.2.3.4\r\nforwarded: for=1\r\n\r\n", ip);
-        assert_eq!(h, "GET / HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: 192.168.1.5\r\nX-Forwarded-Proto: https\r\n\r\n");
+        let (h, b) = rewrite_head(
+            "GET / HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: 1.2.3.4\r\nforwarded: for=1\r\n\r\n",
+            ip,
+        );
+        assert_eq!(
+            h,
+            "GET / HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: 192.168.1.5\r\nX-Forwarded-Proto: https\r\n\r\n"
+        );
         assert_eq!(b, Body::None);
-        assert_eq!(rewrite_head("POST /a HTTP/1.1\r\nContent-Length: 12\r\n\r\n", ip).1, Body::Length(12));
-        assert_eq!(rewrite_head("GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n", ip).1, Body::Raw);
-        assert_eq!(rewrite_head("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", ip).1, Body::Raw);
+        assert_eq!(
+            rewrite_head("POST /a HTTP/1.1\r\nContent-Length: 12\r\n\r\n", ip).1,
+            Body::Length(12)
+        );
+        assert_eq!(
+            rewrite_head(
+                "GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+                ip
+            )
+            .1,
+            Body::Raw
+        );
+        assert_eq!(
+            rewrite_head("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", ip).1,
+            Body::Raw
+        );
     }
 
     #[test]
@@ -1096,22 +1465,46 @@ mod tests {
         assert!(set_block(&f, "X=1").unwrap());
         assert!(!set_block(&f, "X=1").unwrap());
         assert!(set_block(&f, "X=2").unwrap());
-        assert_eq!(fs::read_to_string(&f).unwrap(), format!("export A=1\n\n{BLOCK_START}\nX=2\n{BLOCK_END}\n"));
+        assert_eq!(
+            fs::read_to_string(&f).unwrap(),
+            format!("export A=1\n\n{BLOCK_START}\nX=2\n{BLOCK_END}\n")
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn certificates() {
-        let meta = CaMeta { v: CA_VERSION, cn: "test".into(), dns: vec!["localhost".into(), "local".into()] };
+        let meta = CaMeta {
+            v: CA_VERSION,
+            cn: "test".into(),
+            dns: vec!["localhost".into(), "local".into()],
+        };
         let mut p = ca_params(&meta);
         validity(&mut p, -2, 3650);
         let key = KeyPair::generate().unwrap();
         let cert = p.self_signed(&key).unwrap().der().to_vec();
         let ca = Ca { cert, key, meta };
-        let k = leaf(&ca, &Names { dns: vec!["localhost".into(), "mac.local".into()], ips: vec!["192.168.1.2".parse().unwrap()] }).unwrap();
+        let k = leaf(
+            &ca,
+            &Names {
+                dns: vec!["localhost".into(), "mac.local".into()],
+                ips: vec!["192.168.1.2".parse().unwrap()],
+            },
+        )
+        .unwrap();
         assert_eq!(k.cert.len(), 2);
         // BoringSSL (T3 Code's Node) rejects IP address constraints.
-        assert!(constraints(&["local".into()]).permitted_subtrees.iter().all(|t| matches!(t, GeneralSubtree::DnsName(_))));
-        assert_eq!(serde_json::from_str::<CaMeta>(r#"{"cn":"x","dns":[]}"#).unwrap().v, 0);
+        assert!(
+            constraints(&["local".into()])
+                .permitted_subtrees
+                .iter()
+                .all(|t| matches!(t, GeneralSubtree::DnsName(_)))
+        );
+        assert_eq!(
+            serde_json::from_str::<CaMeta>(r#"{"cn":"x","dns":[]}"#)
+                .unwrap()
+                .v,
+            0
+        );
     }
 }

@@ -37,7 +37,10 @@ pub struct Entry {
 }
 
 fn path() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("devcmd").join("audit.jsonl")
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("devcmd")
+        .join("audit.jsonl")
 }
 
 static RECENT: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
@@ -58,8 +61,19 @@ pub fn record(peer_id: &str, what: &str, detail: &str) {
         recent.insert(key, Instant::now());
     }
     let cfg = Config::load_raw().unwrap_or_default();
-    let device = cfg.peers.iter().find(|p| p.id == peer_id).map(|p| p.name.clone()).unwrap_or_else(|| format!("unknown {}", &peer_id[..peer_id.len().min(6)]));
-    let e = Entry { t: unix_now(), device, peer: peer_id.to_string(), what: what.to_string(), detail: detail.to_string() };
+    let device = cfg
+        .peers
+        .iter()
+        .find(|p| p.id == peer_id)
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| format!("unknown {}", &peer_id[..peer_id.len().min(6)]));
+    let e = Entry {
+        t: unix_now(),
+        device,
+        peer: peer_id.to_string(),
+        what: what.to_string(),
+        detail: detail.to_string(),
+    };
     let _ = append(&path(), &e);
 }
 
@@ -98,7 +112,15 @@ pub fn expire_loop(log: fn(String)) {
                 let gone = cfg.expire_shares(unix_now());
                 if !gone.is_empty() && cfg.save().is_ok() {
                     for t in gone {
-                        let who = if t.peer.is_empty() { "all paired devices".to_string() } else { cfg.peers.iter().find(|p| p.id == t.peer).map(|p| p.name.clone()).unwrap_or_else(|| t.peer.clone()) };
+                        let who = if t.peer.is_empty() {
+                            "all paired devices".to_string()
+                        } else {
+                            cfg.peers
+                                .iter()
+                                .find(|p| p.id == t.peer)
+                                .map(|p| p.name.clone())
+                                .unwrap_or_else(|| t.peer.clone())
+                        };
                         log(format!("share ended: {} for {who} (time limit)", t.what));
                     }
                 }
@@ -114,12 +136,18 @@ pub fn read() -> Vec<Entry> {
 }
 
 fn read_from(path: &Path) -> Vec<Entry> {
-    fs::read_to_string(path).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
 }
 
 /// Entries matching the filters, oldest first.
 pub fn query(since_secs: Option<u64>, device: Option<&str>, what: Option<&str>) -> Vec<Entry> {
-    let from = since_secs.map(|s| unix_now().saturating_sub(s)).unwrap_or(0);
+    let from = since_secs
+        .map(|s| unix_now().saturating_sub(s))
+        .unwrap_or(0);
     let cfg = Config::load_raw().unwrap_or_default();
     // A device may be given by name, slug or id.
     let peer_id = device.and_then(|d| cfg.peer(d).map(|p| p.id.clone()));
@@ -128,7 +156,9 @@ pub fn query(since_secs: Option<u64>, device: Option<&str>, what: Option<&str>) 
         .filter(|e| e.t >= from)
         .filter(|e| match device {
             None => true,
-            Some(d) => peer_id.as_deref() == Some(e.peer.as_str()) || e.device.eq_ignore_ascii_case(d),
+            Some(d) => {
+                peer_id.as_deref() == Some(e.peer.as_str()) || e.device.eq_ignore_ascii_case(d)
+            }
         })
         .filter(|e| what.is_none_or(|w| e.what.eq_ignore_ascii_case(w)))
         .collect()
@@ -148,28 +178,50 @@ fn local_time(t: u64) -> String {
 }
 
 /// `devcmd audit [--since 1d] [--device X] [--what shell] [--json]`
-pub fn run(since: Option<String>, device: Option<String>, what: Option<String>, json: bool) -> Result<()> {
-    let since_secs = since.as_deref().map(crate::config::parse_for_time).transpose()?;
+pub fn run(
+    since: Option<String>,
+    device: Option<String>,
+    what: Option<String>,
+    json: bool,
+) -> Result<()> {
+    let since_secs = since
+        .as_deref()
+        .map(crate::config::parse_for_time)
+        .transpose()?;
     let list = query(since_secs, device.as_deref(), what.as_deref());
     if json {
         println!("{}", serde_json::to_string_pretty(&list)?);
         return Ok(());
     }
     if list.is_empty() {
-        println!("No use of this device by paired devices recorded{}.", since.map(|s| format!(" in the last {s}")).unwrap_or_default());
+        println!(
+            "No use of this device by paired devices recorded{}.",
+            since
+                .map(|s| format!(" in the last {s}"))
+                .unwrap_or_default()
+        );
         return Ok(());
     }
     // Show the newest 500.
     let shown = &list[list.len().saturating_sub(500)..];
-    println!("\x1b[1m{:<16}  {:<16} {:<10} DETAIL\x1b[0m", "TIME", "DEVICE", "WHAT");
+    println!(
+        "\x1b[1m{:<16}  {:<16} {:<10} DETAIL\x1b[0m",
+        "TIME", "DEVICE", "WHAT"
+    );
     let mut cache: HashMap<u64, String> = HashMap::new();
     for e in shown {
         let minute = e.t / 60 * 60;
-        let when = cache.entry(minute).or_insert_with(|| local_time(minute)).clone();
+        let when = cache
+            .entry(minute)
+            .or_insert_with(|| local_time(minute))
+            .clone();
         println!("{when:<16}  {:<16} {:<10} {}", e.device, e.what, e.detail);
     }
     if list.len() > shown.len() {
-        println!("\x1b[2m… {} older entries – narrow it with --since, --device or --what\x1b[0m", list.len() - shown.len());
+        println!(
+            "\x1b[2m… {} older entries – narrow it with --since, --device or --what\x1b[0m",
+            list.len() - shown.len()
+        );
     }
     Ok(())
 }
@@ -184,7 +236,17 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let p = dir.join("audit.jsonl");
         for i in 0..50 {
-            append(&p, &Entry { t: i, device: "mac".into(), peer: "abc".into(), what: "shell".into(), detail: format!("#{i}") }).unwrap();
+            append(
+                &p,
+                &Entry {
+                    t: i,
+                    device: "mac".into(),
+                    peer: "abc".into(),
+                    what: "shell".into(),
+                    detail: format!("#{i}"),
+                },
+            )
+            .unwrap();
         }
         // Small limits: rotate down to 10 lines.
         rotate(&p, 100, 10).unwrap();

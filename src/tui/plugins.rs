@@ -22,7 +22,9 @@ use ratatui::widgets::ListItem;
 use super::lua::{OptVal, Req, Runtime, Shared, caller, fmt_err};
 use super::*;
 use crate::plugins::{self as pm, LazyKey, Op, Outcome, Progress, Spec, Status};
-use crate::tui::theme::{self as th, ACCENT, GREEN, MAUVE, OVERLAY, PEACH, RED, TEAL, TEXT, YELLOW};
+use crate::tui::theme::{
+    self as th, ACCENT, GREEN, MAUVE, OVERLAY, PEACH, RED, TEAL, TEXT, YELLOW,
+};
 use crate::tui::ui;
 
 thread_local! {
@@ -126,14 +128,27 @@ fn strings(v: Value) -> mlua::Result<Vec<String>> {
 /// One entry of `devcmd.plugins({ … })`.
 fn parse(lua: &Lua, v: Value) -> mlua::Result<(Spec, Hooks)> {
     let t = match v {
-        Value::String(s) => return Ok((Spec::new(&s.to_string_lossy(), None, None).map_err(|e| rt_err(e.to_string()))?, Hooks::default())),
+        Value::String(s) => {
+            return Ok((
+                Spec::new(&s.to_string_lossy(), None, None).map_err(|e| rt_err(e.to_string()))?,
+                Hooks::default(),
+            ));
+        }
         Value::Table(t) => t,
-        _ => return Err(rt_err("a string \"user/repo\" or a table { \"user/repo\", … }")),
+        _ => {
+            return Err(rt_err(
+                "a string \"user/repo\" or a table { \"user/repo\", … }",
+            ));
+        }
     };
     let s = |k: &str| t.get::<Option<String>>(k);
-    let src = t.get::<Option<String>>(1)?.or(s("url")?).unwrap_or_default();
+    let src = t
+        .get::<Option<String>>(1)?
+        .or(s("url")?)
+        .unwrap_or_default();
     let dev = s("dev")?.or(s("dir")?);
-    let mut spec = Spec::new(&src, dev.as_deref(), s("name")?.as_deref()).map_err(|e| rt_err(e.to_string()))?;
+    let mut spec = Spec::new(&src, dev.as_deref(), s("name")?.as_deref())
+        .map_err(|e| rt_err(e.to_string()))?;
     spec.branch = s("branch")?;
     spec.tag = s("tag")?.or(s("version")?);
     spec.commit = s("commit")?;
@@ -148,10 +163,19 @@ fn parse(lua: &Lua, v: Value) -> mlua::Result<(Spec, Hooks)> {
     spec.lazy.cmds = strings(t.get("cmd")?).map_err(|e| rt_err(format!("cmd: {e}")))?;
     let key = |v: Value| -> mlua::Result<LazyKey> {
         match v {
-            Value::String(s) => Ok(LazyKey { lhs: s.to_string_lossy(), mode: "normal".into(), desc: String::new() }),
+            Value::String(s) => Ok(LazyKey {
+                lhs: s.to_string_lossy(),
+                mode: "normal".into(),
+                desc: String::new(),
+            }),
             Value::Table(k) => Ok(LazyKey {
-                lhs: k.get::<Option<String>>(1)?.ok_or_else(|| rt_err("keys: { \"<lhs>\", mode = …, desc = … }"))?,
-                mode: k.get::<Option<String>>("mode")?.filter(|m| !m.is_empty() && m != "n").unwrap_or_else(|| "normal".into()),
+                lhs: k
+                    .get::<Option<String>>(1)?
+                    .ok_or_else(|| rt_err("keys: { \"<lhs>\", mode = …, desc = … }"))?,
+                mode: k
+                    .get::<Option<String>>("mode")?
+                    .filter(|m| !m.is_empty() && m != "n")
+                    .unwrap_or_else(|| "normal".into()),
                 desc: k.get::<Option<String>>("desc")?.unwrap_or_default(),
             }),
             _ => Err(rt_err("keys: a string or { \"<lhs>\", mode = … }")),
@@ -159,7 +183,10 @@ fn parse(lua: &Lua, v: Value) -> mlua::Result<(Spec, Hooks)> {
     };
     spec.lazy.keys = match t.get::<Value>("keys")? {
         Value::Nil => Vec::new(),
-        Value::Table(k) => k.sequence_values::<Value>().map(|v| v.and_then(key)).collect::<mlua::Result<_>>()?,
+        Value::Table(k) => k
+            .sequence_values::<Value>()
+            .map(|v| v.and_then(key))
+            .collect::<mlua::Result<_>>()?,
         v => vec![key(v)?],
     };
     match t.get::<Option<bool>>("lazy")? {
@@ -215,22 +242,42 @@ pub fn load(lua: &Lua, sh: &Rc<RefCell<Shared>>, name: &str, why: &str) -> Optio
         if p.info.get(name).is_some_and(|i| i.loaded) {
             return Some(false);
         }
-        (p.specs.iter().find(|x| x.name == name).cloned(), p.root.clone(), p.cfg_dir.clone(), p.hooks.get(name).cloned().unwrap_or_default())
+        (
+            p.specs.iter().find(|x| x.name == name).cloned(),
+            p.root.clone(),
+            p.cfg_dir.clone(),
+            p.hooks.get(name).cloned().unwrap_or_default(),
+        )
     };
     let Some(spec) = spec else {
-        notify(sh, Level::Error, format!("no plugin \"{name}\" in the spec"));
+        notify(
+            sh,
+            Level::Error,
+            format!("no plugin \"{name}\" in the spec"),
+        );
         return None;
     };
     let dir = spec.dir(&root);
     if !spec.enabled || !dir.is_dir() {
-        let msg = if spec.enabled { format!("plugin {name} is not installed – <leader>P, I installs it") } else { format!("plugin {name} is disabled") };
+        let msg = if spec.enabled {
+            format!("plugin {name} is not installed – <leader>P, I installs it")
+        } else {
+            format!("plugin {name} is disabled")
+        };
         notify(sh, Level::Error, msg);
         return None;
     }
     let t0 = Instant::now();
     let prev = {
         let mut s = sh.borrow_mut();
-        s.plugins.info.insert(name.to_string(), LoadInfo { loaded: true, trigger: why.to_string(), ..Default::default() });
+        s.plugins.info.insert(
+            name.to_string(),
+            LoadInfo {
+                loaded: true,
+                trigger: why.to_string(),
+                ..Default::default()
+            },
+        );
         s.plugins.owner.replace(name.to_string())
     };
     let mut errors = Vec::new();
@@ -238,7 +285,14 @@ pub fn load(lua: &Lua, sh: &Rc<RefCell<Shared>>, name: &str, why: &str) -> Optio
     if let Err(e) = add_path(lua, &cfg_dir, &dir) {
         errors.push(short(&e));
     }
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("plugin")).map(|rd| rd.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "lua")).collect()).unwrap_or_default();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("plugin"))
+        .map(|rd| {
+            rd.filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "lua"))
+                .collect()
+        })
+        .unwrap_or_default();
     files.sort();
     for f in files {
         match std::fs::read_to_string(&f) {
@@ -263,14 +317,23 @@ pub fn load(lua: &Lua, sh: &Rc<RefCell<Shared>>, name: &str, why: &str) -> Optio
                 p.set("url", spec.url.clone())?;
                 lua.registry_value::<Function>(f)?.call::<()>((p, opts))
             }
-            Config::Setup | Config::None if matches!(hooks.config, Config::Setup) || hooks.opts.is_some() => {
-                let m = lua.globals().get::<Function>("require")?.call::<Value>(spec.module())?;
+            Config::Setup | Config::None
+                if matches!(hooks.config, Config::Setup) || hooks.opts.is_some() =>
+            {
+                let m = lua
+                    .globals()
+                    .get::<Function>("require")?
+                    .call::<Value>(spec.module())?;
                 let setup = match &m {
                     Value::Table(t) => t.get::<Option<Function>>("setup")?,
                     _ => None,
                 };
                 let setup = setup.ok_or_else(|| rt_err(format!("{name}: module \"{}\" has no setup() for opts – set main = \"…\" or config", spec.module())))?;
-                let opts = if opts.is_nil() { Value::Table(lua.create_table()?) } else { opts };
+                let opts = if opts.is_nil() {
+                    Value::Table(lua.create_table()?)
+                } else {
+                    opts
+                };
                 setup.call::<()>(opts)
             }
             _ => Ok(()),
@@ -283,15 +346,28 @@ pub fn load(lua: &Lua, sh: &Rc<RefCell<Shared>>, name: &str, why: &str) -> Optio
     let mut s = sh.borrow_mut();
     s.plugins.owner = prev;
     for e in &errors {
-        s.reqs.push(Req::Notify(Level::Error, format!("plugin {name}: {e}")));
+        s.reqs
+            .push(Req::Notify(Level::Error, format!("plugin {name}: {e}")));
     }
-    s.plugins.info.insert(name.to_string(), LoadInfo { loaded: true, ms, errors, trigger: why.to_string() });
+    s.plugins.info.insert(
+        name.to_string(),
+        LoadInfo {
+            loaded: true,
+            ms,
+            errors,
+            trigger: why.to_string(),
+        },
+    );
     Some(true)
 }
 
 /// Mappings, commands and autocommands that load a lazy plugin.
 fn stubs(lua: &Lua, sh: &Rc<RefCell<Shared>>, spec: &Spec) -> mlua::Result<()> {
-    let f: Function = lua.globals().get::<Table>("devcmd")?.get::<Table>("_r")?.get("lazy")?;
+    let f: Function = lua
+        .globals()
+        .get::<Table>("devcmd")?
+        .get::<Table>("_r")?
+        .get("lazy")?;
     let keys = lua.create_table()?;
     for k in &spec.lazy.keys {
         let t = lua.create_table()?;
@@ -301,13 +377,24 @@ fn stubs(lua: &Lua, sh: &Rc<RefCell<Shared>>, spec: &Spec) -> mlua::Result<()> {
         keys.push(t)?;
     }
     let prev = sh.borrow_mut().plugins.owner.replace(spec.name.clone());
-    let r = f.call::<()>((spec.name.clone(), keys, spec.lazy.cmds.clone(), spec.lazy.events.clone()));
+    let r = f.call::<()>((
+        spec.name.clone(),
+        keys,
+        spec.lazy.cmds.clone(),
+        spec.lazy.events.clone(),
+    ));
     sh.borrow_mut().plugins.owner = prev;
     r
 }
 
 /// `devcmd.plugins` and the helpers of the prelude.
-pub fn api(lua: &Lua, devcmd: &Table, r: &Table, sh: &Rc<RefCell<Shared>>, dir: &Path) -> mlua::Result<()> {
+pub fn api(
+    lua: &Lua,
+    devcmd: &Table,
+    r: &Table,
+    sh: &Rc<RefCell<Shared>>,
+    dir: &Path,
+) -> mlua::Result<()> {
     sh.borrow_mut().plugins.cfg_dir = dir.to_path_buf();
     let (s, d) = (sh.clone(), dir.to_path_buf());
     devcmd.set(
@@ -348,8 +435,16 @@ pub fn api(lua: &Lua, devcmd: &Table, r: &Table, sh: &Rc<RefCell<Shared>>, dir: 
                 } else if spec.is_lazy() {
                     if let Err(e) = stubs(lua, &s, spec) {
                         let mut sh = s.borrow_mut();
-                        sh.plugins.info.entry(spec.name.clone()).or_default().errors.push(fmt_err(&e, &d));
-                        sh.reqs.push(Req::Notify(Level::Error, format!("plugin {}: {}", spec.name, fmt_err(&e, &d))));
+                        sh.plugins
+                            .info
+                            .entry(spec.name.clone())
+                            .or_default()
+                            .errors
+                            .push(fmt_err(&e, &d));
+                        sh.reqs.push(Req::Notify(
+                            Level::Error,
+                            format!("plugin {}: {}", spec.name, fmt_err(&e, &d)),
+                        ));
                     }
                 } else {
                     load(lua, &s, &spec.name, "startup");
@@ -357,13 +452,26 @@ pub fn api(lua: &Lua, devcmd: &Table, r: &Table, sh: &Rc<RefCell<Shared>>, dir: 
             }
             if !missing.is_empty() {
                 let n = missing.len();
-                notify(&s, Level::Info, format!("{n} plugin{} not installed ({}) – <leader>P, then I installs", if n == 1 { "" } else { "s" }, missing.join(", ")));
+                notify(
+                    &s,
+                    Level::Info,
+                    format!(
+                        "{n} plugin{} not installed ({}) – <leader>P, then I installs",
+                        if n == 1 { "" } else { "s" },
+                        missing.join(", ")
+                    ),
+                );
             }
             Ok(())
         })?,
     )?;
     let s = sh.clone();
-    r.set("plugin_load", lua.create_function(move |lua, (name, why): (String, Option<String>)| Ok(load(lua, &s, &name, why.as_deref().unwrap_or("lazy"))))?)?;
+    r.set(
+        "plugin_load",
+        lua.create_function(move |lua, (name, why): (String, Option<String>)| {
+            Ok(load(lua, &s, &name, why.as_deref().unwrap_or("lazy")))
+        })?,
+    )?;
     let s = sh.clone();
     r.set(
         "plugin_for_module",
@@ -378,7 +486,10 @@ pub fn api(lua: &Lua, devcmd: &Table, r: &Table, sh: &Rc<RefCell<Shared>>, dir: 
                 .iter()
                 .find(|x| {
                     let d = x.dir(&p.root).join("lua");
-                    x.enabled && !p.info.get(&x.name).is_some_and(|i| i.loaded) && (d.join(format!("{rel}.lua")).is_file() || d.join(&rel).join("init.lua").is_file())
+                    x.enabled
+                        && !p.info.get(&x.name).is_some_and(|i| i.loaded)
+                        && (d.join(format!("{rel}.lua")).is_file()
+                            || d.join(&rel).join("init.lua").is_file())
                 })
                 .map(|x| x.name.clone()))
         })?,
@@ -406,7 +517,9 @@ pub fn read_specs(dir: &Path) -> (Vec<Spec>, Vec<String>) {
     if path.exists()
         && let Err(e) = rt.exec_file(&path)
     {
-        warnings.push(format!("init.lua stopped early ({e}) – only plugins listed before that were read"));
+        warnings.push(format!(
+            "init.lua stopped early ({e}) – only plugins listed before that were read"
+        ));
     }
     let sh = rt.sh.borrow();
     warnings.splice(0..0, sh.plugins.warnings.iter().cloned());
@@ -419,8 +532,15 @@ pub fn add_to_block(text: &str, src: &str) -> Result<String, String> {
         return Err(format!("{src} is in init.lua already"));
     }
     let lines: Vec<&str> = text.split('\n').collect();
-    let marks: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.trim_start().starts_with("-- devcmd:plugins")).map(|(i, _)| i).collect();
-    let [i] = marks[..] else { return Err("no single `-- devcmd:plugins` line in init.lua".into()) };
+    let marks: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.trim_start().starts_with("-- devcmd:plugins"))
+        .map(|(i, _)| i)
+        .collect();
+    let [i] = marks[..] else {
+        return Err("no single `-- devcmd:plugins` line in init.lua".into());
+    };
     let indent: String = lines[i].chars().take_while(|c| c.is_whitespace()).collect();
     let mut out: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
     out.insert(i + 1, format!("{indent}\"{src}\","));
@@ -513,26 +633,53 @@ pub struct PluginsState {
 impl Default for PluginsState {
     fn default() -> Self {
         // Tests never look at the real data directory.
-        let root = if cfg!(test) { std::env::temp_dir().join("devcmd-test-no-plugins") } else { pm::root() };
-        PluginsState { pane: Pane::default(), root, rows: Vec::new(), progress: Default::default(), busy: None, results: BTreeMap::new(), updates: BTreeMap::new(), log: Vec::new(), view: View::Plugin, init_ms: 0.0 }
+        let root = if cfg!(test) {
+            std::env::temp_dir().join("devcmd-test-no-plugins")
+        } else {
+            pm::root()
+        };
+        PluginsState {
+            pane: Pane::default(),
+            root,
+            rows: Vec::new(),
+            progress: Default::default(),
+            busy: None,
+            results: BTreeMap::new(),
+            updates: BTreeMap::new(),
+            log: Vec::new(),
+            view: View::Plugin,
+            init_ms: 0.0,
+        }
     }
 }
 
 impl App {
     /// The spec and load info of the running init.lua.
     fn plugin_specs(&self) -> Vec<Spec> {
-        self.lua.as_ref().map(|rt| rt.sh.borrow().plugins.specs.clone()).unwrap_or_default()
+        self.lua
+            .as_ref()
+            .map(|rt| rt.sh.borrow().plugins.specs.clone())
+            .unwrap_or_default()
     }
 
     fn plugin_info(&self, name: &str) -> LoadInfo {
-        self.lua.as_ref().and_then(|rt| rt.sh.borrow().plugins.info.get(name).cloned()).unwrap_or_default()
+        self.lua
+            .as_ref()
+            .and_then(|rt| rt.sh.borrow().plugins.info.get(name).cloned())
+            .unwrap_or_default()
     }
 
     fn plugin_state(&self, s: &Spec) -> State {
         let info = self.plugin_info(&s.name);
         if !s.enabled {
             State::Disabled
-        } else if !info.errors.is_empty() || self.plugins.results.get(&s.name).is_some_and(|o| o.status == Status::Failed) {
+        } else if !info.errors.is_empty()
+            || self
+                .plugins
+                .results
+                .get(&s.name)
+                .is_some_and(|o| o.status == Status::Failed)
+        {
             State::Error
         } else if !s.installed(&self.plugins.root) {
             State::Missing
@@ -550,10 +697,16 @@ impl App {
     pub(super) fn plugins_rebuild(&mut self) {
         let sel = self.plugins.rows.get(self.plugins.pane.selected()).cloned();
         let specs = self.plugin_specs();
-        let mut items: Vec<(State, String)> = specs.iter().map(|s| (self.plugin_state(s), s.name.clone())).collect();
+        let mut items: Vec<(State, String)> = specs
+            .iter()
+            .map(|s| (self.plugin_state(s), s.name.clone()))
+            .collect();
         if !specs.is_empty() {
             for p in pm::clean_candidates(&self.plugins.root, &specs) {
-                let n = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let n = p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
                 if !n.starts_with('.') {
                     items.push((State::Stray, n));
                 }
@@ -562,19 +715,30 @@ impl App {
         items.sort();
         let mut rows = Vec::new();
         for (st, name) in items {
-            if !matches!(rows.iter().rev().find(|r| matches!(r, Row::Header(..))), Some(Row::Header(h, _)) if *h == st) {
+            if !matches!(rows.iter().rev().find(|r| matches!(r, Row::Header(..))), Some(Row::Header(h, _)) if *h == st)
+            {
                 rows.push(Row::Header(st, 0));
             }
-            if let Some(Row::Header(_, n)) = rows.iter_mut().rev().find(|r| matches!(r, Row::Header(..))) {
+            if let Some(Row::Header(_, n)) =
+                rows.iter_mut().rev().find(|r| matches!(r, Row::Header(..)))
+            {
                 *n += 1;
             }
             rows.push(Row::Plugin(name, st));
         }
         self.plugins.rows = rows;
         self.plugins.pane.set_len(self.plugins.rows.len());
-        let first = self.plugins.rows.iter().position(|r| matches!(r, Row::Plugin(..)));
+        let first = self
+            .plugins
+            .rows
+            .iter()
+            .position(|r| matches!(r, Row::Plugin(..)));
         let keep = sel.and_then(|s| match s {
-            Row::Plugin(n, _) => self.plugins.rows.iter().position(|r| matches!(r, Row::Plugin(m, _) if *m == n)),
+            Row::Plugin(n, _) => self
+                .plugins
+                .rows
+                .iter()
+                .position(|r| matches!(r, Row::Plugin(m, _) if *m == n)),
             Row::Header(..) => None,
         });
         if let Some(i) = keep.or(first) {
@@ -597,15 +761,24 @@ impl App {
         if let Some(b) = self.plugins.busy {
             return self.toast(Level::Info, format!("Plugins: {} is running", b.name()));
         }
-        let Some(dir) = self.lua_dir.clone() else { return self.toast(Level::Info, "Started with --clean: no init.lua, no plugins") };
+        let Some(dir) = self.lua_dir.clone() else {
+            return self.toast(Level::Info, "Started with --clean: no init.lua, no plugins");
+        };
         let specs = self.plugin_specs();
         if specs.is_empty() {
-            return self.toast(Level::Info, "No plugins in init.lua – a adds one (docs/plugins.md)");
+            return self.toast(
+                Level::Info,
+                "No plugins in init.lua – a adds one (docs/plugins.md)",
+            );
         }
         let root = self.plugins.root.clone();
         let mut ask = Vec::new();
         if matches!(op, Op::Install | Op::Sync) {
-            let new: Vec<String> = pm::missing(&specs, &root).iter().filter(|s| only.as_ref().is_none_or(|o| *o == s.name)).map(|s| format!("  {}  {}", s.name, s.url)).collect();
+            let new: Vec<String> = pm::missing(&specs, &root)
+                .iter()
+                .filter(|s| only.as_ref().is_none_or(|o| *o == s.name))
+                .map(|s| format!("  {}  {}", s.name, s.url))
+                .collect();
             if !new.is_empty() {
                 ask.push("Plugins run code with your permissions. Install:".to_string());
                 ask.extend(new);
@@ -623,27 +796,46 @@ impl App {
             }
         }
         if op == Op::Restore {
-            ask.push(format!("Check out the commits of {}?", dir.join(pm::LOCKFILE).display()));
+            ask.push(format!(
+                "Check out the commits of {}?",
+                dir.join(pm::LOCKFILE).display()
+            ));
         }
         let start = move |app: &mut App| app.plugins_start(op, only, specs, false);
         if ask.is_empty() {
             start(self);
         } else {
             let danger = matches!(op, Op::Clean | Op::Sync | Op::Restore);
-            self.ask_yes(&format!("Plugins: {}", op.name()), &ask.join("\n"), danger, start);
+            self.ask_yes(
+                &format!("Plugins: {}", op.name()),
+                &ask.join("\n"),
+                danger,
+                start,
+            );
         }
     }
 
     fn plugins_start(&mut self, op: Op, only: Option<String>, specs: Vec<Spec>, quiet: bool) {
-        let Some(dir) = self.lua_dir.clone() else { return };
+        let Some(dir) = self.lua_dir.clone() else {
+            return;
+        };
         self.plugins.busy = Some(op);
         if let Ok(mut p) = self.plugins.progress.lock() {
             p.clear();
         }
         let (root, progress) = (self.plugins.root.clone(), self.plugins.progress.clone());
         self.spawn(&format!("plugins {}", op.name()), move || {
-            let out = pm::run(op, &specs, only.as_deref(), &root, &dir.join(pm::LOCKFILE), &progress);
-            JobResult::Tool(Box::new(move |app: &mut App| app.plugins_done(op, out, quiet)))
+            let out = pm::run(
+                op,
+                &specs,
+                only.as_deref(),
+                &root,
+                &dir.join(pm::LOCKFILE),
+                &progress,
+            );
+            JobResult::Tool(Box::new(move |app: &mut App| {
+                app.plugins_done(op, out, quiet)
+            }))
         });
         self.plugins_rebuild();
     }
@@ -674,30 +866,60 @@ impl App {
             self.plugins.log = log;
         }
         let mut parts = Vec::new();
-        for (s, w) in [(Status::Installed, "installed"), (Status::Updated, "updated"), (Status::Restored, "restored"), (Status::Removed, "removed"), (Status::UpdateAvailable, "with updates"), (Status::Failed, "failed")] {
+        for (s, w) in [
+            (Status::Installed, "installed"),
+            (Status::Updated, "updated"),
+            (Status::Restored, "restored"),
+            (Status::Removed, "removed"),
+            (Status::UpdateAvailable, "with updates"),
+            (Status::Failed, "failed"),
+        ] {
             let n = count(s);
             if n > 0 {
                 parts.push(format!("{n} {w}"));
             }
         }
-        let summary = format!("Plugins {}: {}", op.name(), if parts.is_empty() { "nothing changed".to_string() } else { parts.join(", ") });
-        let reload = out.iter().any(|o| o.changed() && o.status != Status::Removed);
+        let summary = format!(
+            "Plugins {}: {}",
+            op.name(),
+            if parts.is_empty() {
+                "nothing changed".to_string()
+            } else {
+                parts.join(", ")
+            }
+        );
+        let reload = out
+            .iter()
+            .any(|o| o.changed() && o.status != Status::Removed);
         if reload && self.lua_dir.is_some() {
             self.lua_reload();
         }
-        let level = if count(Status::Failed) > 0 { Level::Error } else { Level::Success };
+        let level = if count(Status::Failed) > 0 {
+            Level::Error
+        } else {
+            Level::Success
+        };
         if !quiet {
             self.toast(level, summary);
         } else if !self.plugins.updates.is_empty() {
             let n = self.plugins.updates.len();
-            self.toast(Level::Info, format!("{n} plugin update{} available – <leader>P, U updates", if n == 1 { "" } else { "s" }));
+            self.toast(
+                Level::Info,
+                format!(
+                    "{n} plugin update{} available – <leader>P, U updates",
+                    if n == 1 { "" } else { "s" }
+                ),
+            );
         }
         self.plugins_rebuild();
     }
 
     /// After init.lua at startup: `devcmd.o.plugins_autocheck` looks for updates.
     pub fn plugins_startup(&mut self) {
-        if matches!(self.lua_opts.get("plugins_autocheck"), Some(OptVal::Bool(true))) {
+        if matches!(
+            self.lua_opts.get("plugins_autocheck"),
+            Some(OptVal::Bool(true))
+        ) {
             let specs = self.plugin_specs();
             if specs.iter().any(|s| s.managed() && s.enabled) {
                 self.plugins_start(Op::Check, None, specs, true);
@@ -709,7 +931,17 @@ impl App {
     /// tools, its modules) and loads it again.
     pub(super) fn plugin_reload(&mut self, name: &str) {
         let Some(rt) = &self.lua else { return };
-        let Some(spec) = rt.sh.borrow().plugins.specs.iter().find(|s| s.name == name).cloned() else { return };
+        let Some(spec) = rt
+            .sh
+            .borrow()
+            .plugins
+            .specs
+            .iter()
+            .find(|s| s.name == name)
+            .cloned()
+        else {
+            return;
+        };
         let dir = spec.dir(&self.plugins.root);
         {
             let mut sh = rt.sh.borrow_mut();
@@ -738,13 +970,18 @@ impl App {
         self.lua_drain();
         let info = self.plugin_info(name);
         if info.loaded && info.errors.is_empty() {
-            self.toast(Level::Success, format!("Reloaded {name} ({:.1} ms)", info.ms));
+            self.toast(
+                Level::Success,
+                format!("Reloaded {name} ({:.1} ms)", info.ms),
+            );
         }
         self.plugins_rebuild();
     }
 
     fn plugins_add(&mut self) {
-        let Some(dir) = self.lua_dir.clone() else { return self.toast(Level::Info, "Started with --clean: no init.lua") };
+        let Some(dir) = self.lua_dir.clone() else {
+            return self.toast(Level::Info, "Started with --clean: no init.lua");
+        };
         self.ask_text("Add a plugin", "user/repo or a git URL – added to init.lua at -- devcmd:plugins", "", move |app, src| {
             if src.is_empty() {
                 return;
@@ -787,8 +1024,16 @@ impl App {
         let mine = |p: &Option<String>| p.as_deref() == Some(name);
         for m in self.lua_maps.iter().filter(|m| mine(&m.plugin)) {
             if let super::lua::Op::Set(map) = &m.op {
-                let desc = if map.desc.is_empty() { map.target() } else { map.desc.clone() };
-                out.push(format!("keymap   {} {} → {desc}", m.mode, self.keys.notation(&m.lhs)));
+                let desc = if map.desc.is_empty() {
+                    map.target()
+                } else {
+                    map.desc.clone()
+                };
+                out.push(format!(
+                    "keymap   {} {} → {desc}",
+                    m.mode,
+                    self.keys.notation(&m.lhs)
+                ));
             }
         }
         if let Some(rt) = &self.lua {
@@ -797,7 +1042,14 @@ impl App {
                 out.push(format!("command  :{n} {}", c.desc));
             }
             for a in sh.autocmds.iter().filter(|a| mine(&a.plugin)) {
-                out.push(format!("autocmd  {}{}", a.event, a.pattern.as_ref().map(|p| format!(" {p}")).unwrap_or_default()));
+                out.push(format!(
+                    "autocmd  {}{}",
+                    a.event,
+                    a.pattern
+                        .as_ref()
+                        .map(|p| format!(" {p}"))
+                        .unwrap_or_default()
+                ));
             }
         }
         for t in self.lua_tools.iter().filter(|t| mine(&t.plugin)) {
@@ -832,7 +1084,10 @@ pub fn refresh(app: &mut App) {
 }
 
 fn field(k: &str, v: impl Into<String>, c: ratatui::style::Color) -> Line<'static> {
-    Line::from(vec![Span::styled(format!("{k:<10}"), th::subtle()), Span::styled(v.into(), Style::new().fg(c))])
+    Line::from(vec![
+        Span::styled(format!("{k:<10}"), th::subtle()),
+        Span::styled(v.into(), Style::new().fg(c)),
+    ])
 }
 
 fn heading(t: &str) -> Line<'static> {
@@ -841,7 +1096,13 @@ fn heading(t: &str) -> Line<'static> {
 
 pub fn detail(app: &mut App, force: bool) {
     let sel = app.plugin_selected();
-    let key = format!("plugins:{:?}:{:?}:{:?}:{}", app.plugins.view, sel, app.plugins.busy, app.plugins.results.len());
+    let key = format!(
+        "plugins:{:?}:{:?}:{:?}:{}",
+        app.plugins.view,
+        sel,
+        app.plugins.busy,
+        app.plugins.results.len()
+    );
     if !force && app.detail.key == key {
         return;
     }
@@ -851,10 +1112,25 @@ pub fn detail(app: &mut App, force: bool) {
     match app.plugins.view {
         View::Profile => {
             title = "Startup profile".into();
-            let mut loaded: Vec<(String, LoadInfo)> = specs.iter().map(|s| (s.name.clone(), app.plugin_info(&s.name))).filter(|(_, i)| i.loaded).collect();
+            let mut loaded: Vec<(String, LoadInfo)> = specs
+                .iter()
+                .map(|s| (s.name.clone(), app.plugin_info(&s.name)))
+                .filter(|(_, i)| i.loaded)
+                .collect();
             loaded.sort_by(|a, b| b.1.ms.total_cmp(&a.1.ms));
-            let total: f64 = loaded.iter().filter(|(_, i)| i.trigger == "startup").map(|(_, i)| i.ms).sum();
-            lines.push(field("init.lua", format!("{:.1} ms (plugins loaded at startup: {total:.1} ms)", app.plugins.init_ms), TEXT));
+            let total: f64 = loaded
+                .iter()
+                .filter(|(_, i)| i.trigger == "startup")
+                .map(|(_, i)| i.ms)
+                .sum();
+            lines.push(field(
+                "init.lua",
+                format!(
+                    "{:.1} ms (plugins loaded at startup: {total:.1} ms)",
+                    app.plugins.init_ms
+                ),
+                TEXT,
+            ));
             lines.push(Line::raw(""));
             let max = loaded.first().map(|(_, i)| i.ms).unwrap_or(0.0).max(0.001);
             for (n, i) in &loaded {
@@ -862,14 +1138,25 @@ pub fn detail(app: &mut App, force: bool) {
                 lines.push(Line::from(vec![
                     Span::styled(format!("{:<22}", ui::truncate(n, 22)), th::text()),
                     Span::styled(format!("{:>8.2} ms ", i.ms), th::subtle()),
-                    Span::styled("█".repeat(w.max(1)), Style::new().fg(if i.trigger == "startup" { PEACH } else { TEAL })),
+                    Span::styled(
+                        "█".repeat(w.max(1)),
+                        Style::new().fg(if i.trigger == "startup" { PEACH } else { TEAL }),
+                    ),
                     Span::styled(format!("  {}", i.trigger), th::subtle()),
                 ]));
             }
-            let lazy: Vec<&str> = specs.iter().filter(|s| s.enabled && s.is_lazy() && !app.plugin_info(&s.name).loaded).map(|s| s.name.as_str()).collect();
+            let lazy: Vec<&str> = specs
+                .iter()
+                .filter(|s| s.enabled && s.is_lazy() && !app.plugin_info(&s.name).loaded)
+                .map(|s| s.name.as_str())
+                .collect();
             if !lazy.is_empty() {
                 lines.push(Line::raw(""));
-                lines.push(field("not yet", format!("{} (lazy, cost nothing until loaded)", lazy.join(", ")), TEAL));
+                lines.push(field(
+                    "not yet",
+                    format!("{} (lazy, cost nothing until loaded)", lazy.join(", ")),
+                    TEAL,
+                ));
             }
             lines.push(Line::raw(""));
             lines.push(Line::styled("orange: loaded at startup · teal: loaded later (event, keys, command, require). p: back", th::subtle()));
@@ -877,10 +1164,16 @@ pub fn detail(app: &mut App, force: bool) {
         View::Log => {
             title = "Update log".into();
             if app.plugins.log.is_empty() {
-                lines.push(Line::styled("No updates yet – C checks for updates, U updates (L: back).", th::text()));
+                lines.push(Line::styled(
+                    "No updates yet – C checks for updates, U updates (L: back).",
+                    th::text(),
+                ));
             }
             for (n, msg, commits) in &app.plugins.log {
-                lines.push(Line::from(vec![Span::styled(n.clone(), th::bold(ACCENT)), Span::styled(format!("  {msg}"), th::subtle())]));
+                lines.push(Line::from(vec![
+                    Span::styled(n.clone(), th::bold(ACCENT)),
+                    Span::styled(format!("  {msg}"), th::subtle()),
+                ]));
                 for c in commits {
                     lines.push(Line::styled(format!("  {c}"), th::text()));
                 }
@@ -891,65 +1184,137 @@ pub fn detail(app: &mut App, force: bool) {
             None if specs.is_empty() => {
                 lines.push(Line::styled("No plugins yet.", th::bold(TEXT)));
                 lines.push(Line::raw(""));
-                for l in ["Plugins are git repositories with Lua code for this TUI – tools, keymaps, commands. List them in init.lua:", "", "  devcmd.plugins({", "    -- devcmd:plugins", "    \"user/repo\",", "    { \"user/other\", tag = \"v1.*\", event = \"ToolEnter\" },", "  })", "", "a adds one by URL (at the -- devcmd:plugins line), I installs, U updates. Plugins run code with your permissions – install only what you trust. docs/plugins.md"] {
+                for l in [
+                    "Plugins are git repositories with Lua code for this TUI – tools, keymaps, commands. List them in init.lua:",
+                    "",
+                    "  devcmd.plugins({",
+                    "    -- devcmd:plugins",
+                    "    \"user/repo\",",
+                    "    { \"user/other\", tag = \"v1.*\", event = \"ToolEnter\" },",
+                    "  })",
+                    "",
+                    "a adds one by URL (at the -- devcmd:plugins line), I installs, U updates. Plugins run code with your permissions – install only what you trust. docs/plugins.md",
+                ] {
                     lines.push(Line::styled(l.to_string(), th::text()));
                 }
             }
             None => {
-                lines.push(Line::styled(format!("{} plugins · {}", specs.len(), app.plugins.root.display()), th::text()));
+                lines.push(Line::styled(
+                    format!("{} plugins · {}", specs.len(), app.plugins.root.display()),
+                    th::text(),
+                ));
                 lines.push(Line::raw(""));
                 lines.push(Line::styled("I install · U update · S sync · X clean · C check · R restore (lockfile) · L log · p profile · r reload · a add", th::subtle()));
             }
             Some((name, st)) => {
                 title = name.clone();
                 let spec = specs.iter().find(|s| s.name == *name).cloned();
-                let dir = spec.as_ref().map(|s| s.dir(&app.plugins.root)).unwrap_or_else(|| app.plugins.root.join(name));
+                let dir = spec
+                    .as_ref()
+                    .map(|s| s.dir(&app.plugins.root))
+                    .unwrap_or_else(|| app.plugins.root.join(name));
                 lines.push(field("state", st.label(), st.color()));
                 if let Some(s) = &spec {
                     if s.managed() {
                         lines.push(field("url", s.url.clone(), ACCENT));
                     } else {
-                        lines.push(field("dev", "local directory, not managed by git here", MAUVE));
+                        lines.push(field(
+                            "dev",
+                            "local directory, not managed by git here",
+                            MAUVE,
+                        ));
                     }
                     lines.push(field("dir", dir.display().to_string(), TEXT));
                     lines.push(field("wants", s.wants(), TEXT));
                     if s.is_lazy() {
-                        lines.push(field("lazy", if s.lazy.is_empty() { "on require".to_string() } else { s.lazy.describe() }, TEAL));
+                        lines.push(field(
+                            "lazy",
+                            if s.lazy.is_empty() {
+                                "on require".to_string()
+                            } else {
+                                s.lazy.describe()
+                            },
+                            TEAL,
+                        ));
                     }
                 }
                 if dir.is_dir() {
                     if let Some(c) = pm::describe(&dir, "HEAD") {
                         lines.push(field("commit", c, TEXT));
                     }
-                    if let Some(l) = app.lua_dir.as_ref().map(|d| pm::read_lock(&d.join(pm::LOCKFILE))).and_then(|l| l.get(name).cloned()) {
-                        let b = if l.branch.is_empty() { String::new() } else { format!(" ({})", l.branch) };
-                        lines.push(field("locked", format!("{}{b}", pm::short(&l.commit)), TEXT));
+                    if let Some(l) = app
+                        .lua_dir
+                        .as_ref()
+                        .map(|d| pm::read_lock(&d.join(pm::LOCKFILE)))
+                        .and_then(|l| l.get(name).cloned())
+                    {
+                        let b = if l.branch.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" ({})", l.branch)
+                        };
+                        lines.push(field(
+                            "locked",
+                            format!("{}{b}", pm::short(&l.commit)),
+                            TEXT,
+                        ));
                     }
                 }
                 let info = app.plugin_info(name);
                 if info.loaded {
-                    lines.push(field("loaded", format!("{:.2} ms · {}", info.ms, info.trigger), GREEN));
+                    lines.push(field(
+                        "loaded",
+                        format!("{:.2} ms · {}", info.ms, info.trigger),
+                        GREEN,
+                    ));
                 }
-                if let Some(p) = app.plugins.progress.lock().ok().and_then(|p| p.get(name).cloned()).filter(|_| app.plugins.busy.is_some()) {
+                if let Some(p) = app
+                    .plugins
+                    .progress
+                    .lock()
+                    .ok()
+                    .and_then(|p| p.get(name).cloned())
+                    .filter(|_| app.plugins.busy.is_some())
+                {
                     lines.push(field("now", p, YELLOW));
                 } else if let Some(o) = app.plugins.results.get(name) {
-                    lines.push(field("last", format!("{} {}", pm::mark(o.status), o.msg), if o.status == Status::Failed { RED } else { TEXT }));
+                    lines.push(field(
+                        "last",
+                        format!("{} {}", pm::mark(o.status), o.msg),
+                        if o.status == Status::Failed {
+                            RED
+                        } else {
+                            TEXT
+                        },
+                    ));
                 }
                 if let Some(c) = app.plugins.updates.get(name) {
                     lines.push(Line::raw(""));
-                    lines.push(heading(&format!("{} new commit{} (U updates)", c.len(), if c.len() == 1 { "" } else { "s" })));
+                    lines.push(heading(&format!(
+                        "{} new commit{} (U updates)",
+                        c.len(),
+                        if c.len() == 1 { "" } else { "s" }
+                    )));
                     lines.extend(c.iter().map(|c| Line::styled(format!("  {c}"), th::text())));
                 }
                 if !info.errors.is_empty() {
                     lines.push(Line::raw(""));
                     lines.push(heading("Errors"));
-                    lines.extend(info.errors.iter().map(|e| Line::styled(format!("  {e}"), Style::new().fg(RED))));
+                    lines.extend(
+                        info.errors
+                            .iter()
+                            .map(|e| Line::styled(format!("  {e}"), Style::new().fg(RED))),
+                    );
                 }
                 let owned = app.plugin_owned(name);
                 if !owned.is_empty() {
                     lines.push(Line::raw(""));
                     lines.push(heading("Registered"));
-                    lines.extend(owned.into_iter().map(|o| Line::styled(format!("  {o}"), th::text())));
+                    lines.extend(
+                        owned
+                            .into_iter()
+                            .map(|o| Line::styled(format!("  {o}"), th::text())),
+                    );
                 }
                 let rm = readme(&dir);
                 if !rm.is_empty() {
@@ -960,14 +1325,30 @@ pub fn detail(app: &mut App, force: bool) {
             }
         },
     }
-    let scroll = if app.detail.key == key { app.detail.scroll } else { 0 };
-    app.detail = Detail { key, title, lines, height: app.detail.height, wrap: true, scroll, ..Default::default() };
+    let scroll = if app.detail.key == key {
+        app.detail.scroll
+    } else {
+        0
+    };
+    app.detail = Detail {
+        key,
+        title,
+        lines,
+        height: app.detail.height,
+        wrap: true,
+        scroll,
+        ..Default::default()
+    };
 }
 
 pub fn key(app: &mut App, key: KeyEvent) {
     let sel = app.plugin_selected();
     let toggle = |app: &mut App, v: View| {
-        app.plugins.view = if app.plugins.view == v { View::Plugin } else { v };
+        app.plugins.view = if app.plugins.view == v {
+            View::Plugin
+        } else {
+            v
+        };
         app.reload_detail(true);
     };
     match key.code {
@@ -989,8 +1370,13 @@ pub fn key(app: &mut App, key: KeyEvent) {
             app.focus = Focus::Detail;
         }
         KeyCode::Char('r') => match sel {
-            Some((n, State::Loaded | State::Error | State::Idle | State::Lazy | State::Update)) => app.plugin_reload(&n),
-            Some((n, _)) => app.toast(Level::Info, format!("{n} cannot be loaded (not installed, disabled or not in the spec)")),
+            Some((n, State::Loaded | State::Error | State::Idle | State::Lazy | State::Update)) => {
+                app.plugin_reload(&n)
+            }
+            Some((n, _)) => app.toast(
+                Level::Info,
+                format!("{n} cannot be loaded (not installed, disabled or not in the spec)"),
+            ),
             None => {}
         },
         KeyCode::Char('a') => app.plugins_add(),
@@ -999,9 +1385,22 @@ pub fn key(app: &mut App, key: KeyEvent) {
 }
 
 pub fn hints(app: &App) -> Vec<Hint> {
-    let mut h = vec![hint("I", "install", KeyCode::Char('I')), hint("U", "update", KeyCode::Char('U')), hint("S", "sync", KeyCode::Char('S')), hint("X", "clean", KeyCode::Char('X')), hint("C", "check", KeyCode::Char('C')), hint("R", "restore", KeyCode::Char('R')), hint("L", "log", KeyCode::Char('L')), hint("p", "profile", KeyCode::Char('p'))];
+    let mut h = vec![
+        hint("I", "install", KeyCode::Char('I')),
+        hint("U", "update", KeyCode::Char('U')),
+        hint("S", "sync", KeyCode::Char('S')),
+        hint("X", "clean", KeyCode::Char('X')),
+        hint("C", "check", KeyCode::Char('C')),
+        hint("R", "restore", KeyCode::Char('R')),
+        hint("L", "log", KeyCode::Char('L')),
+        hint("p", "profile", KeyCode::Char('p')),
+    ];
     if app.plugin_selected().is_some() {
-        h.extend([hint("⏎", "details", KeyCode::Enter), hint("u", "update this", KeyCode::Char('u')), hint("r", "reload", KeyCode::Char('r'))]);
+        h.extend([
+            hint("⏎", "details", KeyCode::Enter),
+            hint("u", "update this", KeyCode::Char('u')),
+            hint("r", "reload", KeyCode::Char('r')),
+        ]);
     }
     h.push(hint("a", "add", KeyCode::Char('a')));
     h
@@ -1010,7 +1409,15 @@ pub fn hints(app: &App) -> Vec<Hint> {
 pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
     let (list_area, detail_area) = ui::split(area, 50);
     let focused = app.focus == Focus::List;
-    let progress = if app.plugins.busy.is_some() { app.plugins.progress.lock().map(|p| p.clone()).unwrap_or_default() } else { BTreeMap::new() };
+    let progress = if app.plugins.busy.is_some() {
+        app.plugins
+            .progress
+            .lock()
+            .map(|p| p.clone())
+            .unwrap_or_default()
+    } else {
+        BTreeMap::new()
+    };
     let spin = ui::SPINNER[app.spinner % ui::SPINNER.len()];
     let specs = app.plugin_specs();
     let items: Vec<ListItem> = app
@@ -1018,22 +1425,56 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
         .rows
         .iter()
         .map(|r| match r {
-            Row::Header(st, n) => ListItem::new(Line::from(vec![Span::styled(st.heading().to_string(), th::bold(st.color())), Span::styled(format!(" ({n})"), th::subtle())])),
+            Row::Header(st, n) => ListItem::new(Line::from(vec![
+                Span::styled(st.heading().to_string(), th::bold(st.color())),
+                Span::styled(format!(" ({n})"), th::subtle()),
+            ])),
             Row::Plugin(name, st) => {
                 let info = app.plugin_info(name);
                 let spec = specs.iter().find(|s| s.name == *name);
-                let mut spans = vec![Span::styled("  ● ", Style::new().fg(st.color())), Span::styled(format!("{:<24}", ui::truncate(name, 24)), th::text())];
-                spans.push(Span::styled(if info.loaded { format!("{:>7.1} ms ", info.ms) } else { " ".repeat(11) }, th::subtle()));
+                let mut spans = vec![
+                    Span::styled("  ● ", Style::new().fg(st.color())),
+                    Span::styled(format!("{:<24}", ui::truncate(name, 24)), th::text()),
+                ];
+                spans.push(Span::styled(
+                    if info.loaded {
+                        format!("{:>7.1} ms ", info.ms)
+                    } else {
+                        " ".repeat(11)
+                    },
+                    th::subtle(),
+                ));
                 let (text, c) = if let Some(p) = progress.get(name) {
                     let busy = !p.starts_with(['✓', '·', '!', '-', '↑', '✗']);
-                    (if busy { format!("{spin} {p}") } else { p.clone() }, if busy { YELLOW } else { OVERLAY })
+                    (
+                        if busy {
+                            format!("{spin} {p}")
+                        } else {
+                            p.clone()
+                        },
+                        if busy { YELLOW } else { OVERLAY },
+                    )
                 } else if let Some(c) = app.plugins.updates.get(name) {
-                    (format!("{} new commit{}", c.len(), if c.len() == 1 { "" } else { "s" }), YELLOW)
+                    (
+                        format!(
+                            "{} new commit{}",
+                            c.len(),
+                            if c.len() == 1 { "" } else { "s" }
+                        ),
+                        YELLOW,
+                    )
                 } else if !info.errors.is_empty() {
                     (info.errors[0].clone(), RED)
                 } else {
                     match (st, spec) {
-                        (State::Lazy, Some(s)) => (if s.lazy.is_empty() { "on require".into() } else { s.lazy.describe() }, TEAL),
+                        (State::Lazy, Some(s)) => (
+                            if s.lazy.is_empty() {
+                                "on require".into()
+                            } else {
+                                s.lazy.describe()
+                            },
+                            TEAL,
+                        ),
                         (State::Missing, Some(s)) => (s.url.clone(), OVERLAY),
                         (_, Some(s)) if !s.managed() => ("dev".into(), MAUVE),
                         (_, Some(s)) => (s.wants(), OVERLAY),
@@ -1045,14 +1486,33 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
             }
         })
         .collect();
-    let loaded = specs.iter().filter(|s| app.plugin_info(&s.name).loaded).count();
+    let loaded = specs
+        .iter()
+        .filter(|s| app.plugin_info(&s.name).loaded)
+        .count();
     let extra = match app.plugins.busy {
         Some(op) => format!("{spin} {}", op.name()),
-        None => format!("{loaded}/{} loaded", specs.iter().filter(|s| s.enabled).count()),
+        None => format!(
+            "{loaded}/{} loaded",
+            specs.iter().filter(|s| s.enabled).count()
+        ),
     };
     let block = ui::pane_block(ui::title_line("Plugins", Some(extra), focused), focused);
-    let empty = if app.lua.is_none() { "Started with --clean: no init.lua" } else { "No plugins – a adds one, or devcmd.plugins({ … }) in init.lua" };
-    ui::render_list(f, app, ListId::Tool(Tab::Plugins), list_area, block, items, focused, empty);
+    let empty = if app.lua.is_none() {
+        "Started with --clean: no init.lua"
+    } else {
+        "No plugins – a adds one, or devcmd.plugins({ … }) in init.lua"
+    };
+    ui::render_list(
+        f,
+        app,
+        ListId::Tool(Tab::Plugins),
+        list_area,
+        block,
+        items,
+        focused,
+        empty,
+    );
     ui::draw_detail(f, app, detail_area);
 }
 
@@ -1064,7 +1524,10 @@ mod tests {
     use std::time::Duration;
 
     fn press(app: &mut App, c: char) {
-        app.feed_key(crate::tui::keys::event(KeyCode::Char(c), KeyModifiers::NONE), Instant::now());
+        app.feed_key(
+            crate::tui::keys::event(KeyCode::Char(c), KeyModifiers::NONE),
+            Instant::now(),
+        );
     }
 
     fn wait(app: &mut App) {
@@ -1077,21 +1540,36 @@ mod tests {
     }
 
     fn errors(app: &App) -> Vec<String> {
-        app.notes.items.iter().filter(|n| n.level == Level::Error).map(|n| n.text.clone()).collect()
+        app.notes
+            .items
+            .iter()
+            .filter(|n| n.level == Level::Error)
+            .map(|n| n.text.clone())
+            .collect()
     }
 
     fn screen(app: &mut App) -> String {
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 44)).unwrap();
         term.draw(|f| crate::tui::ui::draw(f, app)).unwrap();
         let buf = term.backend().buffer();
-        (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n")
+        (0..buf.area.height)
+            .map(|y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     #[test]
     fn add_to_block_inserts_at_the_marker() {
         let text = "devcmd.plugins({\n  -- devcmd:plugins\n  \"a/b\",\n})\n";
         let new = add_to_block(text, "c/d").unwrap();
-        assert_eq!(new, "devcmd.plugins({\n  -- devcmd:plugins\n  \"c/d\",\n  \"a/b\",\n})\n");
+        assert_eq!(
+            new,
+            "devcmd.plugins({\n  -- devcmd:plugins\n  \"c/d\",\n  \"a/b\",\n})\n"
+        );
         assert!(add_to_block(text, "a/b").unwrap_err().contains("already"));
         assert!(add_to_block("devcmd.plugins({})", "c/d").is_err());
     }
@@ -1106,19 +1584,46 @@ mod tests {
         let (repo, cfg) = (base.join("repo"), base.join("cfg"));
         std::fs::create_dir_all(&repo).unwrap();
         std::fs::create_dir_all(&cfg).unwrap();
-        std::process::Command::new("git").args(["init", "-q", "-b", "main"]).current_dir(&repo).output().unwrap();
+        std::process::Command::new("git")
+            .args(["init", "-q", "-b", "main"])
+            .current_dir(&repo)
+            .output()
+            .unwrap();
         let hello = fake_remote(
             &base,
             "devcmd-hello",
             &[
-                ("lua/hello.lua", "local M = {}\nfunction M.setup(o) devcmd.api.create_user_command('Hello', function() devcmd.notify('hello ' .. o.who) end, { desc = 'greets' }) end\nreturn M\n"),
-                ("plugin/keys.lua", "devcmd.keymap.set('normal', '<leader>H', 'Hello', { desc = 'say hello' })\n"),
+                (
+                    "lua/hello.lua",
+                    "local M = {}\nfunction M.setup(o) devcmd.api.create_user_command('Hello', function() devcmd.notify('hello ' .. o.who) end, { desc = 'greets' }) end\nreturn M\n",
+                ),
+                (
+                    "plugin/keys.lua",
+                    "devcmd.keymap.set('normal', '<leader>H', 'Hello', { desc = 'say hello' })\n",
+                ),
                 ("README.md", "# hello\nA greeting plugin.\n"),
             ],
         );
-        let lazy = fake_remote(&base, "lazyone", &[("lua/lazyone.lua", "local M = {}\nM.loaded = true\nreturn M\n"), ("plugin/a.lua", "devcmd.keymap.set('normal', 'Q', function() devcmd.notify('lazy Q') end)\ndevcmd.tool.register({ id = 'lz', title = 'Lazy tool', render = function() return {} end })\n")]);
+        let lazy = fake_remote(
+            &base,
+            "lazyone",
+            &[
+                (
+                    "lua/lazyone.lua",
+                    "local M = {}\nM.loaded = true\nreturn M\n",
+                ),
+                (
+                    "plugin/a.lua",
+                    "devcmd.keymap.set('normal', 'Q', function() devcmd.notify('lazy Q') end)\ndevcmd.tool.register({ id = 'lz', title = 'Lazy tool', render = function() return {} end })\n",
+                ),
+            ],
+        );
         let broken = fake_remote(&base, "broken", &[("plugin/x.lua", "\nerror('boom')\n")]);
-        let viareq = fake_remote(&base, "viareq", &[("lua/viareq/init.lua", "return { ok = 42 }\n")]);
+        let viareq = fake_remote(
+            &base,
+            "viareq",
+            &[("lua/viareq/init.lua", "return { ok = 42 }\n")],
+        );
         let init = format!(
             "devcmd.plugins({{\n  -- devcmd:plugins\n  {{ {hello:?}, opts = {{ who = 'you' }} }},\n  {{ {lazy:?}, keys = {{ 'Q' }}, cmd = 'Lz' }},\n  {{ {broken:?}, config = function() error('cfg failed') end }},\n  {{ {viareq:?}, lazy = true }},\n  {{ 'someone/off', enabled = false }},\n}})\n"
         );
@@ -1129,7 +1634,13 @@ mod tests {
         app.apply_tui_config();
         app.load_init(&cfg);
         assert!(errors(&app).is_empty(), "{:?}", errors(&app));
-        assert!(app.notes.items.iter().any(|n| n.text.contains("4 plugins not installed")), "no auto install, a notice");
+        assert!(
+            app.notes
+                .items
+                .iter()
+                .any(|n| n.text.contains("4 plugins not installed")),
+            "no auto install, a notice"
+        );
         assert!(!app.plugins.root.exists());
 
         // <leader>P opens the explorer; I asks with the URLs, then installs in the background.
@@ -1137,11 +1648,22 @@ mod tests {
         press(&mut app, 'P');
         assert_eq!(app.tab, Tab::Plugins);
         let s = screen(&mut app);
-        assert!(s.contains("Not installed") && s.contains("devcmd-hello") && s.contains("Disabled"), "{s}");
+        assert!(
+            s.contains("Not installed") && s.contains("devcmd-hello") && s.contains("Disabled"),
+            "{s}"
+        );
         press(&mut app, 'I');
-        let Some(Modal::Confirm { message, .. }) = &app.modal else { panic!("asks before installing") };
-        assert!(message.contains(&hello) && message.contains("permissions"), "{message}");
-        app.on_key(crate::tui::keys::event(KeyCode::Char('y'), KeyModifiers::NONE));
+        let Some(Modal::Confirm { message, .. }) = &app.modal else {
+            panic!("asks before installing")
+        };
+        assert!(
+            message.contains(&hello) && message.contains("permissions"),
+            "{message}"
+        );
+        app.on_key(crate::tui::keys::event(
+            KeyCode::Char('y'),
+            KeyModifiers::NONE,
+        ));
         assert!(app.plugins.busy.is_some());
         wait(&mut app);
         assert!(cfg.join(pm::LOCKFILE).exists());
@@ -1150,14 +1672,32 @@ mod tests {
 
         // Installed → init.lua reloaded: hello loaded with opts → setup, its keymap owned.
         let info = app.plugin_info("devcmd-hello");
-        assert!(info.loaded && info.errors.is_empty() && info.trigger == "startup", "{info:?}");
+        assert!(
+            info.loaded && info.errors.is_empty() && info.trigger == "startup",
+            "{info:?}"
+        );
         app.run_action("Hello");
         assert_eq!(app.toast.as_ref().unwrap().text, "hello you");
-        assert!(app.plugin_owned("devcmd-hello").iter().any(|o| o.contains("<leader>H") && o.contains("say hello")), "{:?}", app.plugin_owned("devcmd-hello"));
-        assert!(app.plugin_owned("devcmd-hello").iter().any(|o| o.contains(":Hello")));
+        assert!(
+            app.plugin_owned("devcmd-hello")
+                .iter()
+                .any(|o| o.contains("<leader>H") && o.contains("say hello")),
+            "{:?}",
+            app.plugin_owned("devcmd-hello")
+        );
+        assert!(
+            app.plugin_owned("devcmd-hello")
+                .iter()
+                .any(|o| o.contains(":Hello"))
+        );
         // Errors keep file:line relative to the plugin root.
         let b = app.plugin_info("broken");
-        assert!(b.errors.iter().any(|e| e.contains("broken/plugin/x.lua:2: boom")), "{b:?}");
+        assert!(
+            b.errors
+                .iter()
+                .any(|e| e.contains("broken/plugin/x.lua:2: boom")),
+            "{b:?}"
+        );
         assert!(b.errors.iter().any(|e| e.contains("cfg failed")), "{b:?}");
         // Lazy: not loaded until its key; the key then runs the plugin's own mapping.
         assert!(!app.plugin_info("lazyone").loaded);
@@ -1166,7 +1706,11 @@ mod tests {
         assert!(app.plugin_info("lazyone").loaded);
         assert_eq!(app.plugin_info("lazyone").trigger, "keys Q");
         assert_eq!(app.toast.as_ref().unwrap().text, "lazy Q");
-        assert!(app.plugin_owned("lazyone").iter().any(|o| o.contains("Lazy tool")));
+        assert!(
+            app.plugin_owned("lazyone")
+                .iter()
+                .any(|o| o.contains("Lazy tool"))
+        );
         // lazy = true: loaded by require.
         assert!(!app.plugin_info("viareq").loaded);
         app.lua_exec("devcmd.notify('req ' .. require('viareq').ok)");
@@ -1175,20 +1719,40 @@ mod tests {
 
         // Explorer: states, details with README and registrations, profile.
         app.set_tab(Tab::Plugins);
-        let i = app.plugins.rows.iter().position(|r| matches!(r, Row::Plugin(n, _) if n == "devcmd-hello")).unwrap();
+        let i = app
+            .plugins
+            .rows
+            .iter()
+            .position(|r| matches!(r, Row::Plugin(n, _) if n == "devcmd-hello"))
+            .unwrap();
         app.plugins.pane.select(i);
         app.reload_detail(true);
         let s = screen(&mut app);
-        assert!(s.contains("Errors") && s.contains("Loaded") && s.contains("A greeting plugin") && s.contains("Registered"), "{s}");
+        assert!(
+            s.contains("Errors")
+                && s.contains("Loaded")
+                && s.contains("A greeting plugin")
+                && s.contains("Registered"),
+            "{s}"
+        );
         press(&mut app, 'p');
         let s = screen(&mut app);
-        assert!(s.contains("Startup profile") && s.contains("init.lua"), "{s}");
+        assert!(
+            s.contains("Startup profile") && s.contains("init.lua"),
+            "{s}"
+        );
         press(&mut app, 'p');
 
         // r reloads one plugin: its registrations are replaced, not doubled.
         press(&mut app, 'r');
         assert_eq!(app.plugin_info("devcmd-hello").trigger, "reload");
-        assert_eq!(app.plugin_owned("devcmd-hello").iter().filter(|o| o.contains("<leader>H")).count(), 1);
+        assert_eq!(
+            app.plugin_owned("devcmd-hello")
+                .iter()
+                .filter(|o| o.contains("<leader>H"))
+                .count(),
+            1
+        );
         app.run_action("Hello");
         assert_eq!(app.toast.as_ref().unwrap().text, "hello you");
 
@@ -1197,7 +1761,15 @@ mod tests {
         press(&mut app, 'C');
         wait(&mut app);
         assert!(app.plugins.updates.contains_key("devcmd-hello"));
-        assert_eq!(app.plugin_state(&app.plugin_specs().into_iter().find(|s| s.name == "devcmd-hello").unwrap()), State::Update);
+        assert_eq!(
+            app.plugin_state(
+                &app.plugin_specs()
+                    .into_iter()
+                    .find(|s| s.name == "devcmd-hello")
+                    .unwrap()
+            ),
+            State::Update
+        );
         press(&mut app, 'L');
         let s = screen(&mut app);
         assert!(s.contains("better greeting"), "{s}");
@@ -1209,23 +1781,42 @@ mod tests {
         // a adds a plugin at the marker; X removes directories not in the spec.
         press(&mut app, 'a');
         for c in "me/extra".chars() {
-            app.on_key(crate::tui::keys::event(KeyCode::Char(c), KeyModifiers::NONE));
+            app.on_key(crate::tui::keys::event(
+                KeyCode::Char(c),
+                KeyModifiers::NONE,
+            ));
         }
         app.on_key(crate::tui::keys::event(KeyCode::Enter, KeyModifiers::NONE));
-        assert!(std::fs::read_to_string(cfg.join("init.lua")).unwrap().contains("  -- devcmd:plugins\n  \"me/extra\",\n"));
+        assert!(
+            std::fs::read_to_string(cfg.join("init.lua"))
+                .unwrap()
+                .contains("  -- devcmd:plugins\n  \"me/extra\",\n")
+        );
         assert!(app.plugin_specs().iter().any(|s| s.name == "extra"));
         std::fs::create_dir_all(app.plugins.root.join("stray")).unwrap();
         app.plugins_rebuild();
-        assert!(app.plugins.rows.iter().any(|r| matches!(r, Row::Plugin(n, State::Stray) if n == "stray")));
+        assert!(
+            app.plugins
+                .rows
+                .iter()
+                .any(|r| matches!(r, Row::Plugin(n, State::Stray) if n == "stray"))
+        );
         press(&mut app, 'X');
-        app.on_key(crate::tui::keys::event(KeyCode::Char('y'), KeyModifiers::NONE));
+        app.on_key(crate::tui::keys::event(
+            KeyCode::Char('y'),
+            KeyModifiers::NONE,
+        ));
         wait(&mut app);
         assert!(!app.plugins.root.join("stray").exists());
 
         // The CLI reads the same spec without loading anything.
         let (specs, warnings) = read_specs(&cfg);
         assert_eq!(specs.len(), 6, "{warnings:?}");
-        assert!(specs.iter().any(|s| !s.enabled && s.url == "https://github.com/someone/off.git"));
+        assert!(
+            specs
+                .iter()
+                .any(|s| !s.enabled && s.url == "https://github.com/someone/off.git")
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 }

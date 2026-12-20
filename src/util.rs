@@ -17,7 +17,12 @@ pub fn random_token() -> String {
     }
     for chunk in bytes.chunks_mut(8) {
         let mut h = RandomState::new().build_hasher();
-        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+        h.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0),
+        );
         let v = h.finish().to_le_bytes();
         for (b, r) in chunk.iter_mut().zip(v) {
             *b ^= r;
@@ -28,9 +33,10 @@ pub fn random_token() -> String {
 
 pub fn hostname() -> String {
     if let Ok(h) = std::env::var("HOSTNAME")
-        && !h.is_empty() {
-            return h;
-        }
+        && !h.is_empty()
+    {
+        return h;
+    }
     if let Ok(h) = std::fs::read_to_string("/etc/hostname") {
         let h = h.trim();
         if !h.is_empty() {
@@ -80,14 +86,21 @@ pub fn valid_repo_name(name: &str) -> bool {
         && parts.iter().all(|p| {
             !p.is_empty()
                 && !p.starts_with('.')
-                && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
         })
 }
 
 /// Turns a branch name into something usable as a directory name.
 pub fn slug(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect::<String>()
         .trim_matches('-')
         .to_string()
@@ -109,8 +122,14 @@ pub fn server_base_url(spec: &str) -> String {
 pub fn host_port(url: &str) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
     let authority = rest.split('/').next()?;
-    let authority = authority.rsplit_once('@').map(|(_, a)| a).unwrap_or(authority);
-    if authority.rsplit_once(':').is_some_and(|(_, p)| p.parse::<u16>().is_ok()) {
+    let authority = authority
+        .rsplit_once('@')
+        .map(|(_, a)| a)
+        .unwrap_or(authority);
+    if authority
+        .rsplit_once(':')
+        .is_some_and(|(_, p)| p.parse::<u16>().is_ok())
+    {
         Some(authority.to_string())
     } else {
         let port = if scheme == "https" { 443 } else { 80 };
@@ -126,7 +145,11 @@ pub fn utc_offset_at(ts: i64) -> i64 {
     unsafe {
         let t = ts as libc::time_t;
         let mut tm: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&t, &mut tm).is_null() { 0 } else { tm.tm_gmtoff as i64 }
+        if libc::localtime_r(&t, &mut tm).is_null() {
+            0
+        } else {
+            tm.tm_gmtoff as i64
+        }
     }
 }
 
@@ -160,7 +183,10 @@ pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec
     std::thread::scope(|s| {
         let f = &f;
         let handles: Vec<_> = items.iter().map(|i| s.spawn(move || f(i))).collect();
-        handles.into_iter().map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
     })
 }
 
@@ -178,18 +204,26 @@ pub fn local_datetime(ts: u64) -> (String, String) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    (format!("{y:04}-{m:02}-{d:02}"), format!("{:02}:{:02}", secs / 3600, (secs / 60) % 60))
+    (
+        format!("{y:04}-{m:02}-{d:02}"),
+        format!("{:02}:{:02}", secs / 3600, (secs / 60) % 60),
+    )
 }
 
 /// This devcmd binary (`DEVCMD_EXE` overrides it, for tests).
 pub fn self_exe() -> std::path::PathBuf {
-    std::env::var_os("DEVCMD_EXE").map(std::path::PathBuf::from).or_else(|| std::env::current_exe().ok()).unwrap_or_else(|| "devcmd".into())
+    std::env::var_os("DEVCMD_EXE")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+        .unwrap_or_else(|| "devcmd".into())
 }
 
 /// "~/x" → "$HOME/x".
 pub fn expand_tilde(p: &str) -> String {
     match (p.strip_prefix('~'), dirs::home_dir()) {
-        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", home.display()),
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
+            format!("{}{rest}", home.display())
+        }
         _ => p.to_string(),
     }
 }
@@ -234,14 +268,25 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn utc_offset_matches_date() {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
         for ts in [now, now - 182 * 86_400] {
-            let flag = if cfg!(target_os = "macos") { format!("-r{ts}") } else { format!("-d@{ts}") };
-            let out = std::process::Command::new("date").args([flag.as_str(), "+%z"]).output().unwrap();
+            let flag = if cfg!(target_os = "macos") {
+                format!("-r{ts}")
+            } else {
+                format!("-d@{ts}")
+            };
+            let out = std::process::Command::new("date")
+                .args([flag.as_str(), "+%z"])
+                .output()
+                .unwrap();
             let z = String::from_utf8_lossy(&out.stdout).trim().to_string();
             let sign = if z.starts_with('-') { -1 } else { 1 };
             let d = z.trim_start_matches(['+', '-']);
-            let want = sign * (d[0..2].parse::<i64>().unwrap() * 3600 + d[2..4].parse::<i64>().unwrap() * 60);
+            let want = sign
+                * (d[0..2].parse::<i64>().unwrap() * 3600 + d[2..4].parse::<i64>().unwrap() * 60);
             assert_eq!(utc_offset_at(ts), want, "{z}");
         }
     }
@@ -260,7 +305,10 @@ mod tests {
     fn urls() {
         assert_eq!(server_base_url("pc"), "http://pc:9420");
         assert_eq!(server_base_url("pc:1234/"), "http://pc:1234");
-        assert_eq!(host_port("http://u:p@pc:1234/x.git").as_deref(), Some("pc:1234"));
+        assert_eq!(
+            host_port("http://u:p@pc:1234/x.git").as_deref(),
+            Some("pc:1234")
+        );
         assert_eq!(host_port("http://pc/x").as_deref(), Some("pc:80"));
     }
 

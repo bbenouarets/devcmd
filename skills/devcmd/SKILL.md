@@ -109,7 +109,7 @@ devcmd clip --to <device> --file x.png  # a file (text or PNG) -> its clipboard;
 devcmd ls <device>:<path>               # list a folder of its home directory; needs `allow browse` there
 devcmd fetch <device>:<path> [dest]     # copy a file or folder from there (default: Downloads; never overwrites)
 devcmd status [<device>]                # CPU load, memory, free disk, uptime
-devcmd top [--on <device>] [-n 15] [-w]  # processes with the highest CPU/memory there
+devcmd top [--on <device>] [-n 15] [-w] [-m]  # processes with the highest CPU/memory there (-m: % of the whole device, not per core)
 devcmd wake <device> [--no-wait]        # Wake-on-LAN (MAC learned while it was online)
 devcmd address <device> [host[:port]] [--remove]   # extra addresses: Tailscale name/IP, VPN, fixed IP
 devcmd mirror add <device> [repo] | list | update | remove <device> [repo] [--delete]

@@ -37,13 +37,20 @@ const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STA
 
 /// Local folder for the files Go reads.
 pub fn dir() -> PathBuf {
-    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("devcmd").join("go")
+    dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("devcmd")
+        .join("go")
 }
 
 /// GOCACHEPROG value that starts this program.
 pub fn prog() -> String {
     let exe = crate::util::self_exe().display().to_string();
-    let exe = if exe.contains(' ') { format!("\"{exe}\"") } else { exe };
+    let exe = if exe.contains(' ') {
+        format!("\"{exe}\"")
+    } else {
+        exe
+    };
     format!("{exe} cache goprog")
 }
 
@@ -107,8 +114,16 @@ fn send(out: &Mutex<impl Write>, v: Value) {
 }
 
 /// Answers the go command's requests from `input` on `out` until "close" or EOF.
-fn serve<W: Write + Send>(mut input: impl BufRead, out: &Mutex<W>, root: &Path, remote: Option<&Remote>) -> Result<()> {
-    send(out, json!({"ID": 0, "KnownCommands": ["get", "put", "close"]}));
+fn serve<W: Write + Send>(
+    mut input: impl BufRead,
+    out: &Mutex<W>,
+    root: &Path,
+    remote: Option<&Remote>,
+) -> Result<()> {
+    send(
+        out,
+        json!({"ID": 0, "KnownCommands": ["get", "put", "close"]}),
+    );
     let (tx, rx) = mpsc::channel::<Job>();
     let rx = Mutex::new(rx);
     std::thread::scope(|s| -> Result<()> {
@@ -154,9 +169,16 @@ fn serve<W: Write + Send>(mut input: impl BufRead, out: &Mutex<W>, root: &Path, 
                     None => send(out, json!({"ID": req.id, "Miss": true})),
                 },
                 "put" => {
-                    let body = if req.body_size > 0 { read_body(&mut input) } else { Ok(Vec::new()) };
+                    let body = if req.body_size > 0 {
+                        read_body(&mut input)
+                    } else {
+                        Ok(Vec::new())
+                    };
                     let stored = body.and_then(|b| {
-                        let (Some(a), Some(o)) = (action, req.output.as_deref().and_then(id_hex)) else { bail!("put without ActionID or OutputID") };
+                        let (Some(a), Some(o)) = (action, req.output.as_deref().and_then(id_hex))
+                        else {
+                            bail!("put without ActionID or OutputID")
+                        };
                         put(root, &a, &o, &b).map(|(e, path)| (a, e, path))
                     });
                     match stored {
@@ -173,7 +195,10 @@ fn serve<W: Write + Send>(mut input: impl BufRead, out: &Mutex<W>, root: &Path, 
                     close = Some(req.id);
                     break Ok(());
                 }
-                other => send(out, json!({"ID": req.id, "Err": format!("unknown command {other:?}")})),
+                other => send(
+                    out,
+                    json!({"ID": req.id, "Err": format!("unknown command {other:?}")}),
+                ),
             }
         };
         // Pending lookups and uploads finish before the answer to "close".
@@ -198,14 +223,20 @@ fn read_body(input: &mut impl BufRead) -> Result<Vec<u8>> {
         }
     }
     let s = line.trim_ascii();
-    let s = s.strip_prefix(b"\"").and_then(|s| s.strip_suffix(b"\"")).ok_or_else(|| anyhow!("body is not a JSON string"))?;
+    let s = s
+        .strip_prefix(b"\"")
+        .and_then(|s| s.strip_suffix(b"\""))
+        .ok_or_else(|| anyhow!("body is not a JSON string"))?;
     Ok(B64.decode(s)?)
 }
 
 // ------------------------------------------------------------ local store
 
 fn valid_hex(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 128 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    !s.is_empty()
+        && s.len() <= 128
+        && s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
 fn hex(b: &[u8]) -> String {
@@ -213,7 +244,9 @@ fn hex(b: &[u8]) -> String {
 }
 
 fn unhex(s: &str) -> Vec<u8> {
-    (0..s.len() / 2).filter_map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()).collect()
+    (0..s.len() / 2)
+        .filter_map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok())
+        .collect()
 }
 
 /// An ActionID/OutputID (base64 in JSON) as hex, if it has a sane length.
@@ -227,10 +260,18 @@ fn sha256_hex(b: &[u8]) -> String {
 }
 
 fn now_rfc3339() -> String {
-    let s = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let s = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
     let (y, m, d) = crate::t3proxy::civil(s.div_euclid(86_400));
     let t = s.rem_euclid(86_400);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", t / 3600, t / 60 % 60, t % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        t / 3600,
+        t / 60 % 60,
+        t % 60
+    )
 }
 
 /// Writes `data` to `path` via a temporary file, so readers never see half of it.
@@ -265,7 +306,11 @@ fn put(root: &Path, action: &str, output: &str, body: &[u8]) -> Result<(Entry, P
     if fs::metadata(&path).map(|m| m.len()).ok() != Some(body.len() as u64) {
         write_atomic(&path, &mut &body[..])?;
     }
-    let e = Entry { output: output.into(), size: body.len() as u64, time: now_rfc3339() };
+    let e = Entry {
+        output: output.into(),
+        size: body.len() as u64,
+        time: now_rfc3339(),
+    };
     write_atomic(&root.join("a").join(action), &mut e.line().as_bytes())?;
     Ok((e, path))
 }
@@ -287,7 +332,9 @@ fn get(root: &Path, remote: Option<&Remote>, action: &str) -> Option<(Entry, Pat
         return Some(hit);
     }
     let r = remote.filter(|r| r.up())?;
-    let e = Entry::parse(&String::from_utf8_lossy(&r.fetch(&format!("a/{action}"), 1024)?))?;
+    let e = Entry::parse(&String::from_utf8_lossy(
+        &r.fetch(&format!("a/{action}"), 1024)?,
+    ))?;
     let path = root.join("o").join(&e.output);
     if fs::metadata(&path).map(|m| m.len()).ok() != Some(e.size) {
         if e.size > 0 {
@@ -303,14 +350,23 @@ fn get(root: &Path, remote: Option<&Remote>, action: &str) -> Option<(Entry, Pat
 /// Deletes entries unused for `keep`, at most once a day.
 fn trim(root: &Path, keep: Duration) {
     let mark = root.join(".trimmed");
-    let fresh = fs::metadata(&mark).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age < Duration::from_secs(86_400));
+    let fresh = fs::metadata(&mark)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < Duration::from_secs(86_400));
     if fresh || !root.exists() {
         return;
     }
     let _ = fs::write(&mark, "");
     for sub in ["a", "o"] {
         for e in fs::read_dir(root.join(sub)).into_iter().flatten().flatten() {
-            let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > keep);
+            let old = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > keep);
             if old {
                 let _ = fs::remove_file(e.path());
             }
@@ -329,8 +385,16 @@ struct Remote {
 
 impl Remote {
     fn new(cfg: &Config) -> Option<Remote> {
-        let token = cfg.cache.token.clone().filter(|t| !t.is_empty() && crate::cache::active(cfg))?;
-        Some(Remote { addr: format!("127.0.0.1:{}", cfg.server.port), auth: B64.encode(format!("devcmd:{token}")), down: AtomicBool::new(false) })
+        let token = cfg
+            .cache
+            .token
+            .clone()
+            .filter(|t| !t.is_empty() && crate::cache::active(cfg))?;
+        Some(Remote {
+            addr: format!("127.0.0.1:{}", cfg.server.port),
+            auth: B64.encode(format!("devcmd:{token}")),
+            down: AtomicBool::new(false),
+        })
     }
 
     fn up(&self) -> bool {
@@ -339,14 +403,23 @@ impl Remote {
 
     /// One request below /cache/go/; status, length and body. A failed
     /// connection turns the shared cache off for the rest of this run.
-    fn request(&self, method: &str, key: &str, body: Option<(&mut dyn Read, u64)>) -> Option<(u16, Option<u64>, Box<dyn Read>)> {
+    fn request(
+        &self,
+        method: &str,
+        key: &str,
+        body: Option<(&mut dyn Read, u64)>,
+    ) -> Option<(u16, Option<u64>, Box<dyn Read>)> {
         let res = (|| -> Result<(u16, Option<u64>, Box<dyn Read>)> {
             let addr = self.addr.parse()?;
             let mut conn = TcpStream::connect_timeout(&addr, Duration::from_secs(2))?;
             conn.set_read_timeout(Some(Duration::from_secs(60)))?;
             conn.set_write_timeout(Some(Duration::from_secs(60)))?;
             let len = body.as_ref().map_or(0, |b| b.1);
-            write!(conn, "{method} /cache/go/{key} HTTP/1.0\r\nHost: {}\r\nUser-Agent: devcmd\r\nAuthorization: Basic {}\r\nContent-Length: {len}\r\n\r\n", self.addr, self.auth)?;
+            write!(
+                conn,
+                "{method} /cache/go/{key} HTTP/1.0\r\nHost: {}\r\nUser-Agent: devcmd\r\nAuthorization: Basic {}\r\nContent-Length: {len}\r\n\r\n",
+                self.addr, self.auth
+            )?;
             if let Some((b, n)) = body {
                 io::copy(&mut b.take(n), &mut conn)?;
             }
@@ -358,7 +431,9 @@ impl Remote {
             Ok(r) => Some(r),
             Err(e) => {
                 if self.up() {
-                    eprintln!("devcmd cache: shared cache not reachable ({e:#}) – Go uses the local cache");
+                    eprintln!(
+                        "devcmd cache: shared cache not reachable ({e:#}) – Go uses the local cache"
+                    );
                 }
                 self.down.store(true, Ordering::Relaxed);
                 None
@@ -392,18 +467,31 @@ impl Remote {
     /// Uploads body (unless the host has it) and then the entry of `action`.
     fn upload(&self, root: &Path, action: &str, e: &Entry) {
         let key = format!("o/{}", e.output);
-        let have = if e.size == 0 { Some(200) } else { self.request("HEAD", &key, None).map(|r| r.0) };
+        let have = if e.size == 0 {
+            Some(200)
+        } else {
+            self.request("HEAD", &key, None).map(|r| r.0)
+        };
         if have.is_none() {
             return;
         }
         if have != Some(200) {
-            let Ok(mut f) = File::open(root.join("o").join(&e.output)) else { return };
-            if !self.request("PUT", &key, Some((&mut f, e.size))).is_some_and(|r| (200..300).contains(&r.0)) {
+            let Ok(mut f) = File::open(root.join("o").join(&e.output)) else {
+                return;
+            };
+            if !self
+                .request("PUT", &key, Some((&mut f, e.size)))
+                .is_some_and(|r| (200..300).contains(&r.0))
+            {
                 return;
             }
         }
         let line = e.line();
-        let _ = self.request("PUT", &format!("a/{action}"), Some((&mut line.as_bytes(), line.len() as u64)));
+        let _ = self.request(
+            "PUT",
+            &format!("a/{action}"),
+            Some((&mut line.as_bytes(), line.len() as u64)),
+        );
     }
 }
 
@@ -421,7 +509,10 @@ mod tests {
 
     fn put_req(id: i64, action: &[u8], body: &[u8]) -> String {
         let out = ring::digest::digest(&ring::digest::SHA256, body);
-        let mut s = format!("{}\n\n", json!({"ID": id, "Command": "put", "ActionID": B64.encode(action), "OutputID": B64.encode(out.as_ref()), "BodySize": body.len()}));
+        let mut s = format!(
+            "{}\n\n",
+            json!({"ID": id, "Command": "put", "ActionID": B64.encode(action), "OutputID": B64.encode(out.as_ref()), "BodySize": body.len()})
+        );
         if !body.is_empty() {
             s.push_str(&format!("\"{}\"\n", B64.encode(body)));
         }
@@ -429,17 +520,37 @@ mod tests {
     }
 
     fn get_req(id: i64, action: &[u8]) -> String {
-        format!("{}\n\n", json!({"ID": id, "Command": "get", "ActionID": B64.encode(action)}))
+        format!(
+            "{}\n\n",
+            json!({"ID": id, "Command": "get", "ActionID": B64.encode(action)})
+        )
     }
 
     /// Runs one go command session; answers by ID.
     fn session(input: &str, root: &Path, remote: Option<&Remote>) -> HashMap<i64, Value> {
         let out = Mutex::new(Vec::new());
-        serve(io::Cursor::new(input.as_bytes().to_vec()), &out, root, remote).unwrap();
+        serve(
+            io::Cursor::new(input.as_bytes().to_vec()),
+            &out,
+            root,
+            remote,
+        )
+        .unwrap();
         let text = String::from_utf8(out.into_inner().unwrap()).unwrap();
-        let lines: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-        assert_eq!(lines[0]["KnownCommands"], json!(["get", "put", "close"]), "handshake first");
-        lines.into_iter().skip(1).map(|v| (v["ID"].as_i64().unwrap(), v)).collect()
+        let lines: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(
+            lines[0]["KnownCommands"],
+            json!(["get", "put", "close"]),
+            "handshake first"
+        );
+        lines
+            .into_iter()
+            .skip(1)
+            .map(|v| (v["ID"].as_i64().unwrap(), v))
+            .collect()
     }
 
     fn disk(v: &Value) -> Vec<u8> {
@@ -451,32 +562,56 @@ mod tests {
         let root = tmp("local");
         let a = [7u8; 32];
         let close = json!({"ID": 9, "Command": "close"});
-        let input = format!("{}{}{}{}{}{close}\n", put_req(1, &a, b"compiled"), get_req(2, &a), get_req(3, &[8u8; 32]), put_req(4, &[1u8; 32], b""), get_req(5, &[1u8; 32]));
+        let input = format!(
+            "{}{}{}{}{}{close}\n",
+            put_req(1, &a, b"compiled"),
+            get_req(2, &a),
+            get_req(3, &[8u8; 32]),
+            put_req(4, &[1u8; 32], b""),
+            get_req(5, &[1u8; 32])
+        );
         let r = session(&input, &root, None);
         assert!(r[&1]["Err"].is_null());
         assert_eq!(disk(&r[&1]), b"compiled");
         assert_eq!(disk(&r[&2]), b"compiled");
         assert_eq!(r[&2]["Size"], 8);
-        assert_eq!(B64.decode(r[&2]["OutputID"].as_str().unwrap()).unwrap(), ring::digest::digest(&ring::digest::SHA256, b"compiled").as_ref());
+        assert_eq!(
+            B64.decode(r[&2]["OutputID"].as_str().unwrap()).unwrap(),
+            ring::digest::digest(&ring::digest::SHA256, b"compiled").as_ref()
+        );
         assert!(r[&2]["Time"].as_str().unwrap().ends_with('Z'));
         assert_eq!(r[&3]["Miss"], true);
         assert_eq!(disk(&r[&5]), b"", "empty outputs work");
         assert!(r.contains_key(&9), "close is answered");
         // A body that does not match its OutputID is refused.
-        let bad = format!("{}\n\"{}\"\n", json!({"ID": 1, "Command": "put", "ActionID": B64.encode([2u8; 32]), "OutputID": B64.encode([0u8; 32]), "BodySize": 3}), B64.encode(b"abc"));
-        assert!(session(&bad, &root, None)[&1]["Err"].as_str().unwrap().contains("OutputID"));
+        let bad = format!(
+            "{}\n\"{}\"\n",
+            json!({"ID": 1, "Command": "put", "ActionID": B64.encode([2u8; 32]), "OutputID": B64.encode([0u8; 32]), "BodySize": 3}),
+            B64.encode(b"abc")
+        );
+        assert!(
+            session(&bad, &root, None)[&1]["Err"]
+                .as_str()
+                .unwrap()
+                .contains("OutputID")
+        );
         fs::remove_dir_all(&root).unwrap();
     }
 
     /// A stand-in for the service: GET/PUT/HEAD in memory, with request counts.
-    fn fake_service(store: Arc<Mutex<HashMap<String, Vec<u8>>>>) -> (Remote, Arc<tiny_http::Server>) {
+    fn fake_service(
+        store: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    ) -> (Remote, Arc<tiny_http::Server>) {
         let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
         let port = server.server_addr().to_ip().unwrap().port();
         let srv = server.clone();
         std::thread::spawn(move || {
             for mut req in srv.incoming_requests() {
                 let key = req.url().trim_start_matches("/cache/go/").to_string();
-                let auth = req.headers().iter().any(|h| h.field.equiv("Authorization") && h.value.as_str() == format!("Basic {}", B64.encode("devcmd:tok")));
+                let auth = req.headers().iter().any(|h| {
+                    h.field.equiv("Authorization")
+                        && h.value.as_str() == format!("Basic {}", B64.encode("devcmd:tok"))
+                });
                 let resp = match (auth, req.method().clone()) {
                     (false, _) => tiny_http::Response::from_data(vec![]).with_status_code(401),
                     (_, tiny_http::Method::Put) => {
@@ -486,7 +621,9 @@ mod tests {
                         tiny_http::Response::from_data(vec![]).with_status_code(201)
                     }
                     (_, m) => match store.lock().unwrap().get(&key) {
-                        Some(v) if m == tiny_http::Method::Get => tiny_http::Response::from_data(v.clone()),
+                        Some(v) if m == tiny_http::Method::Get => {
+                            tiny_http::Response::from_data(v.clone())
+                        }
                         Some(_) => tiny_http::Response::from_data(vec![]),
                         None => tiny_http::Response::from_data(vec![]).with_status_code(404),
                     },
@@ -494,7 +631,14 @@ mod tests {
                 let _ = req.respond(resp);
             }
         });
-        (Remote { addr: format!("127.0.0.1:{port}"), auth: B64.encode("devcmd:tok"), down: AtomicBool::new(false) }, server)
+        (
+            Remote {
+                addr: format!("127.0.0.1:{port}"),
+                auth: B64.encode("devcmd:tok"),
+                down: AtomicBool::new(false),
+            },
+            server,
+        )
     }
 
     #[test]
@@ -505,10 +649,21 @@ mod tests {
         let body = vec![42u8; 100_000];
         // Device 1 builds: the put is uploaded before close is answered.
         let one = tmp("dev1");
-        session(&format!("{}{}\n", put_req(1, &a, &body), json!({"ID": 2, "Command": "close"})), &one, Some(&remote));
+        session(
+            &format!(
+                "{}{}\n",
+                put_req(1, &a, &body),
+                json!({"ID": 2, "Command": "close"})
+            ),
+            &one,
+            Some(&remote),
+        );
         let out = sha256_hex(&body);
         assert_eq!(store.lock().unwrap()[&format!("o/{out}")], body);
-        assert!(String::from_utf8_lossy(&store.lock().unwrap()[&format!("a/{}", hex(&a))]).starts_with(&out));
+        assert!(
+            String::from_utf8_lossy(&store.lock().unwrap()[&format!("a/{}", hex(&a))])
+                .starts_with(&out)
+        );
         // Device 2, empty local cache: a hit from the shared cache.
         let two = tmp("dev2");
         let r = session(&get_req(1, &a), &two, Some(&remote));
@@ -517,8 +672,14 @@ mod tests {
         assert!(two.join("a").join(hex(&a)).is_file(), "kept locally");
         // A corrupted body in the shared cache is a miss, not a broken build.
         let three = tmp("dev3");
-        store.lock().unwrap().insert(format!("o/{out}"), vec![0u8; 100_000]);
-        assert_eq!(session(&get_req(1, &a), &three, Some(&remote))[&1]["Miss"], true);
+        store
+            .lock()
+            .unwrap()
+            .insert(format!("o/{out}"), vec![0u8; 100_000]);
+        assert_eq!(
+            session(&get_req(1, &a), &three, Some(&remote))[&1]["Miss"],
+            true
+        );
         server.unblock();
         for d in [one, two, three] {
             let _ = fs::remove_dir_all(d);
@@ -528,8 +689,16 @@ mod tests {
     #[test]
     fn unreachable_service_means_local_only() {
         // A port nobody listens on.
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let remote = Remote { addr: format!("127.0.0.1:{port}"), auth: String::new(), down: AtomicBool::new(false) };
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let remote = Remote {
+            addr: format!("127.0.0.1:{port}"),
+            auth: String::new(),
+            down: AtomicBool::new(false),
+        };
         let root = tmp("down");
         let a = [5u8; 32];
         // Lookups run on workers: the miss is checked in its own session, so a
@@ -537,7 +706,11 @@ mod tests {
         let r = session(&get_req(1, &a), &root, Some(&remote));
         assert_eq!(r[&1]["Miss"], true);
         assert!(!remote.up());
-        let r = session(&format!("{}{}", put_req(2, &a, b"x"), get_req(3, &a)), &root, Some(&remote));
+        let r = session(
+            &format!("{}{}", put_req(2, &a, b"x"), get_req(3, &a)),
+            &root,
+            Some(&remote),
+        );
         assert_eq!(disk(&r[&3]), b"x");
         assert!(!remote.up());
         fs::remove_dir_all(&root).unwrap();
@@ -545,7 +718,11 @@ mod tests {
 
     #[test]
     fn entries_and_trim() {
-        let e = Entry { output: "ab12".into(), size: 5, time: "2026-01-01T00:00:00Z".into() };
+        let e = Entry {
+            output: "ab12".into(),
+            size: 5,
+            time: "2026-01-01T00:00:00Z".into(),
+        };
         assert_eq!(Entry::parse(&e.line()), Some(e));
         assert!(Entry::parse("../x 5").is_none());
         assert!(Entry::parse("AB 5").is_none());
@@ -553,7 +730,12 @@ mod tests {
         let root = tmp("trim");
         fs::create_dir_all(root.join("o")).unwrap();
         fs::write(root.join("o/old"), "x").unwrap();
-        File::options().append(true).open(root.join("o/old")).unwrap().set_modified(SystemTime::now() - Duration::from_secs(10 * 86_400)).unwrap();
+        File::options()
+            .append(true)
+            .open(root.join("o/old"))
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(10 * 86_400))
+            .unwrap();
         fs::write(root.join("o/new"), "x").unwrap();
         trim(&root, KEEP);
         assert!(!root.join("o/old").exists() && root.join("o/new").exists());
