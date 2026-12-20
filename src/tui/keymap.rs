@@ -147,6 +147,7 @@ pub static GLOBAL_DEFS: &[Def] = &[
     d("<C-w>b", "win.sidebar_cycle", "sidebar: expanded → icons → hidden", ""),
     d("<C-w>e", "win.explorer", "keyboard into the sidebar and back", ""),
     d("<C-w>c", "win.fold", "fold / unfold the Git panel", ""),
+    d("<C-w>a", "win.aside", "the Keys column on / off", ""),
     // Leader: tools and git.
     d("<leader><leader>", "launcher", "tool launcher", ""),
     d("<leader>n", "notifications", "notification center", ""),
@@ -174,6 +175,7 @@ pub static GLOBAL_DEFS: &[Def] = &[
     d("<leader>t", "tool.open:t3", "T3 Code", ""),
     d("<leader>a", "tool.open:t3chat", "T3 chat", ""),
     d("<leader>b", "tool.open:backups", "Backups", ""),
+    d("<leader>S", "tool.open:skills", "Skills", ""),
     d("<leader>C", "tool.open:cache", "Build cache", ""),
     d("<leader>u", "tool.open:updates", "Updates", ""),
     d("<leader>x", "tool.open:commands", "Commands", ""),

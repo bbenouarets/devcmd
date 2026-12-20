@@ -59,6 +59,8 @@ pub(super) mod plugins;
 pub(super) mod t3chat;
 #[path = "sidebar.rs"]
 pub(super) mod sidebar;
+#[path = "skillsview.rs"]
+pub(super) mod skillsview;
 // Keymap engine glue and init.lua.
 #[path = "input.rs"]
 mod input;
@@ -86,6 +88,7 @@ pub enum Tab {
     T3,
     T3Chat,
     Backups,
+    Skills,
     Cache,
     Updates,
     Commands,
@@ -170,6 +173,17 @@ pub enum Hit {
     Action(&'static str),
     /// Folds or unfolds a Git panel.
     Fold(Tab),
+    /// The line between list and detail (drag to resize).
+    Divider,
+    /// The right edge of the sidebar (drag to resize).
+    Edge,
+}
+
+/// What the mouse is dragging.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Drag {
+    Split(super::layout::Divider),
+    Sidebar,
 }
 
 #[derive(Debug, Default)]
@@ -563,6 +577,7 @@ pub struct App {
     /// T3 chat: T3 Code's threads and a conversation (t3chat.rs).
     pub t3chat: t3chat::ChatState,
     pub backups: backups::BackupsState,
+    pub skills: skillsview::SkillsState,
     pub plugins: plugins::PluginsState,
     pub panels: panels::PanelsState,
     pub commands: commands::CommandsState,
@@ -640,6 +655,9 @@ pub struct App {
     /// Window layout: options, per-tool sizes, zen (layout.rs).
     pub layout: super::layout::State,
     pub sidebar: sidebar::Nav,
+    /// The divider of the last frame and what the mouse drags.
+    pub divider: Option<super::layout::Divider>,
+    pub drag: Option<Drag>,
 }
 
 impl App {
@@ -729,6 +747,7 @@ impl App {
             t3: Default::default(),
             t3chat: Default::default(),
             backups: Default::default(),
+            skills: Default::default(),
             plugins: Default::default(),
             panels: Default::default(),
             commands: Default::default(),
@@ -780,6 +799,8 @@ impl App {
             git_running: 0,
             layout: Default::default(),
             sidebar: Default::default(),
+            divider: None,
+            drag: None,
         };
         app.apply_tui_config();
         app.refresh_all();
@@ -1794,6 +1815,10 @@ impl App {
             Win::Explorer => sidebar::focus(self, !self.sidebar.focused),
             Win::Fold if git => gitview::fold(self, self.tab),
             Win::Fold => self.toast(Level::Info, "Only the Git panels fold – <C-w>o maximises a pane"),
+            Win::Aside => {
+                let msg = self.layout.toggle_aside(self.sidebar.width);
+                self.toast(Level::Info, msg);
+            }
             _ => {
                 let tool = self.tab.tool().id;
                 let Some(default) = super::layout::last_split().or((w == Win::Zen).then_some(50)) else {
@@ -3283,6 +3308,17 @@ impl App {
         let pos = Position::new(m.column, m.row);
         let hit = self.hits.iter().rev().find(|(r, _)| r.contains(pos)).map(|(r, h)| (*r, *h));
         match m.kind {
+            MouseEventKind::Down(MouseButton::Left) if self.modal.is_none() && !self.help && matches!(hit, Some((_, Hit::Divider | Hit::Edge))) => {
+                self.drag = match hit {
+                    Some((_, Hit::Edge)) => Some(Drag::Sidebar),
+                    _ => self.divider.map(Drag::Split),
+                };
+            }
+            MouseEventKind::Drag(MouseButton::Left) => self.drag_to(m.column, m.row, false),
+            MouseEventKind::Up(MouseButton::Left) if self.drag.is_some() => {
+                self.drag_to(m.column, m.row, true);
+                self.drag = None;
+            }
             MouseEventKind::Down(MouseButton::Left) => {
                 let double = self.last_click.is_some_and(|(t, x, y)| t.elapsed() < Duration::from_millis(400) && x == m.column && y == m.row);
                 self.last_click = Some((Instant::now(), m.column, m.row));
@@ -3314,6 +3350,7 @@ impl App {
                     Hit::Group(i) => sidebar::toggle_group(self, i),
                     Hit::Action(a) => self.run_action(a),
                     Hit::Fold(tab) => gitview::fold(self, tab),
+                    Hit::Divider | Hit::Edge => {}
                     Hit::Detail => self.focus = Focus::Detail,
                     Hit::Pane(detail) => self.focus = if detail { Focus::Detail } else { Focus::List },
                     Hit::Start(i) => start::click(self, i, double),
@@ -3366,6 +3403,18 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Resizes what the mouse drags; `done`: keep it.
+    fn drag_to(&mut self, x: u16, y: u16, done: bool) {
+        match self.drag {
+            Some(Drag::Split(d)) => {
+                let tool = self.tab.tool().id;
+                self.layout.drag_ratio(tool, d.pct(x, y), self.focus == Focus::Detail, done);
+            }
+            Some(Drag::Sidebar) => self.layout.drag_sidebar(x + 1, done),
+            None => {}
         }
     }
 

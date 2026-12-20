@@ -36,12 +36,15 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         let gap = if theme::look().compact() { 0 } else { 1 };
         let [tabline, _rule, _gap, body, _gap2, status, hints] =
             Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Length(gap), Constraint::Min(3), Constraint::Length(gap), Constraint::Length(1), Constraint::Length(1)]).areas(screen);
-        draw_tabline(f, app, tabline, shape == super::layout::Sidebar::Expanded);
+        draw_tabline(f, app, tabline, shape);
         draw_statusline(f, app, status);
         draw_hints(f, app, hints);
         let middle = Rect { y: _rule.y + 1, height: status.y.saturating_sub(_rule.y + 1), ..screen };
         if sw > 0 {
-            super::app::sidebar::draw(f, app, Rect { width: sw, ..middle }, shape);
+            let side = Rect { width: sw, ..middle };
+            super::app::sidebar::draw(f, app, side, shape);
+            // Its right edge resizes it.
+            app.hits.push((Rect { x: side.right() - 1, width: 1, ..side }, Hit::Edge));
         }
         let body = Rect { x: body.x + sw, width: body.width.saturating_sub(sw), ..body };
         body.inner(ratatui::layout::Margin { horizontal: gap, vertical: 0 })
@@ -54,6 +57,16 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
     if let Some(strip) = super::layout::take_strip() {
         draw_pane_strip(f, app, strip);
+    }
+    // The line between list and detail: drag it (highlighted while dragged).
+    app.divider = super::layout::take_divider();
+    if let Some(d) = app.divider {
+        app.hits.push((d.line, Hit::Divider));
+        if matches!(app.drag, Some(super::app::Drag::Split(_))) {
+            let glyph = if d.stacked { "━" } else { "┃" };
+            let text: Vec<Line> = if d.stacked { vec![Line::raw(glyph.repeat(d.line.width as usize))] } else { (0..d.line.height).map(|_| Line::raw(glyph)).collect() };
+            f.render_widget(Paragraph::new(text).style(Style::new().fg(ACCENT)), d.line);
+        }
     }
     if let Some(aside) = aside {
         draw_aside(f, app, aside);
@@ -111,9 +124,12 @@ fn draw_pane_strip(f: &mut Frame, app: &mut App, area: Rect) {
 
 /// Very wide terminals: the tool's keys next to it (`[tui.layout] aside`).
 fn draw_aside(f: &mut Frame, app: &mut App, area: Rect) {
-    let block = pane_block(title_line("Keys", Some(app.tab.title().to_string()), false), false);
+    let close = icon("\u{f00d}", "×", "x");
+    let block = pane_block(title_line("Keys", Some(format!("{}  {close}", app.tab.title())), false), false);
     let inner = block.inner(area);
     f.render_widget(block, area);
+    // × hides the column (<C-w>a).
+    app.hits.push((Rect::new(area.right().saturating_sub(4), area.y, 3, 1), Hit::Action("win.aside")));
     let mut y = inner.y;
     let key_w = 9usize;
     let hints = app.hints();
@@ -134,7 +150,7 @@ fn draw_aside(f: &mut Frame, app: &mut App, area: Rect) {
         y += 1;
     }
     // The window keys, always.
-    let win = [("^w < >", "pane size"), ("^w =", "reset layout"), ("^w o", "maximise pane"), ("^w z", "zen"), ("^w hjkl", "move focus"), ("^b", "sidebar"), ("^w e", "into the sidebar"), ("^w c", "fold panel")];
+    let win = [("^w < >", "pane size"), ("^w =", "reset layout"), ("^w o", "maximise pane"), ("^w z", "zen"), ("^w hjkl", "move focus"), ("^b", "sidebar"), ("^w e", "into the sidebar"), ("^w c", "fold panel"), ("^w a", "this column")];
     if y + 2 + win.len() as u16 <= inner.bottom() {
         y += 1;
         f.render_widget(Paragraph::new(theme::section("window", None, MAUVE)), Rect::new(inner.x, y, inner.width, 1));
@@ -201,8 +217,18 @@ pub(super) fn draw_builtin(f: &mut Frame, app: &mut App, body: Rect) {
 // ---------------------------------------------------------------- chrome
 
 /// The top bar: the devcmd segment, then the toolbar (like a tabline).
-fn draw_tabline(f: &mut Frame, app: &mut App, area: Rect, breadcrumb: bool) {
+fn draw_tabline(f: &mut Frame, app: &mut App, area: Rect, shape: super::layout::Sidebar) {
     f.buffer_mut().set_style(area, Style::new().bg(MANTLE));
+    let breadcrumb = shape == super::layout::Sidebar::Expanded;
+    // Sidebar hidden: ☰ opens it for the keyboard.
+    let menu = if shape == super::layout::Sidebar::Hidden { format!(" {} ", icon("\u{f0c9}", "☰", "=")) } else { String::new() };
+    let mw = menu.chars().count() as u16;
+    if mw > 0 {
+        let r = Rect { width: mw, ..area };
+        f.render_widget(Paragraph::new(Span::styled(menu, Style::new().fg(SUBTLE))), r);
+        app.hits.push((r, Hit::Action("win.explorer")));
+    }
+    let area = Rect { x: area.x + mw, width: area.width.saturating_sub(mw), ..area };
     let logo = theme::bar_segments(&[(format!("{}devcmd", icon("\u{f489} ", "◆ ", "")), ACCENT)], false);
     let w: u16 = logo.iter().map(|s| s.width() as u16).sum();
     f.render_widget(Paragraph::new(Line::from(logo)), area);

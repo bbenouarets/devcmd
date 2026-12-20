@@ -16,7 +16,7 @@ use ratatui::Frame;
 use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::Rect;
 
-use super::app::{App, Hint, Pane, Tab, backups, commands, docker, dotfiles, gitview, panels, plugins, start, t3, t3chat};
+use super::app::{App, Hint, Pane, Tab, backups, skillsview, commands, docker, dotfiles, gitview, panels, plugins, start, t3, t3chat};
 
 /// Nerd Font and Unicode glyph of a tool (`[tui] icons`; ascii shows none).
 #[derive(Debug, Clone, Copy)]
@@ -263,6 +263,15 @@ pub static TOOLS: &[Tool] = &[
         needs_repo: false,
         kind: Kind::View(Tab::Backups, View { draw: backups::draw, key: backups::key, hints: backups::hints, open: backups::open, detail: backups::detail, pane: Some(|a| &mut a.backups.pane), refresh: Some(backups::refresh), capture: None }),
         help: &[("u / ⏎", "update all / this mirror"), ("r", "restore a working repository (folder, --wip)"), ("a", "mirror a device"), ("p", "let devices back up this one"), ("D / X", "stop mirroring / and delete the copy")],
+    },
+    Tool {
+        id: "skills",
+        title: "Skills",
+        icon: icon("\u{f0eb}", "✧"),
+        description: "Agent skills linked into git repositories (~/.claude/skills …), linked the same way on paired devices: what is missing here, link or clone",
+        needs_repo: false,
+        kind: Kind::View(Tab::Skills, View { draw: skillsview::draw, key: skillsview::key, hints: skillsview::hints, open: skillsview::open, detail: skillsview::detail, pane: Some(|a| &mut a.skills.pane), refresh: Some(skillsview::refresh), capture: None }),
+        help: &[("s / ⏎", "link the skills of paired devices that are missing here"), ("c", "also clone missing repositories (asks)"), ("a", "automatic skill sync on / off")],
     },
     Tool {
         id: "cache",

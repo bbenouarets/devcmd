@@ -14,7 +14,7 @@ mod monitor;
 mod notes;
 mod palette;
 mod picker;
-mod repos;
+pub(crate) mod repos;
 mod security;
 mod theme;
 mod tools;
@@ -129,7 +129,7 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                     dirty = true;
                 }
                 Event::Mouse(m) => {
-                    if !matches!(m.kind, MouseEventKind::Moved | MouseEventKind::Drag(_)) {
+                    if !matches!(m.kind, MouseEventKind::Moved) && (app.drag.is_some() || !matches!(m.kind, MouseEventKind::Drag(_))) {
                         app.on_mouse(m);
                         dirty = true;
                     }
@@ -1084,7 +1084,7 @@ mod flows {
         };
         // Compact, ascii, plain status line: the toolbar next to the name, no icons, no pills, no gaps.
         let (screen, _) = render(&mut app, crate::config::TuiConfig { density: "compact".into(), icons: "ascii".into(), statusline: "plain".into(), ..Default::default() });
-        assert!(screen[0].starts_with(" devcmd   g Git 1  d Devices  r Run"), "{}", screen[0]);
+        assert!(screen[0].starts_with(" =  devcmd   g Git 1  d Devices  r Run"), "{}", screen[0]);
         assert!(screen[2].starts_with("╭"), "{}", screen[2]);
         assert!(screen[28].contains(" NORMAL ") && screen[28].contains("devcmd-styles") && screen[28].contains(" @main"), "{}", screen[28]);
         // Powerline with Nerd Font glyphs; no borders.
@@ -1098,7 +1098,7 @@ mod flows {
         let mut colors = std::collections::BTreeMap::new();
         colors.insert("accent".to_string(), "#ff8800".to_string());
         let (_, buf) = render(&mut app, crate::config::TuiConfig { theme: "gruvbox-light".into(), transparent: Some(false), colors, ..Default::default() });
-        assert_eq!(buf[(2, 0)].bg, Color::Rgb(255, 136, 0));
+        assert_eq!(buf[(5, 0)].bg, Color::Rgb(255, 136, 0));
         assert_eq!(buf[(60, 20)].bg, Color::Rgb(0xfb, 0xf1, 0xc7));
         assert_eq!(buf[(0, 28)].bg, Color::Rgb(255, 136, 0), "the mode segment");
         assert_eq!(buf[(70, 28)].bg, Color::Rgb(0xf2, 0xe5, 0xbc), "the status bar");
@@ -1200,6 +1200,43 @@ mod flows {
         app.run_action("tool.open:run");
         ctrl_w(&mut app, 'c');
         assert!(app.layout.prefs("run").folded.is_empty());
+        // The mouse drags the line between list and detail, and the sidebar's edge.
+        let mouse = |app: &mut App, kind: MouseEventKind, x: u16, y: u16| app.on_mouse(MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE });
+        draw(&mut app, 160, 40);
+        let (line, _) = *app.hits.iter().find(|(_, h)| matches!(h, Hit::Divider)).unwrap();
+        let d = app.divider.unwrap();
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), line.x, line.y + 3);
+        assert!(app.drag.is_some());
+        let x = d.area.x + d.area.width * 7 / 10;
+        mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), x, line.y + 3);
+        let s = draw(&mut app, 160, 40);
+        assert!(s.contains('┃'), "{s}");
+        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), x, line.y + 3);
+        assert!(app.drag.is_none());
+        let r = app.layout.prefs("run").ratio.unwrap();
+        assert!((60..=72).contains(&r), "{r}");
+        let (edge, _) = *app.hits.iter().find(|(_, h)| matches!(h, Hit::Edge)).unwrap();
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), edge.x, edge.y + 2);
+        mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 35, edge.y + 2);
+        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 35, edge.y + 2);
+        assert_eq!((app.layout.tree_width(), app.layout.sidebar), (36, Some(Sidebar::Expanded)));
+        draw(&mut app, 160, 40);
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 35, edge.y + 2);
+        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 4, edge.y + 2);
+        assert_eq!(app.layout.sidebar, Some(Sidebar::Rail));
+        // <C-w>a: the Keys column on narrower terminals too, × hides it.
+        app.layout.sidebar = Some(Sidebar::Hidden);
+        assert!(!draw(&mut app, 140, 40).contains("maximise pane"));
+        ctrl_w(&mut app, 'a');
+        let s = draw(&mut app, 140, 40);
+        assert!(s.contains("maximise pane") && s.contains("☰"), "{s}");
+        let (x, _) = *app.hits.iter().find(|(_, h)| matches!(h, Hit::Action("win.aside"))).unwrap();
+        click(&mut app, ratatui::layout::Rect { x: x.x.saturating_sub(1), ..x });
+        assert!(!draw(&mut app, 140, 40).contains("maximise pane"));
+        // ☰ (sidebar hidden) puts the keyboard into it.
+        let (m, _) = *app.hits.iter().find(|(_, h)| matches!(h, Hit::Action("win.explorer"))).unwrap();
+        click(&mut app, ratatui::layout::Rect { x: m.x.saturating_sub(1), ..m });
+        assert!(app.sidebar.focused);
         let _ = std::fs::remove_dir_all(&base);
     }
 

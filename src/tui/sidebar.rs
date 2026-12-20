@@ -38,7 +38,7 @@ pub struct Nav {
 /// (pickers, tools of init.lua) are listed under the last one.
 pub const GROUPS: [(&str, &[&str], bool); 6] = [
     ("Workspace", &["start", "git", "run", "ports", "docker", "commands"], false),
-    ("Devices", &["devices", "sync", "repos", "backups"], false),
+    ("Devices", &["devices", "sync", "repos", "backups", "skills"], false),
     ("T3 Code", &["t3", "t3chat"], false),
     ("System", &["monitor", "security", "clean", "cache", "updates"], false),
     ("Customize", &["dotfiles", "themes", "plugins"], false),

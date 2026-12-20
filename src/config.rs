@@ -43,6 +43,10 @@ pub struct Config {
     pub env: EnvConfig,
     /// Dotfiles kept the same on paired devices (`devcmd dotfiles`).
     pub dotfiles: DotfilesConfig,
+    /// Agent skills linked into git repositories, linked the same way on
+    /// paired devices (`devcmd skills`).
+    #[serde(skip_serializing_if = "SkillsConfig::is_default")]
+    pub skills: SkillsConfig,
     /// T3 Code: threads moved here (`devcmd t3 move`) and its HTTPS proxy
     /// (`devcmd t3 proxy`).
     pub t3: T3Config,
@@ -467,6 +471,19 @@ pub struct EnvConfig {
     /// Projects whose `.env` files the service keeps in sync (`devcmd env sync on`).
     #[serde(rename = "project", skip_serializing_if = "Vec::is_empty")]
     pub projects: Vec<EnvProject>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SkillsConfig {
+    /// The service links new skills of paired devices every 10 minutes.
+    pub auto: bool,
+}
+
+impl SkillsConfig {
+    pub fn is_default(&self) -> bool {
+        *self == SkillsConfig::default()
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

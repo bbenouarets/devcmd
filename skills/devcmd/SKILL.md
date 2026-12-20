@@ -163,6 +163,15 @@ devcmd dotfiles conflicts
 devcmd dotfiles resolve <id> --current|--other|--both  # --current: synced version, --other: the other one (first sync: the local file)
 devcmd dotfiles remove <path>                          # stop syncing; the files stay everywhere
 ```
+
+### Skill sync
+Agent skills that are symlinks into a git repository (`~/.claude/skills/x -> ~/Projects/repo/x`) are linked the same way on paired devices.
+```sh
+devcmd skills                                  # linked skills here and on the devices, state here
+devcmd skills sync [--from <device>] [--dry-run]   # link missing ones to the same repository here; repairs broken links, never overwrites
+devcmd skills sync --clone                     # also clone missing repositories (only when the user asked)
+devcmd skills auto on|off                      # the service links new skills every 10 minutes
+```
 - **Built on vault sync:** an internal vault `<data>/devcmd/dotfiles` (`paths.txt` + `home/`) hosted as `devcmd/dotfiles.git` (unlisted, gated by `allow dotfiles`). The service syncs it like a vault.
 - **First sync on a device never overwrites** a differing local file: it becomes a conflict and the file stays until resolved.
 - **Versions:** `--os` stores `<file>##os.macos|linux`, `--host` `<file>##host.<device>`; the most specific matching one wins, the plain file is the default.

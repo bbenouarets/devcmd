@@ -38,6 +38,7 @@ mod schedule;
 mod security;
 mod server;
 mod session;
+mod skills;
 mod sync;
 mod sysinfo;
 mod t3;
@@ -680,6 +681,10 @@ enum Cmd {
     /// devices (both sides: devcmd allow dotfiles)
     #[command(subcommand)]
     Dotfiles(DotfilesCmd),
+    /// Agent skills that are symlinks into a git repository (~/.claude/skills
+    /// and others), linked the same way on paired devices
+    #[command(subcommand)]
+    Skills(SkillsCmd),
     /// The background service (server + sync); installed automatically
     #[command(subcommand)]
     Service(ServiceCmd),
@@ -1285,6 +1290,35 @@ enum ServiceCmd {
 }
 
 #[derive(Subcommand)]
+enum SkillsCmd {
+    /// Linked skills here and on the paired devices, and what is missing here
+    #[command(alias = "status")]
+    List {
+        /// Only this device
+        #[arg(long)]
+        from: Option<String>,
+    },
+    /// Link the skills of the paired devices here (the same repository, found
+    /// below the project folders); nothing is overwritten
+    Sync {
+        /// Only from this device
+        #[arg(long)]
+        from: Option<String>,
+        /// Clone repositories that are missing into the first project folder
+        #[arg(long)]
+        clone: bool,
+        /// Only show what would happen
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Let the service link new skills of paired devices every 10 minutes
+    Auto {
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum DotfilesCmd {
     /// Sync files or folders below the home directory (joins the paired
     /// device that keeps dotfiles, or this device keeps them)
@@ -1722,6 +1756,11 @@ fn real_main() -> Result<()> {
             };
             vault(cmd)
         }
+        Some(Cmd::Skills(cmd)) => match cmd {
+            SkillsCmd::List { from } => skills::list(from),
+            SkillsCmd::Sync { from, clone, dry_run } => skills::run_sync(from, clone, dry_run),
+            SkillsCmd::Auto { state } => skills::set_auto(state == "on"),
+        },
         Some(Cmd::Dotfiles(cmd)) => {
             // The store syncs through this device's server.
             let _srv = match cmd {

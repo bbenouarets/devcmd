@@ -558,6 +558,7 @@ pub fn daemon(serve: bool) -> Result<()> {
     crate::mirror::watch(log);
     crate::envsync::watch(log);
     crate::dotfiles::watch(log);
+    crate::skills::watch(log);
     crate::devsession::watch(log);
     crate::build::prune_loop(log);
     crate::clean::auto_loop(log);

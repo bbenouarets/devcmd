@@ -211,6 +211,12 @@ pub struct State {
     /// Sidebar groups folded or unfolded against their default.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<String>,
+    /// Width of the tree as dragged with the mouse.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sidebar_w: Option<u16>,
+    /// The Keys column switched on or off (`<C-w>a`); None: the option.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aside: Option<bool>,
     #[serde(skip)]
     pub opts: Opts,
     /// Where the preferences are kept (None: nowhere, tests).
@@ -233,6 +239,8 @@ impl State {
         self.zen = kept.zen;
         self.sidebar = kept.sidebar;
         self.groups = kept.groups;
+        self.sidebar_w = kept.sidebar_w;
+        self.aside = kept.aside;
         self.file = kept.file;
     }
 
@@ -252,7 +260,7 @@ impl State {
         };
         // Leave the tool room: a rail below the tree's width plus 50 columns, nothing below 40.
         match m {
-            Sidebar::Expanded if width < o.sidebar_width + 50 => if width >= 40 { Sidebar::Rail } else { Sidebar::Hidden },
+            Sidebar::Expanded if width < self.tree_width() + 50 => if width >= 40 { Sidebar::Rail } else { Sidebar::Hidden },
             Sidebar::Rail if width < 40 => Sidebar::Hidden,
             m => m,
         }
@@ -261,9 +269,51 @@ impl State {
     /// Width of the sidebar (with its border) in this mode.
     pub fn sidebar_width(&self, m: Sidebar) -> u16 {
         match m {
-            Sidebar::Expanded => self.opts.sidebar_width,
+            Sidebar::Expanded => self.tree_width(),
             Sidebar::Rail => RAIL_W,
             _ => 0,
+        }
+    }
+
+    /// Width of the expanded tree: dragged, or the option.
+    pub fn tree_width(&self) -> u16 {
+        self.sidebar_w.unwrap_or(self.opts.sidebar_width).clamp(16, 60)
+    }
+
+    /// The tree dragged to `w` columns (narrower than 12: icons); kept with `save`.
+    pub fn drag_sidebar(&mut self, w: u16, save: bool) {
+        if w < 12 {
+            self.sidebar = Some(Sidebar::Rail);
+        } else {
+            self.sidebar = Some(Sidebar::Expanded);
+            self.sidebar_w = Some(w.clamp(16, 60));
+        }
+        if save {
+            self.save();
+        }
+    }
+
+    /// The list share of `tool` dragged with the mouse to `pct` of the split
+    /// as drawn (the focus share taken out); kept with `save`.
+    pub fn drag_ratio(&mut self, tool: &str, pct: u16, detail_focused: bool, save: bool) {
+        let g = self.opts.focus_grow;
+        let r = if detail_focused { pct + g } else { pct.saturating_sub(g / 2) }.clamp(15, 85);
+        let p = self.tools.entry(tool.to_string()).or_default();
+        p.ratio = Some(r);
+        if save {
+            self.save();
+        }
+    }
+
+    /// Switches the Keys column; returns a line for a notice.
+    pub fn toggle_aside(&mut self, width: u16) -> String {
+        let on = !self.aside.unwrap_or(self.opts.aside && width >= self.opts.aside_min);
+        self.aside = Some(on);
+        self.save();
+        match on {
+            true if width < ASIDE_W * 3 => format!("Keys column on – it shows from {} columns", ASIDE_W * 3),
+            true => "Keys column on – <C-w>a hides it".into(),
+            false => "Keys column hidden – <C-w>a shows it".into(),
         }
     }
 
@@ -352,6 +402,27 @@ pub enum Mode {
     Maximized,
 }
 
+/// The line between two panes: the split's area and whether they are stacked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Divider {
+    pub area: Rect,
+    pub line: Rect,
+    pub stacked: bool,
+}
+
+impl Divider {
+    /// The list share in percent for a mouse at `x`, `y`.
+    pub fn pct(&self, x: u16, y: u16) -> u16 {
+        let (pos, start, len) = if self.stacked { (y, self.area.y, self.area.height) } else { (x, self.area.x, self.area.width) };
+        ((pos.saturating_sub(start) as u32 * 100 / len.max(1) as u32) as u16).clamp(10, 90)
+    }
+}
+
+/// The divider of the split drawn last in this frame.
+pub fn take_divider() -> Option<Divider> {
+    CTX.with(|c| c.borrow_mut().divider.take())
+}
+
 /// What a frame needs to know, set by [`begin`].
 #[derive(Debug, Clone, Default)]
 struct Ctx {
@@ -361,6 +432,11 @@ struct Ctx {
     opts: Opts,
     /// Strip for tabs mode, drawn by the frame after the body.
     strip: Option<Rect>,
+    /// The split drawn last (side by side or stacked) and the line between
+    /// its panes, for dragging with the mouse.
+    divider: Option<Divider>,
+    /// The Keys column as the user switched it.
+    aside_user: Option<bool>,
     /// The default list share of the last split (what `<C-w>=` returns to)
     /// and how it was arranged.
     used: Option<u16>,
@@ -375,7 +451,7 @@ thread_local! {
 /// the user's preferences and the options.
 pub fn begin(tool: &'static str, detail_focused: bool, state: &State) {
     CTX.with(|c| {
-        *c.borrow_mut() = Ctx { tool, detail: detail_focused, prefs: state.prefs(tool), opts: state.opts.clone(), strip: None, used: None, arranged: None };
+        *c.borrow_mut() = Ctx { tool, detail: detail_focused, prefs: state.prefs(tool), opts: state.opts.clone(), strip: None, divider: None, aside_user: state.aside, used: None, arranged: None };
     });
 }
 
@@ -464,14 +540,20 @@ pub fn split(area: Rect, default_pct: u16) -> (Rect, Rect) {
             let base = ratio(default_pct).clamp(25, 60);
             let pct = shift(base, detail);
             let [a, b] = Layout::vertical([Constraint::Percentage(pct), Constraint::Percentage(100 - pct)]).spacing(1).areas(area);
+            set_divider(Divider { area, line: Rect::new(area.x, a.bottom(), area.width, 1), stacked: true });
             (a, b)
         }
         Mode::Side => {
             let pct = shift(ratio(default_pct), detail);
             let [a, b] = Layout::horizontal([Constraint::Percentage(pct), Constraint::Percentage(100 - pct)]).spacing(1).areas(area);
+            set_divider(Divider { area, line: Rect::new(a.right(), area.y, 1, area.height), stacked: false });
             (a, b)
         }
     }
+}
+
+fn set_divider(d: Divider) {
+    CTX.with(|c| c.borrow_mut().divider = Some(d));
 }
 
 /// The list share with the focus taken into account.
@@ -504,8 +586,11 @@ pub const ASIDE_W: u16 = 34;
 pub fn aside(body: Rect) -> (Rect, Option<Rect>) {
     let show = CTX.with(|c| {
         let c = c.borrow();
-        let on = c.opts.tools.get(c.tool).and_then(|t| t.aside).unwrap_or(c.opts.aside);
-        on && !c.prefs.maximized && c.tool != "start" && body.width >= c.opts.aside_min.max(ASIDE_W * 3)
+        let opt = c.opts.tools.get(c.tool).and_then(|t| t.aside).unwrap_or(c.opts.aside);
+        let on = c.aside_user.unwrap_or(opt);
+        // Switched on by hand: as soon as it fits.
+        let min = if c.aside_user == Some(true) { ASIDE_W * 3 } else { c.opts.aside_min.max(ASIDE_W * 3) };
+        on && !c.prefs.maximized && c.tool != "start" && body.width >= min
     });
     if !show {
         return (body, None);
@@ -537,6 +622,8 @@ pub enum Win {
     Explorer,
     /// Fold / unfold the focused panel (`<C-w>c`).
     Fold,
+    /// The Keys column on / off (`<C-w>a`).
+    Aside,
 }
 
 impl Win {
@@ -557,6 +644,7 @@ impl Win {
             "sidebar_cycle" => Win::SidebarCycle,
             "explorer" => Win::Explorer,
             "fold" => Win::Fold,
+            "aside" => Win::Aside,
             _ => return None,
         })
     }

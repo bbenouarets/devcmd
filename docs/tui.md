@@ -63,7 +63,7 @@ Open sync conflicts are shown in the top right of every tab (`▲ 2 sync conflic
 
 From top to bottom: the **tabline** (logo, pinned tools, the temporary slot, `/ more`), the **sidebar** at the left with the tool next to it, the **statusline** and the **key hints**.
 
-- **Sidebar** (like a file tree in Neovim): every tool by group – Workspace, Devices, T3 Code, System, Customize and More (pickers and tools of init.lua, folded) – with badges (changed files, running processes, sync conflicts) or the leader key, and Git's five panels below Git while it is open. Three shapes: **expanded** (the tree; the tabline then shows where you are, `Workspace › ± Git › Files`), **icons** (a narrow rail) and **hidden**. `auto` picks by width: the tree from 150 columns, icons from 100, nothing below. A click on a tool opens it, on a group folds it, `« collapse` at the bottom folds the tree to icons.
+- **Sidebar** (like a file tree in Neovim): every tool by group – Workspace, Devices, T3 Code, System, Customize and More (pickers and tools of init.lua, folded) – with badges (changed files, running processes, sync conflicts) or the leader key, and Git's five panels below Git while it is open. Three shapes: **expanded** (the tree; the tabline then shows where you are, `Workspace › ± Git › Files`), **icons** (a narrow rail) and **hidden**. `auto` picks by width: the tree from 150 columns, icons from 100, nothing below. A click on a tool opens it, on a group folds it, `« collapse` at the bottom folds the tree to icons; drag its right edge to make the tree wider or narrower (below 12 columns it becomes icons). With the sidebar hidden, `☰` at the top left opens it.
 
 - **Statusline** (like lualine, drawn in the `statusline` style): the mode (`NORMAL`, `INSERT`, `COMMAND`, `PENDING` …) and the tool with its panel (`GIT FILES`, `› DETAIL` when the right pane has the focus, `⤢` when it is maximised); then the repository and branch with ahead/behind or `✓`, the number of changed files and running jobs; on the right sync conflicts (click → Sync), the port while devcmd serves, unread notifications (click → `N`), the device name and the time.
 - **Key hints:** the tool's most important keys; `? help` and `^c quit` at the right.
@@ -93,9 +93,10 @@ Tools with a list and a detail (or Git's panel column and diff) share one layout
 | `<C-b>` | sidebar: tree ↔ icons |
 | `<C-w>b` | sidebar: tree → icons → hidden |
 | `<C-w>e` | the keyboard into the sidebar (shown as a tree while it has the focus; mode `TOOLS`): `j`/`k` move, `⏎`/`l` open, `space` folds a group, `h` goes to the group, `esc` back |
+| `<C-w>a` | the Keys column on / off (on: from 102 columns; `×` in its title hides it) |
 | `<C-w>c` | Git: fold the focused panel to its title (focus moves to the next one; again on it: unfold); the `▾`/`▸` in a panel's title does the same |
 
-Sizes, maximised panes, folded panels and groups and the sidebar shape are kept in `<state dir>/devcmd/layout.json` (`~/.local/state/devcmd/`); `<C-w>=` resets the tool and returns the sidebar to the option. The actions are `win.left`, `win.right`, `win.up`, `win.down`, `win.next`, `win.grow`, `win.shrink`, `win.equal`, `win.only`, `win.zen`, `win.sidebar`, `win.sidebar_cycle`, `win.explorer`, `win.fold` – map them like any other ([Keymaps](#keymaps)).
+Sizes, maximised panes, folded panels and groups and the sidebar shape are kept in `<state dir>/devcmd/layout.json` (`~/.local/state/devcmd/`); `<C-w>=` resets the tool and returns the sidebar to the option. The actions are `win.left`, `win.right`, `win.up`, `win.down`, `win.next`, `win.grow`, `win.shrink`, `win.equal`, `win.only`, `win.zen`, `win.sidebar`, `win.sidebar_cycle`, `win.explorer`, `win.fold`, `win.aside` – map them like any other ([Keymaps](#keymaps)).
 
 ```toml
 [tui.layout]
@@ -280,7 +281,7 @@ Old action names keep working: `quit`, `help`, `palette`, `tools` (launcher), `s
 
 ## Mouse
 
-Click toolbar entries (`/ more` opens the launcher), launcher results, theme picker rows, list entries and the key hints, the panes (focus), the notification and conflict counts in the statusline; double-click = `⏎`; the wheel scrolls lists, diffs, the launcher and the theme picker; buttons in dialogs are clickable.
+Drag the line between list and detail (or Git's panel column and diff, or stacked panes) to resize them – kept per tool like `<C-w><`/`>`; drag the sidebar's edge to resize it. Click toolbar entries (`/ more` opens the launcher), launcher results, theme picker rows, list entries and the key hints, the panes (focus), the notification and conflict counts in the statusline; double-click = `⏎`; the wheel scrolls lists, diffs, the launcher and the theme picker; buttons in dialogs are clickable.
 
 ## Server
 
