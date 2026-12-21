@@ -187,8 +187,14 @@ fn cpu_usage() -> Option<f64> {
         return Some(v);
     }
     let a = cpu_ticks()?;
-    std::thread::sleep(Duration::from_millis(250));
-    share(a, cpu_ticks()?)
+    // macOS answers calls in quick succession with the same counters: wait until they move.
+    for _ in 0..8 {
+        std::thread::sleep(Duration::from_millis(250));
+        if let Some(v) = share(a, cpu_ticks()?) {
+            return Some(v);
+        }
+    }
+    None
 }
 
 /// Busy share between two (busy, total) tick readings.
