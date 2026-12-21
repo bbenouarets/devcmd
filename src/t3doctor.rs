@@ -52,20 +52,12 @@ pub struct Status {
 }
 
 fn sha256_hex(data: &[u8]) -> String {
-    ring::digest::digest(&ring::digest::SHA256, data)
-        .as_ref()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    ring::digest::digest(&ring::digest::SHA256, data).as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The DER of the first certificate in a PEM text.
 fn pem_der(pem: &str) -> Option<Vec<u8>> {
-    let body = pem
-        .split("-----BEGIN CERTIFICATE-----")
-        .nth(1)?
-        .split("-----END CERTIFICATE-----")
-        .next()?;
+    let body = pem.split("-----BEGIN CERTIFICATE-----").nth(1)?.split("-----END CERTIFICATE-----").next()?;
     let b64: String = body.chars().filter(|c| !c.is_whitespace()).collect();
     base64::engine::general_purpose::STANDARD.decode(b64).ok()
 }
@@ -76,36 +68,18 @@ fn config_file(name: &str) -> PathBuf {
 
 /// This device's proxy CA, read as it is (never created or renewed here): format, SHA-256.
 fn own_ca() -> (Option<u32>, Option<String>) {
-    let v = fs::read_to_string(config_file("t3-ca.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .map(|v| v["v"].as_u64().unwrap_or(0) as u32);
-    (
-        v,
-        fs::read(config_file("t3-ca-cert.der"))
-            .ok()
-            .map(|d| sha256_hex(&d)),
-    )
+    let v = fs::read_to_string(config_file("t3-ca.json")).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()).map(|v| v["v"].as_u64().unwrap_or(0) as u32);
+    (v, fs::read(config_file("t3-ca-cert.der")).ok().map(|d| sha256_hex(&d)))
 }
 
 /// SHA-256 of the CA of the device `slug` trusted here (`t3-ca-<slug>.pem`).
 fn trusted_ca(slug: &str) -> Option<String> {
-    fs::read_to_string(config_file(&format!("t3-ca-{slug}.pem")))
-        .ok()
-        .and_then(|p| pem_der(&p))
-        .map(|d| sha256_hex(&d))
+    fs::read_to_string(config_file(&format!("t3-ca-{slug}.pem"))).ok().and_then(|p| pem_der(&p)).map(|d| sha256_hex(&d))
 }
 
 fn trusted_any() -> bool {
-    let dir = Config::path()
-        .parent()
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
-        e.file_name()
-            .to_str()
-            .is_some_and(|n| n.starts_with("t3-ca-") && n.ends_with(".pem"))
-    })
+    let dir = Config::path().parent().map(PathBuf::from).unwrap_or_default();
+    fs::read_dir(dir).into_iter().flatten().flatten().any(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("t3-ca-") && n.ends_with(".pem")))
 }
 
 /// Seconds since 1970 of an ISO 8601 UTC time (`2026-12-19T10:30:46.673Z`).
@@ -114,10 +88,7 @@ fn iso_secs(s: &str) -> Option<i64> {
     let mut d = date.split('-').map(|p| p.parse::<i64>().ok());
     let (y, m, day) = (d.next()??, d.next()??, d.next()??);
     let mut t = time.split(':');
-    let (h, min) = (
-        t.next()?.parse::<i64>().ok()?,
-        t.next()?.parse::<i64>().ok()?,
-    );
+    let (h, min) = (t.next()?.parse::<i64>().ok()?, t.next()?.parse::<i64>().ok()?);
     let sec = t.next()?.split('.').next()?.parse::<i64>().ok()?;
     // Days from civil (Howard Hinnant).
     let y = if m <= 2 { y - 1 } else { y };
@@ -130,23 +101,12 @@ fn iso_secs(s: &str) -> Option<i64> {
 
 /// When the running T3 Code server started (seconds since 1970).
 fn t3_started() -> Option<i64> {
-    let v: serde_json::Value = serde_json::from_str(
-        &fs::read_to_string(t3::t3_home().join("userdata").join("server-runtime.json")).ok()?,
-    )
-    .ok()?;
+    let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(t3::t3_home().join("userdata").join("server-runtime.json")).ok()?).ok()?;
     iso_secs(v["startedAt"].as_str()?)
 }
 
 fn mtime_secs(p: &std::path::Path) -> Option<i64> {
-    Some(
-        fs::metadata(p)
-            .ok()?
-            .modified()
-            .ok()?
-            .duration_since(UNIX_EPOCH)
-            .ok()?
-            .as_secs() as i64,
-    )
+    Some(fs::metadata(p).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64)
 }
 
 /// The shell startup files `devcmd t3 proxy trust` writes NODE_EXTRA_CA_CERTS
@@ -157,11 +117,7 @@ fn shell_files() -> Vec<PathBuf> {
     match shell.rsplit('/').next().unwrap_or_default() {
         "fish" => vec![home.join(".config/fish/conf.d/devcmd-t3.fish")],
         "bash" => {
-            let login = [".bash_profile", ".bash_login"]
-                .iter()
-                .map(|f| home.join(f))
-                .find(|p| p.exists())
-                .unwrap_or_else(|| home.join(".profile"));
+            let login = [".bash_profile", ".bash_login"].iter().map(|f| home.join(f)).find(|p| p.exists()).unwrap_or_else(|| home.join(".profile"));
             vec![login, home.join(".bashrc")]
         }
         _ => vec![home.join(".zshenv")],
@@ -177,37 +133,23 @@ fn node_trust_ok() -> bool {
     {
         return cur == b;
     }
-    shell_files().iter().all(|f| {
-        fs::read_to_string(f)
-            .is_ok_and(|s| s.contains("# >>> devcmd t3 proxy >>>") && s.contains(b.as_ref()))
-    })
+    shell_files().iter().all(|f| fs::read_to_string(f).is_ok_and(|s| s.contains("# >>> devcmd t3 proxy >>>") && s.contains(b.as_ref())))
 }
 
 /// The bundle T3 Code's server reads holds every trusted CA.
 fn bundle_complete() -> bool {
-    let dir = Config::path()
-        .parent()
-        .map(PathBuf::from)
-        .unwrap_or_default();
+    let dir = Config::path().parent().map(PathBuf::from).unwrap_or_default();
     let bundle = fs::read_to_string(dir.join("t3-trusted.pem")).unwrap_or_default();
     fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| {
-            e.file_name()
-                .to_str()
-                .is_some_and(|n| n.starts_with("t3-ca-") && n.ends_with(".pem"))
-        })
+        .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("t3-ca-") && n.ends_with(".pem")))
         .all(|e| fs::read_to_string(e.path()).is_ok_and(|p| bundle.contains(p.trim())))
 }
 
 fn listening(port: u16) -> bool {
-    TcpStream::connect_timeout(
-        &SocketAddr::from(([127, 0, 0, 1], port)),
-        Duration::from_millis(300),
-    )
-    .is_ok()
+    TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_millis(300)).is_ok()
 }
 
 /// This device's status, for `client` (a peer id, or `"local"`).
@@ -215,23 +157,15 @@ pub fn local_status(cfg: &Config, client: &str) -> Status {
     let (ca_version, ca_sha256) = own_ca();
     let running = t3::running_server().is_some();
     let bundle = config_file("t3-trusted.pem");
-    let restart_needed =
-        running && matches!((t3_started(), mtime_secs(&bundle)), (Some(s), Some(m)) if s < m);
+    let restart_needed = running && matches!((t3_started(), mtime_secs(&bundle)), (Some(s), Some(m)) if s < m);
     let you = cfg.peers.iter().find(|p| p.id == client);
     let proxy = cfg.t3.proxy.as_ref();
     Status {
         version: VERSION.into(),
         allowed: cfg.allows(ShareKind::T3, client),
-        t3_installed: t3::t3_home()
-            .join("userdata")
-            .join("statev2.sqlite")
-            .exists(),
+        t3_installed: t3::t3_home().join("userdata").join("statev2.sqlite").exists(),
         t3_running: running,
-        t3_version: if running {
-            t3::server_version()
-        } else {
-            String::new()
-        },
+        t3_version: if running { t3::server_version() } else { String::new() },
         restart_needed,
         proxy_port: proxy.map(|p| p.port),
         proxy_listening: proxy.is_some_and(|p| listening(p.port)),
@@ -261,27 +195,15 @@ pub struct Check {
 }
 
 fn ok(text: impl Into<String>) -> Check {
-    Check {
-        level: Level::Ok,
-        text: text.into(),
-        fix: None,
-    }
+    Check { level: Level::Ok, text: text.into(), fix: None }
 }
 
 fn warn(text: impl Into<String>, fix: impl Into<String>) -> Check {
-    Check {
-        level: Level::Warn,
-        text: text.into(),
-        fix: Some(fix.into()),
-    }
+    Check { level: Level::Warn, text: text.into(), fix: Some(fix.into()) }
 }
 
 fn fail(text: impl Into<String>, fix: impl Into<String>) -> Check {
-    Check {
-        level: Level::Fail,
-        text: text.into(),
-        fix: Some(fix.into()),
-    }
+    Check { level: Level::Fail, text: text.into(), fix: Some(fix.into()) }
 }
 
 /// How a device's T3 proxy answered from here.
@@ -309,41 +231,19 @@ pub struct Here {
 pub fn local_checks(s: &Status, here: &Here, me: &str) -> Vec<Check> {
     let mut out = vec![ok(format!("devcmd {}", s.version))];
     out.push(match (s.t3_installed, s.t3_running) {
-        (_, true) => ok(format!(
-            "T3 Code {}runs",
-            if s.t3_version.is_empty() {
-                String::new()
-            } else {
-                format!("{} ", s.t3_version)
-            }
-        )),
-        (true, false) => warn(
-            "T3 Code is not running – threads moved here appear when it starts",
-            "start T3 Code",
-        ),
-        (false, false) => warn(
-            "T3 Code was never opened here (no ~/.t3/userdata)",
-            "open T3 Code once",
-        ),
+        (_, true) => ok(format!("T3 Code {}runs", if s.t3_version.is_empty() { String::new() } else { format!("{} ", s.t3_version) })),
+        (true, false) => warn("T3 Code is not running – threads moved here appear when it starts", "start T3 Code"),
+        (false, false) => warn("T3 Code was never opened here (no ~/.t3/userdata)", "open T3 Code once"),
     });
     out.push(match &here.accepts {
-        None => warn(
-            "does not accept T3 threads from other devices",
-            "devcmd allow t3",
-        ),
+        None => warn("does not accept T3 threads from other devices", "devcmd allow t3"),
         Some(d) if d.is_empty() => ok("accepts T3 threads from all paired devices"),
         Some(d) => ok(format!("accepts T3 threads from {}", d.join(", "))),
     });
     match (s.proxy_port, s.proxy_listening) {
-        (None, _) => out.push(warn(
-            "T3 proxy is off – other devices can't link T3 Code here over HTTPS",
-            "devcmd t3 proxy on",
-        )),
+        (None, _) => out.push(warn("T3 proxy is off – other devices can't link T3 Code here over HTTPS", "devcmd t3 proxy on")),
         (Some(p), true) => out.push(ok(format!("T3 proxy listens on https://0.0.0.0:{p}"))),
-        (Some(p), false) => out.push(fail(
-            format!("T3 proxy is on but nothing listens on port {p}"),
-            "devcmd service status (the background service runs it; devcmd service install)",
-        )),
+        (Some(p), false) => out.push(fail(format!("T3 proxy is on but nothing listens on port {p}"), "devcmd service status (the background service runs it; devcmd service install)")),
     }
     match s.ca_version {
         Some(v) if v < t3proxy::CA_VERSION => out.push(fail(
@@ -364,61 +264,30 @@ pub fn local_checks(s: &Status, here: &Here, me: &str) -> Vec<Check> {
         }
     }
     if s.restart_needed {
-        out.push(warn(
-            "T3 Code started before the trusted CAs changed – it does not trust them yet",
-            "quit and reopen T3 Code",
-        ));
+        out.push(warn("T3 Code started before the trusted CAs changed – it does not trust them yet", "quit and reopen T3 Code"));
     }
     out
 }
 
 /// The checks of a paired device: what it reports (`Err`: unreachable or too
 /// old, with its version if known), and what this device knows about it.
-pub fn peer_checks(
-    me: &Status,
-    name: &str,
-    slug: &str,
-    remote: std::result::Result<&Status, (String, Option<String>)>,
-    trusted: Option<&str>,
-    probe: &Probe,
-) -> Vec<Check> {
+pub fn peer_checks(me: &Status, name: &str, slug: &str, remote: std::result::Result<&Status, (String, Option<String>)>, trusted: Option<&str>, probe: &Probe) -> Vec<Check> {
     let s = match remote {
         Ok(s) => s,
         Err((e, Some(v))) => {
-            return vec![fail(
-                format!("devcmd {v} there has no T3 status ({e})"),
-                "devcmd update --all",
-            )];
+            return vec![fail(format!("devcmd {v} there has no T3 status ({e})"), "devcmd update --all")];
         }
-        Err((e, None)) => {
-            return vec![fail(
-                format!("not reachable: {e}"),
-                format!("devcmd wake {slug} / devcmd devices"),
-            )];
-        }
+        Err((e, None)) => return vec![fail(format!("not reachable: {e}"), format!("devcmd wake {slug} / devcmd devices"))],
     };
     let mut out = Vec::new();
     if s.version == me.version {
         out.push(ok(format!("devcmd {}", s.version)));
     } else if newer(&me.version, &s.version) {
-        out.push(warn(
-            format!("devcmd {} there, {} here", s.version, me.version),
-            "devcmd update --all",
-        ));
+        out.push(warn(format!("devcmd {} there, {} here", s.version, me.version), "devcmd update --all"));
     } else {
-        out.push(warn(
-            format!("devcmd {} there, {} here", s.version, me.version),
-            "devcmd update",
-        ));
+        out.push(warn(format!("devcmd {} there, {} here", s.version, me.version), "devcmd update"));
     }
-    out.push(if s.allowed {
-        ok("accepts T3 threads from this device")
-    } else {
-        fail(
-            "does not accept T3 threads from this device (moves get 403)",
-            format!("on {name}: devcmd allow t3"),
-        )
-    });
+    out.push(if s.allowed { ok("accepts T3 threads from this device") } else { fail("does not accept T3 threads from this device (moves get 403)", format!("on {name}: devcmd allow t3")) });
     out.push(match (s.t3_installed, s.t3_running) {
         (_, true) if !me.t3_version.is_empty() && !s.t3_version.is_empty() && s.t3_version != me.t3_version => warn(
             format!("T3 Code {} there, {} here – the import works, a 1:1 copy (--full) needs the same version", s.t3_version, me.t3_version),
@@ -429,74 +298,38 @@ pub fn peer_checks(
         (false, false) => warn("T3 Code was never opened there", format!("open T3 Code on {name} once")),
     });
     if s.restart_needed {
-        out.push(warn(
-            "T3 Code there started before its trusted CAs changed",
-            format!("quit and reopen T3 Code on {name}"),
-        ));
+        out.push(warn("T3 Code there started before its trusted CAs changed", format!("quit and reopen T3 Code on {name}")));
     }
     if s.node_trust == Some(false) {
-        out.push(fail(
-            "NODE_EXTRA_CA_CERTS is not set up there",
-            format!("on {name}: devcmd t3 proxy trust <device>"),
-        ));
+        out.push(fail("NODE_EXTRA_CA_CERTS is not set up there", format!("on {name}: devcmd t3 proxy trust <device>")));
     }
     // Its proxy, as seen from here.
     let trust = format!("devcmd t3 proxy trust {slug}");
     match (s.proxy_port, s.proxy_listening) {
-        (None, _) => out.push(warn(
-            "T3 proxy is off there – T3 Code here can't link it over HTTPS",
-            format!("on {name}: devcmd t3 proxy on"),
-        )),
-        (Some(p), false) => out.push(fail(
-            format!("T3 proxy is on there but nothing listens on port {p}"),
-            format!("on {name}: devcmd service status"),
-        )),
+        (None, _) => out.push(warn("T3 proxy is off there – T3 Code here can't link it over HTTPS", format!("on {name}: devcmd t3 proxy on"))),
+        (Some(p), false) => out.push(fail(format!("T3 proxy is on there but nothing listens on port {p}"), format!("on {name}: devcmd service status"))),
         (Some(p), true) => match probe {
-            Probe::Verified => out.push(ok(format!(
-                "T3 proxy reachable on port {p}, its certificate verifies with the CA trusted here"
-            ))),
+            Probe::Verified => out.push(ok(format!("T3 proxy reachable on port {p}, its certificate verifies with the CA trusted here"))),
             Probe::Reachable => out.push(ok(format!("T3 proxy reachable on port {p}"))),
-            Probe::Untrusted(e) => out.push(warn(
-                format!(
-                    "T3 proxy reachable on port {p}, but its certificate is not trusted here ({e})"
-                ),
-                trust.clone(),
-            )),
-            Probe::Unreachable(e) => out.push(fail(
-                format!("T3 proxy on port {p} not reachable from here ({e})"),
-                format!("allow port {p} in the firewall on {name}"),
-            )),
+            Probe::Untrusted(e) => out.push(warn(format!("T3 proxy reachable on port {p}, but its certificate is not trusted here ({e})"), trust.clone())),
+            Probe::Unreachable(e) => out.push(fail(format!("T3 proxy on port {p} not reachable from here ({e})"), format!("allow port {p} in the firewall on {name}"))),
             Probe::Skipped => {}
         },
     }
     if s.ca_version.is_some_and(|v| v < t3proxy::CA_VERSION) {
-        out.push(fail(
-            "its T3 proxy CA is in the old format",
-            format!("on {name}: devcmd t3 proxy ca > /dev/null, then here: {trust}"),
-        ));
+        out.push(fail("its T3 proxy CA is in the old format", format!("on {name}: devcmd t3 proxy ca > /dev/null, then here: {trust}")));
     }
     match (trusted, &s.ca_sha256) {
         (Some(t), Some(c)) if t == c => out.push(ok("its CA is trusted here")),
-        (Some(_), Some(_)) => out.push(fail(
-            "the CA trusted here is outdated (it has a new one)",
-            trust,
-        )),
-        (None, Some(_)) if s.proxy_port.is_some() => {
-            out.push(warn("its CA is not trusted here", trust))
-        }
+        (Some(_), Some(_)) => out.push(fail("the CA trusted here is outdated (it has a new one)", trust)),
+        (None, Some(_)) if s.proxy_port.is_some() => out.push(warn("its CA is not trusted here", trust)),
         _ => {}
     }
     if me.proxy_port.is_some() {
         match (&s.trusts_you, &me.ca_sha256) {
             (Some(t), Some(c)) if t == c => out.push(ok("trusts this device's CA")),
-            (Some(_), Some(_)) => out.push(fail(
-                "trusts an outdated CA of this device",
-                format!("on {name}: devcmd t3 proxy trust {}", s.you),
-            )),
-            (None, _) => out.push(warn(
-                "does not trust this device's CA",
-                format!("on {name}: devcmd t3 proxy trust {}", s.you),
-            )),
+            (Some(_), Some(_)) => out.push(fail("trusts an outdated CA of this device", format!("on {name}: devcmd t3 proxy trust {}", s.you))),
+            (None, _) => out.push(warn("does not trust this device's CA", format!("on {name}: devcmd t3 proxy trust {}", s.you))),
             _ => {}
         }
     }
@@ -507,11 +340,7 @@ pub fn peer_checks(
 
 /// TLS handshake with a device's T3 proxy, verified with the CA trusted here.
 fn probe(host: &str, port: u16, slug: &str) -> Probe {
-    let addr = match (host, port)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut a| a.next())
-    {
+    let addr = match (host, port).to_socket_addrs().ok().and_then(|mut a| a.next()) {
         Some(a) => a,
         None => return Probe::Unreachable(format!("cannot resolve {host}")),
     };
@@ -521,33 +350,21 @@ fn probe(host: &str, port: u16, slug: &str) -> Probe {
     };
     let _ = sock.set_read_timeout(Some(Duration::from_secs(3)));
     let _ = sock.set_write_timeout(Some(Duration::from_secs(3)));
-    let Some(der) = fs::read_to_string(config_file(&format!("t3-ca-{slug}.pem")))
-        .ok()
-        .and_then(|p| pem_der(&p))
-    else {
+    let Some(der) = fs::read_to_string(config_file(&format!("t3-ca-{slug}.pem"))).ok().and_then(|p| pem_der(&p)) else {
         return Probe::Reachable;
     };
     let mut roots = rustls::RootCertStore::empty();
-    if roots
-        .add(rustls::pki_types::CertificateDer::from(der))
-        .is_err()
-    {
+    if roots.add(rustls::pki_types::CertificateDer::from(der)).is_err() {
         return Probe::Untrusted("the CA trusted here is unreadable".into());
     }
-    let Ok(builder) = rustls::ClientConfig::builder_with_provider(crate::tls::provider())
-        .with_safe_default_protocol_versions()
-    else {
+    let Ok(builder) = rustls::ClientConfig::builder_with_provider(crate::tls::provider()).with_safe_default_protocol_versions() else {
         return Probe::Skipped;
     };
     let cfg = builder.with_root_certificates(roots).with_no_client_auth();
-    let Ok(name) =
-        rustls::pki_types::ServerName::try_from(host.trim_matches(['[', ']']).to_string())
-    else {
+    let Ok(name) = rustls::pki_types::ServerName::try_from(host.trim_matches(['[', ']']).to_string()) else {
         return Probe::Untrusted(format!("{host} is not a valid name"));
     };
-    let Ok(conn) = rustls::ClientConnection::new(Arc::new(cfg), name) else {
-        return Probe::Skipped;
-    };
+    let Ok(conn) = rustls::ClientConnection::new(Arc::new(cfg), name) else { return Probe::Skipped };
     let mut tls = rustls::StreamOwned::new(conn, sock);
     while tls.conn.is_handshaking() {
         if let Err(e) = tls.conn.complete_io(&mut tls.sock) {
@@ -561,35 +378,22 @@ fn probe(host: &str, port: u16, slug: &str) -> Probe {
 }
 
 /// A paired device's status, its CA trusted here and its proxy probe.
-fn check_peer(
-    cfg: &Config,
-    p: &Peer,
-) -> (std::result::Result<Status, (String, Option<String>)>, Probe) {
+fn check_peer(cfg: &Config, p: &Peer) -> (std::result::Result<Status, (String, Option<String>)>, Probe) {
     if p.addr.is_empty() {
         return (Err(("no known address".into(), None)), Probe::Skipped);
     }
     let ep = peers::endpoint(cfg, Some(p));
-    let remote =
-        match crate::server::http("GET", &ep, "/api/t3/status", None, Duration::from_secs(4)) {
-            Ok((200, body)) => {
-                serde_json::from_str::<Status>(&body).map_err(|e| (e.to_string(), None))
-            }
-            Ok((status, body)) => {
-                // An older devcmd: its version, from /api/info.
-                let v = crate::server::http("GET", &ep, "/api/info", None, Duration::from_secs(3))
-                    .ok()
-                    .and_then(|(_, b)| serde_json::from_str::<crate::server::ServerInfo>(&b).ok())
-                    .map(|i| i.version);
-                Err((format!("HTTP {status}: {}", body.trim()), v))
-            }
-            Err(e) => Err((format!("{e:#}"), None)),
-        };
+    let remote = match crate::server::http("GET", &ep, "/api/t3/status", None, Duration::from_secs(4)) {
+        Ok((200, body)) => serde_json::from_str::<Status>(&body).map_err(|e| (e.to_string(), None)),
+        Ok((status, body)) => {
+            // An older devcmd: its version, from /api/info.
+            let v = crate::server::http("GET", &ep, "/api/info", None, Duration::from_secs(3)).ok().and_then(|(_, b)| serde_json::from_str::<crate::server::ServerInfo>(&b).ok()).map(|i| i.version);
+            Err((format!("HTTP {status}: {}", body.trim()), v))
+        }
+        Err(e) => Err((format!("{e:#}"), None)),
+    };
     let probe = match &remote {
-        Ok(Status {
-            proxy_port: Some(port),
-            proxy_listening: true,
-            ..
-        }) => {
+        Ok(Status { proxy_port: Some(port), proxy_listening: true, .. }) => {
             let host = p.addr.rsplit_once(':').map(|(h, _)| h).unwrap_or(&p.addr);
             probe(host, *port, &p.slug)
         }
@@ -627,67 +431,25 @@ pub fn gather(on: Option<&str>) -> Result<Vec<(String, Vec<Check>)>> {
     let mut cfg = Config::load()?;
     let me = local_status(&cfg, "local");
     let (accept, devices) = cfg.share(ShareKind::T3);
-    let names: Vec<String> = devices
-        .iter()
-        .map(|id| {
-            cfg.peers
-                .iter()
-                .find(|p| &p.id == id)
-                .map(|p| p.name.clone())
-                .unwrap_or_else(|| id.clone())
-        })
-        .collect();
-    let here = Here {
-        accepts: accept.then_some(names),
-        other_env: std::env::var("NODE_EXTRA_CA_CERTS")
-            .ok()
-            .filter(|v| !v.is_empty() && *v != config_file("t3-trusted.pem").to_string_lossy()),
-    };
+    let names: Vec<String> = devices.iter().map(|id| cfg.peers.iter().find(|p| &p.id == id).map(|p| p.name.clone()).unwrap_or_else(|| id.clone())).collect();
+    let here = Here { accepts: accept.then_some(names), other_env: std::env::var("NODE_EXTRA_CA_CERTS").ok().filter(|v| !v.is_empty() && *v != config_file("t3-trusted.pem").to_string_lossy()) };
     let my_slug = util::slug(&cfg.device_name());
     let peers: Vec<Peer> = match on.filter(|o| *o != "all") {
-        Some(spec) => vec![
-            cfg.peer(spec)
-                .cloned()
-                .ok_or_else(|| anyhow!("'{spec}' is not paired – see `devcmd devices`"))?,
-        ],
+        Some(spec) => vec![cfg.peer(spec).cloned().ok_or_else(|| anyhow!("'{spec}' is not paired – see `devcmd devices`"))?],
         None => cfg.peers.clone(),
     };
     if peers.iter().any(|p| p.addr.is_empty()) {
         peers::refresh(&mut cfg);
     }
-    let peers: Vec<Peer> = peers
-        .iter()
-        .map(|p| cfg.peer(&p.id).cloned().unwrap_or_else(|| p.clone()))
-        .collect();
+    let peers: Vec<Peer> = peers.iter().map(|p| cfg.peer(&p.id).cloned().unwrap_or_else(|| p.clone())).collect();
     let results = std::thread::scope(|s| {
         let cfg = &cfg;
-        let hs: Vec<_> = peers
-            .iter()
-            .map(|p| s.spawn(move || check_peer(cfg, p)))
-            .collect();
-        hs.into_iter()
-            .map(|h| {
-                h.join()
-                    .unwrap_or((Err(("check failed".into(), None)), Probe::Skipped))
-            })
-            .collect::<Vec<_>>()
+        let hs: Vec<_> = peers.iter().map(|p| s.spawn(move || check_peer(cfg, p))).collect();
+        hs.into_iter().map(|h| h.join().unwrap_or((Err(("check failed".into(), None)), Probe::Skipped))).collect::<Vec<_>>()
     });
-    let mut out = vec![(
-        format!("{} (this device)", cfg.device_name()),
-        local_checks(&me, &here, &my_slug),
-    )];
+    let mut out = vec![(format!("{} (this device)", cfg.device_name()), local_checks(&me, &here, &my_slug))];
     for (p, (remote, probe)) in peers.iter().zip(results) {
-        out.push((
-            p.name.clone(),
-            peer_checks(
-                &me,
-                &p.name,
-                &p.slug,
-                remote.as_ref().map_err(|e| e.clone()),
-                trusted_ca(&p.slug).as_deref(),
-                &probe,
-            ),
-        ));
+        out.push((p.name.clone(), peer_checks(&me, &p.name, &p.slug, remote.as_ref().map_err(|e| e.clone()), trusted_ca(&p.slug).as_deref(), &probe)));
     }
     Ok(out)
 }
@@ -708,9 +470,7 @@ pub fn run(on: Option<&str>) -> Result<()> {
     }
     println!();
     match (warns, fails) {
-        (0, 0) => {
-            println!("\x1b[32m✓\x1b[0m Everything T3 Code needs across your devices is set up.")
-        }
+        (0, 0) => println!("\x1b[32m✓\x1b[0m Everything T3 Code needs across your devices is set up."),
         _ => println!("{fails} problem(s), {warns} warning(s) – the → lines say what fixes them."),
     }
     Ok(())
@@ -753,10 +513,7 @@ mod tests {
     #[test]
     fn pem() {
         let der = vec![1u8, 2, 3, 250];
-        let text = format!(
-            "x\n-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
-            base64::engine::general_purpose::STANDARD.encode(&der)
-        );
+        let text = format!("x\n-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", base64::engine::general_purpose::STANDARD.encode(&der));
         assert_eq!(pem_der(&text), Some(der));
         assert_eq!(pem_der("nothing"), None);
     }
@@ -768,26 +525,11 @@ mod tests {
         there.ca_sha256 = Some("bb".into());
         let c = peer_checks(&me, "Box", "box", Ok(&there), Some("bb"), &Probe::Verified);
         assert!(c.iter().all(|c| c.level == Level::Ok), "{c:?}");
-        let here = Here {
-            accepts: Some(vec![]),
-            other_env: None,
-        };
-        assert!(
-            local_checks(&me, &here, "me")
-                .iter()
-                .all(|c| c.level == Level::Ok)
-        );
+        let here = Here { accepts: Some(vec![]), other_env: None };
+        assert!(local_checks(&me, &here, "me").iter().all(|c| c.level == Level::Ok));
         // The status round-trips, and older/newer fields default.
-        assert_eq!(
-            serde_json::from_str::<Status>(&serde_json::to_string(&there).unwrap()).unwrap(),
-            there
-        );
-        assert_eq!(
-            serde_json::from_str::<Status>(r#"{"version":"0.5.3"}"#)
-                .unwrap()
-                .proxy_port,
-            None
-        );
+        assert_eq!(serde_json::from_str::<Status>(&serde_json::to_string(&there).unwrap()).unwrap(), there);
+        assert_eq!(serde_json::from_str::<Status>(r#"{"version":"0.5.3"}"#).unwrap().proxy_port, None);
     }
 
     #[test]
@@ -798,14 +540,7 @@ mod tests {
         there.allowed = false;
         there.restart_needed = true;
         there.trusts_you = Some("old".into());
-        let c = peer_checks(
-            &me,
-            "Box",
-            "box",
-            Ok(&there),
-            Some("stale"),
-            &Probe::Untrusted("unknown issuer".into()),
-        );
+        let c = peer_checks(&me, "Box", "box", Ok(&there), Some("stale"), &Probe::Untrusted("unknown issuer".into()));
         let fixes: Vec<&str> = c.iter().filter_map(|c| c.fix.as_deref()).collect();
         assert!(fixes.contains(&"devcmd update --all"));
         assert!(fixes.contains(&"on Box: devcmd allow t3"));
@@ -813,38 +548,13 @@ mod tests {
         assert!(fixes.contains(&"on Box: devcmd t3 proxy trust box"));
         assert!(fixes.iter().any(|f| f.contains("reopen T3 Code on Box")));
         there.t3_version = "0.1.15".into();
-        assert!(
-            peer_checks(&me, "Box", "box", Ok(&there), None, &Probe::Reachable)
-                .iter()
-                .any(|c| c.text.contains("1:1 copy"))
-        );
+        assert!(peer_checks(&me, "Box", "box", Ok(&there), None, &Probe::Reachable).iter().any(|c| c.text.contains("1:1 copy")));
         // A newer devcmd there: update here.
         there.version = "99.0.0".into();
-        assert!(
-            peer_checks(&me, "Box", "box", Ok(&there), None, &Probe::Skipped)
-                .iter()
-                .any(|c| c.fix.as_deref() == Some("devcmd update"))
-        );
+        assert!(peer_checks(&me, "Box", "box", Ok(&there), None, &Probe::Skipped).iter().any(|c| c.fix.as_deref() == Some("devcmd update")));
         // Unreachable, or too old for the status.
-        assert_eq!(
-            levels(&peer_checks(
-                &me,
-                "Box",
-                "box",
-                Err(("timeout".into(), None)),
-                None,
-                &Probe::Skipped
-            )),
-            vec![Level::Fail]
-        );
-        let old = peer_checks(
-            &me,
-            "Box",
-            "box",
-            Err(("HTTP 404".into(), Some("0.5.2".into()))),
-            None,
-            &Probe::Skipped,
-        );
+        assert_eq!(levels(&peer_checks(&me, "Box", "box", Err(("timeout".into(), None)), None, &Probe::Skipped)), vec![Level::Fail]);
+        let old = peer_checks(&me, "Box", "box", Err(("HTTP 404".into(), Some("0.5.2".into()))), None, &Probe::Skipped);
         assert_eq!(old[0].fix.as_deref(), Some("devcmd update --all"));
         // Here: old CA, proxy not listening, restart needed.
         let mut s = good();
@@ -852,26 +562,9 @@ mod tests {
         s.proxy_listening = false;
         s.restart_needed = true;
         s.node_trust = Some(false);
-        let l = local_checks(
-            &s,
-            &Here {
-                accepts: None,
-                other_env: None,
-            },
-            "me",
-        );
-        assert_eq!(
-            l.iter().filter(|c| c.level == Level::Fail).count(),
-            3,
-            "{l:?}"
-        );
-        assert!(
-            l.iter()
-                .any(|c| c.fix.as_deref() == Some("devcmd allow t3"))
-        );
-        assert!(
-            l.iter()
-                .any(|c| c.fix.as_deref() == Some("quit and reopen T3 Code"))
-        );
+        let l = local_checks(&s, &Here { accepts: None, other_env: None }, "me");
+        assert_eq!(l.iter().filter(|c| c.level == Level::Fail).count(), 3, "{l:?}");
+        assert!(l.iter().any(|c| c.fix.as_deref() == Some("devcmd allow t3")));
+        assert!(l.iter().any(|c| c.fix.as_deref() == Some("quit and reopen T3 Code")));
     }
 }

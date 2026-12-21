@@ -59,19 +59,10 @@ pub fn parse(out: &str) -> BTreeMap<String, f64> {
             continue;
         }
         // Go: BenchmarkX-8   1000   1234 ns/op ...
-        if f.first().is_some_and(|n| n.starts_with("Benchmark")) && f.len() >= 4 && f[3] == "ns/op"
-        {
+        if f.first().is_some_and(|n| n.starts_with("Benchmark")) && f.len() >= 4 && f[3] == "ns/op" {
             let name = f[0].trim_start_matches("Benchmark");
-            let name = name
-                .rsplit_once('-')
-                .filter(|(_, n)| n.chars().all(|c| c.is_ascii_digit()))
-                .map(|(a, _)| a)
-                .unwrap_or(name);
-            let name = if pkg.is_empty() {
-                name.to_string()
-            } else {
-                format!("{pkg}.{name}")
-            };
+            let name = name.rsplit_once('-').filter(|(_, n)| n.chars().all(|c| c.is_ascii_digit())).map(|(a, _)| a).unwrap_or(name);
+            let name = if pkg.is_empty() { name.to_string() } else { format!("{pkg}.{name}") };
             if let Ok(v) = f[2].parse::<f64>() {
                 res.insert(name, v);
             }
@@ -81,11 +72,7 @@ pub fn parse(out: &str) -> BTreeMap<String, f64> {
         if let Some(rest) = t.strip_prefix("test ")
             && let Some((name, after)) = rest.split_once(" ... bench:")
         {
-            if let Some(v) = after
-                .split_whitespace()
-                .next()
-                .and_then(|n| n.replace(',', "").parse::<f64>().ok())
-            {
+            if let Some(v) = after.split_whitespace().next().and_then(|n| n.replace(',', "").parse::<f64>().ok()) {
                 res.insert(name.trim().to_string(), v);
             }
             continue;
@@ -93,17 +80,8 @@ pub fn parse(out: &str) -> BTreeMap<String, f64> {
         // criterion: "name   time:   [1.2 µs 1.3 µs 1.4 µs]" (name may be on the line before)
         if let Some(i) = t.find("time:") {
             let name = t[..i].trim();
-            let name = if name.is_empty() {
-                last_name.clone()
-            } else {
-                name.to_string()
-            };
-            let nums: Vec<&str> = t[i + 5..]
-                .trim()
-                .trim_start_matches('[')
-                .trim_end_matches(']')
-                .split_whitespace()
-                .collect();
+            let name = if name.is_empty() { last_name.clone() } else { name.to_string() };
+            let nums: Vec<&str> = t[i + 5..].trim().trim_start_matches('[').trim_end_matches(']').split_whitespace().collect();
             if nums.len() >= 4
                 && let (Ok(v), Some(u)) = (nums[2].parse::<f64>(), unit_ns(nums[3]))
                 && !name.is_empty()
@@ -113,11 +91,7 @@ pub fn parse(out: &str) -> BTreeMap<String, f64> {
             continue;
         }
         // pytest-benchmark (mean column, -q): "test_x   123.4567 (1.0)"
-        if f.len() >= 2
-            && f[0].starts_with("test_")
-            && f[1].parse::<f64>().is_ok()
-            && t.contains('(')
-        {
+        if f.len() >= 2 && f[0].starts_with("test_") && f[1].parse::<f64>().is_ok() && t.contains('(') {
             // Unit is in the header "(time in us)"; assume µs, the default.
             if let Ok(v) = f[1].parse::<f64>() {
                 res.insert(f[0].to_string(), v * 1e3);
@@ -142,73 +116,29 @@ pub fn human_ns(ns: f64) -> String {
 
 pub fn run(o: BenchOpts) -> Result<i32> {
     let mut cfg = Config::load()?;
-    let opts = Opts {
-        on: None,
-        action: if o.time { Action::Exec } else { Action::Test },
-        release: false,
-        lang: o.lang,
-        args: Vec::new(),
-    };
+    let opts = Opts { on: None, action: if o.time { Action::Exec } else { Action::Test }, release: false, lang: o.lang, args: Vec::new() };
     let p = build::prepare(&opts)?;
     let (shell, lang_needed) = if o.time {
         if o.args.is_empty() {
             bail!("which command? devcmd bench --time -- <command>");
         }
-        (
-            if o.args.len() == 1 {
-                o.args[0].clone()
-            } else {
-                build::sh_args(&o.args)
-            },
-            None,
-        )
+        (if o.args.len() == 1 { o.args[0].clone() } else { build::sh_args(&o.args) }, None)
     } else {
-        let here = std::env::current_dir()
-            .map(|d| d.display().to_string())
-            .unwrap_or_default();
+        let here = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
         let lang = p.lang.ok_or_else(|| anyhow!("no supported project in {here} – run it in a project (or --lang), or time any command: devcmd bench --time -- <command>"))?;
         (command(lang, &o.args)?, Some(lang))
     };
     let targets = build::select_targets(&mut cfg, o.on.as_deref(), lang_needed)?;
     let runs = if o.time { o.runs.max(1) } else { 1 };
-    eprintln!(
-        "\x1b[1;34m▶\x1b[0m \x1b[1mbenchmark\x1b[0m on {} \x1b[2m($ {shell}{})\x1b[0m",
-        targets
-            .iter()
-            .map(|t| format!("{} {}", t.name, t.info.platform()))
-            .collect::<Vec<_>>()
-            .join(", "),
-        if runs > 1 {
-            format!(", {runs} runs")
-        } else {
-            String::new()
-        }
-    );
-    let width = targets
-        .iter()
-        .map(|t| t.name.chars().count())
-        .max()
-        .unwrap_or(0);
+    eprintln!("\x1b[1;34m▶\x1b[0m \x1b[1mbenchmark\x1b[0m on {} \x1b[2m($ {shell}{})\x1b[0m", targets.iter().map(|t| format!("{} {}", t.name, t.info.platform())).collect::<Vec<_>>().join(", "), if runs > 1 { format!(", {runs} runs") } else { String::new() });
+    let width = targets.iter().map(|t| t.name.chars().count()).max().unwrap_or(0);
     // Devices run one after another: benchmarks in parallel would disturb
     // each other only on the same machine, but this keeps the output readable.
     let mut columns: Vec<Column> = Vec::new();
     for (i, t) in targets.iter().enumerate() {
         let buf = Arc::new(Mutex::new(Vec::new()));
-        let con = Console::Capture(
-            format!(
-                "\x1b[{}m{:<width$} │",
-                TAG_COLORS[i % TAG_COLORS.len()],
-                t.name
-            ),
-            buf.clone(),
-        );
-        let job = Opts {
-            on: None,
-            action: Action::Exec,
-            release: false,
-            lang: p.lang,
-            args: vec![shell.clone()],
-        };
+        let con = Console::Capture(format!("\x1b[{}m{:<width$} │", TAG_COLORS[i % TAG_COLORS.len()], t.name), buf.clone());
+        let job = Opts { on: None, action: Action::Exec, release: false, lang: p.lang, args: vec![shell.clone()] };
         let mut times = Vec::new();
         let mut error = None;
         for _ in 0..runs {
@@ -233,36 +163,18 @@ pub fn run(o: BenchOpts) -> Result<i32> {
         }
         if !o.time && results.is_empty() && error.is_none() {
             let tail: Vec<&str> = out.lines().rev().take(8).collect();
-            error = Some(format!(
-                "no benchmark results found in the output:\n{}",
-                tail.into_iter().rev().collect::<Vec<_>>().join("\n")
-            ));
+            error = Some(format!("no benchmark results found in the output:\n{}", tail.into_iter().rev().collect::<Vec<_>>().join("\n")));
         }
         columns.push((t.name.clone(), t.info.platform(), results, error));
     }
     print_table(&columns);
-    Ok(if columns.iter().all(|c| c.3.is_none()) {
-        0
-    } else {
-        1
-    })
+    Ok(if columns.iter().all(|c| c.3.is_none()) { 0 } else { 1 })
 }
 
 fn print_table(columns: &[Column]) {
-    let names: std::collections::BTreeSet<&String> =
-        columns.iter().flat_map(|c| c.2.keys()).collect();
-    let nw = names
-        .iter()
-        .map(|n| n.chars().count())
-        .max()
-        .unwrap_or(9)
-        .clamp(9, 48);
-    let cw = columns
-        .iter()
-        .map(|c| c.0.chars().count().max(c.1.chars().count()))
-        .max()
-        .unwrap_or(10)
-        .max(16);
+    let names: std::collections::BTreeSet<&String> = columns.iter().flat_map(|c| c.2.keys()).collect();
+    let nw = names.iter().map(|n| n.chars().count()).max().unwrap_or(9).clamp(9, 48);
+    let cw = columns.iter().map(|c| c.0.chars().count().max(c.1.chars().count())).max().unwrap_or(10).max(16);
     eprintln!();
     let mut head = format!("{:<nw$}", "BENCHMARK");
     let mut sub = format!("{:<nw$}", "");
@@ -278,9 +190,7 @@ fn print_table(columns: &[Column]) {
         let mut line = format!("{:<nw$}", n.chars().take(48).collect::<String>());
         for v in &vals {
             let cell = match v {
-                Some(v) if (*v - best).abs() < f64::EPSILON => {
-                    format!("\x1b[32m{:>cw$}\x1b[0m", human_ns(*v))
-                }
+                Some(v) if (*v - best).abs() < f64::EPSILON => format!("\x1b[32m{:>cw$}\x1b[0m", human_ns(*v)),
                 Some(v) => format!("{:>cw$}", format!("{} ×{:.2}", human_ns(*v), v / best)),
                 None => format!("\x1b[2m{:>cw$}\x1b[0m", "–"),
             };

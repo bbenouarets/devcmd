@@ -62,18 +62,10 @@ pub fn handle(body: &str, _peer_id: &str, log: &dyn Fn(String)) -> (u16, String)
     struct Req {
         repo: String,
     }
-    let Ok(req) = serde_json::from_str::<Req>(body) else {
-        return (400, "invalid request\n".into());
-    };
+    let Ok(req) = serde_json::from_str::<Req>(body) else { return (400, "invalid request\n".into()) };
     let cfg = Config::load().unwrap_or_default();
     let bare = cfg.repo_root().join(&req.repo);
-    if !req.repo.ends_with(".git")
-        || req.repo.starts_with("handoff/")
-        || req.repo.starts_with("vaults/")
-        || req.repo.starts_with("mirrors/")
-        || !util::valid_repo_name(&req.repo)
-        || !bare.join("HEAD").exists()
-    {
+    if !req.repo.ends_with(".git") || req.repo.starts_with("handoff/") || req.repo.starts_with("vaults/") || req.repo.starts_with("mirrors/") || !util::valid_repo_name(&req.repo) || !bare.join("HEAD").exists() {
         return (404, "no such repository\n".into());
     }
     if !cfg.server.mirror_wip {
@@ -84,14 +76,7 @@ pub fn handle(body: &str, _peer_id: &str, log: &dyn Fn(String)) -> (u16, String)
         for (name, _) in refs(&bare, "refs/devcmd/") {
             let _ = git::run(&bare, &["update-ref", "-d", &name]);
         }
-        return (
-            200,
-            serde_json::to_string(&Report {
-                error: Some("backups of working copies are off there".into()),
-                ..Default::default()
-            })
-            .unwrap_or_default(),
-        );
+        return (200, serde_json::to_string(&Report { error: Some("backups of working copies are off there".into()), ..Default::default() }).unwrap_or_default());
     }
     let report = backup_cached(&cfg, &req.repo, &bare);
     if let Some(e) = &report.error {
@@ -109,26 +94,9 @@ fn backup_cached(cfg: &Config, repo: &str, bare: &Path) -> Report {
     {
         return r.clone();
     }
-    let want = ProjectRef {
-        name: String::new(),
-        ids: vec![format!(
-            "dev:{}/{}",
-            cfg.device.id.clone().unwrap_or_default(),
-            repo.trim_end_matches(".git")
-        )],
-    };
-    let dir = map
-        .get(repo)
-        .map(|(d, _, _)| d.clone())
-        .filter(|d| {
-            crate::envsync::project_ref(cfg, d)
-                .ids
-                .contains(&want.ids[0])
-        })
-        .or_else(|| find_project(cfg, &want));
-    let Some(dir) = dir else {
-        return Report::default();
-    };
+    let want = ProjectRef { name: String::new(), ids: vec![format!("dev:{}/{}", cfg.device.id.clone().unwrap_or_default(), repo.trim_end_matches(".git"))] };
+    let dir = map.get(repo).map(|(d, _, _)| d.clone()).filter(|d| crate::envsync::project_ref(cfg, d).ids.contains(&want.ids[0])).or_else(|| find_project(cfg, &want));
+    let Some(dir) = dir else { return Report::default() };
     let report = backup(cfg, &dir, bare);
     map.insert(repo.to_string(), (dir, now, report.clone()));
     report
@@ -137,10 +105,7 @@ fn backup_cached(cfg: &Config, repo: &str, bare: &Path) -> Report {
 /// Copies branches, tags, stashes and a WIP snapshot of the working copy
 /// `dir` into the bare repository `bare`.
 pub fn backup(cfg: &Config, dir: &Path, bare: &Path) -> Report {
-    let mut r = Report {
-        found: true,
-        ..Default::default()
-    };
+    let mut r = Report { found: true, ..Default::default() };
     let target = bare.to_string_lossy().to_string();
     let push = |refspecs: &[String], prune: bool| -> Result<()> {
         let mut args = vec!["push", "--quiet", "--no-verify", "--force"];
@@ -152,27 +117,13 @@ pub fn backup(cfg: &Config, dir: &Path, bare: &Path) -> Report {
         git::run(dir, &args).map(drop)
     };
     let mut errors = Vec::new();
-    if let Err(e) = push(
-        &[
-            "+refs/heads/*:refs/devcmd/backup/heads/*".into(),
-            "+refs/tags/*:refs/devcmd/backup/tags/*".into(),
-        ],
-        true,
-    ) {
+    if let Err(e) = push(&["+refs/heads/*:refs/devcmd/backup/heads/*".into(), "+refs/tags/*:refs/devcmd/backup/tags/*".into()], true) {
         errors.push(format!("branches: {e}"));
     }
 
     // Stash entries, newest first; extra ones from before are removed.
-    let stashes: Vec<String> = git::run(dir, &["stash", "list", "--format=%H"])
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_string)
-        .collect();
-    let mut specs: Vec<String> = stashes
-        .iter()
-        .enumerate()
-        .map(|(i, sha)| format!("+{sha}:refs/devcmd/backup/stash/{i}"))
-        .collect();
+    let stashes: Vec<String> = git::run(dir, &["stash", "list", "--format=%H"]).unwrap_or_default().lines().map(str::to_string).collect();
+    let mut specs: Vec<String> = stashes.iter().enumerate().map(|(i, sha)| format!("+{sha}:refs/devcmd/backup/stash/{i}")).collect();
     if let Ok(meta) = meta_commit(cfg, dir) {
         specs.push(format!("+{meta}:{META}"));
     }
@@ -187,9 +138,7 @@ pub fn backup(cfg: &Config, dir: &Path, bare: &Path) -> Report {
             None
         }
     };
-    let new_ref = wip
-        .as_ref()
-        .map(|_| format!("{WIP}{:010}", crate::config::unix_now()));
+    let new_ref = wip.as_ref().map(|_| format!("{WIP}{:010}", crate::config::unix_now()));
     if let (Some(sha), Some(name)) = (&wip, &new_ref) {
         specs.push(format!("+{sha}:{name}"));
     }
@@ -198,15 +147,7 @@ pub fn backup(cfg: &Config, dir: &Path, bare: &Path) -> Report {
     {
         errors.push(format!("stashes: {e}"));
     }
-    for old in refs(bare, "refs/devcmd/backup/stash/")
-        .into_iter()
-        .filter(|(n, _)| {
-            n.rsplit('/')
-                .next()
-                .and_then(|i| i.parse::<usize>().ok())
-                .is_none_or(|i| i >= stashes.len())
-        })
-    {
+    for old in refs(bare, "refs/devcmd/backup/stash/").into_iter().filter(|(n, _)| n.rsplit('/').next().and_then(|i| i.parse::<usize>().ok()).is_none_or(|i| i >= stashes.len())) {
         let _ = git::run(bare, &["update-ref", "-d", &old.0]);
     }
     prune_wip(bare, new_ref.as_deref());
@@ -218,17 +159,11 @@ pub fn backup(cfg: &Config, dir: &Path, bare: &Path) -> Report {
 
 /// Refs below `prefix` in `bare`: (name, sha), sorted by name.
 fn refs(bare: &Path, prefix: &str) -> Vec<(String, String)> {
-    let mut v: Vec<(String, String)> = git::run(
-        bare,
-        &["for-each-ref", "--format=%(refname) %(objectname)", prefix],
-    )
-    .unwrap_or_default()
-    .lines()
-    .filter_map(|l| {
-        l.split_once(' ')
-            .map(|(a, b)| (a.to_string(), b.to_string()))
-    })
-    .collect();
+    let mut v: Vec<(String, String)> = git::run(bare, &["for-each-ref", "--format=%(refname) %(objectname)", prefix])
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once(' ').map(|(a, b)| (a.to_string(), b.to_string())))
+        .collect();
     v.sort();
     v
 }
@@ -236,21 +171,8 @@ fn refs(bare: &Path, prefix: &str) -> Vec<(String, String)> {
 /// What a snapshot holds (working tree, base commit, untracked files) –
 /// equal for snapshots of unchanged work.
 fn content(bare: &Path, sha: &str) -> String {
-    let main = git::run(
-        bare,
-        &[
-            "rev-parse",
-            &format!("{sha}^{{tree}}"),
-            &format!("{sha}^1"),
-            &format!("{sha}^2^{{tree}}"),
-        ],
-    )
-    .unwrap_or_default();
-    let untracked = git::run(
-        bare,
-        &["rev-parse", "--verify", "-q", &format!("{sha}^3^{{tree}}")],
-    )
-    .unwrap_or_default();
+    let main = git::run(bare, &["rev-parse", &format!("{sha}^{{tree}}"), &format!("{sha}^1"), &format!("{sha}^2^{{tree}}")]).unwrap_or_default();
+    let untracked = git::run(bare, &["rev-parse", "--verify", "-q", &format!("{sha}^3^{{tree}}")]).unwrap_or_default();
     format!("{main}{untracked}")
 }
 
@@ -279,10 +201,7 @@ pub fn newest_wip(bare: &Path) -> Option<(String, u64)> {
 
 /// Newest of the refs `<prefix><unix time>` in `repo`.
 pub fn newest(repo: &Path, prefix: &str) -> Option<(String, u64)> {
-    refs(repo, prefix)
-        .into_iter()
-        .filter_map(|(n, _)| Some((n.clone(), n.strip_prefix(prefix)?.parse().ok()?)))
-        .max_by_key(|(_, t)| *t)
+    refs(repo, prefix).into_iter().filter_map(|(n, _)| Some((n.clone(), n.strip_prefix(prefix)?.parse().ok()?))).max_by_key(|(_, t)| *t)
 }
 
 // ---------------------------------------------------------------- meta
@@ -290,15 +209,8 @@ pub fn newest(repo: &Path, prefix: &str) -> Option<(String, u64)> {
 /// Remote URL as other devices understand it: repositories on devcmd devices
 /// as `dev:<device id>/<path>`, anything else as it is.
 fn portable(cfg: &Config, url: &str) -> String {
-    let peer = |slug: &str| {
-        cfg.peers
-            .iter()
-            .find(|p| p.slug.eq_ignore_ascii_case(slug))
-            .map(|p| p.id.clone())
-    };
-    if let Some((slug, path)) = url
-        .strip_prefix(peers::SCHEME)
-        .and_then(|r| r.split_once('/'))
+    let peer = |slug: &str| cfg.peers.iter().find(|p| p.slug.eq_ignore_ascii_case(slug)).map(|p| p.id.clone());
+    if let Some((slug, path)) = url.strip_prefix(peers::SCHEME).and_then(|r| r.split_once('/'))
         && let Some(id) = peer(slug)
     {
         return format!("dev:{id}/{path}");
@@ -318,72 +230,37 @@ fn portable(cfg: &Config, url: &str) -> String {
 /// The other way round, on the device that restores: None when the device is
 /// not known here.
 pub fn local_url(cfg: &Config, url: &str) -> Option<String> {
-    let Some((id, path)) = url.strip_prefix("dev:").and_then(|r| r.split_once('/')) else {
-        return Some(url.to_string());
-    };
+    let Some((id, path)) = url.strip_prefix("dev:").and_then(|r| r.split_once('/')) else { return Some(url.to_string()) };
     if cfg.device.id.as_deref() == Some(id) {
         return Some(format!("{}/{path}", cfg.self_url()));
     }
-    cfg.peers
-        .iter()
-        .find(|p| p.id == id)
-        .map(|p| format!("{}{}/{path}", peers::SCHEME, p.slug))
+    cfg.peers.iter().find(|p| p.id == id).map(|p| format!("{}{}/{path}", peers::SCHEME, p.slug))
 }
 
 /// A commit with the file `config` (remotes and upstreams in `git config`
 /// form, URLs portable) and `head` (the current branch). Fixed dates: the
 /// same settings give the same commit.
 fn meta_commit(cfg: &Config, dir: &Path) -> Result<String> {
-    let raw = git::run(
-        dir,
-        &[
-            "config",
-            "--local",
-            "--get-regexp",
-            r"^(remote\..*\.(url|pushurl|fetch)|branch\..*\.(remote|merge))$",
-        ],
-    )
-    .unwrap_or_default();
+    let raw = git::run(dir, &["config", "--local", "--get-regexp", r"^(remote\..*\.(url|pushurl|fetch)|branch\..*\.(remote|merge))$"]).unwrap_or_default();
     let mut text = String::new();
     for l in raw.lines() {
-        let Some((k, v)) = l.split_once(' ') else {
-            continue;
-        };
-        let v = if k.ends_with(".url") || k.ends_with(".pushurl") {
-            portable(cfg, v)
-        } else {
-            v.to_string()
-        };
+        let Some((k, v)) = l.split_once(' ') else { continue };
+        let v = if k.ends_with(".url") || k.ends_with(".pushurl") { portable(cfg, v) } else { v.to_string() };
         text.push_str(&format!("{k} {v}\n"));
     }
     let head = git::run(dir, &["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
     let blob = |s: &str| -> Result<String> {
-        let f = std::env::temp_dir().join(format!(
-            "devcmd-meta-{}-{}",
-            std::process::id(),
-            &util::random_token()[..8]
-        ));
+        let f = std::env::temp_dir().join(format!("devcmd-meta-{}-{}", std::process::id(), &util::random_token()[..8]));
         fs::write(&f, s)?;
         let sha = git::run(dir, &["hash-object", "-w", &f.to_string_lossy()]);
         let _ = fs::remove_file(&f);
         Ok(sha?.trim().to_string())
     };
-    let tree_in = format!(
-        "100644 blob {}\tconfig\n100644 blob {}\thead\n",
-        blob(&text)?,
-        blob(head.trim())?
-    );
+    let tree_in = format!("100644 blob {}\tconfig\n100644 blob {}\thead\n", blob(&text)?, blob(head.trim())?);
     let tree = run_stdin(dir, &["mktree"], &tree_in)?;
     let mut c = git::cmd(dir);
     c.args(["commit-tree", &tree, "-m", "devcmd mirror metadata"]);
-    for (k, v) in [
-        ("GIT_AUTHOR_NAME", "devcmd"),
-        ("GIT_AUTHOR_EMAIL", "devcmd@localhost"),
-        ("GIT_COMMITTER_NAME", "devcmd"),
-        ("GIT_COMMITTER_EMAIL", "devcmd@localhost"),
-        ("GIT_AUTHOR_DATE", "@0 +0000"),
-        ("GIT_COMMITTER_DATE", "@0 +0000"),
-    ] {
+    for (k, v) in [("GIT_AUTHOR_NAME", "devcmd"), ("GIT_AUTHOR_EMAIL", "devcmd@localhost"), ("GIT_COMMITTER_NAME", "devcmd"), ("GIT_COMMITTER_EMAIL", "devcmd@localhost"), ("GIT_AUTHOR_DATE", "@0 +0000"), ("GIT_COMMITTER_DATE", "@0 +0000")] {
         c.env(k, v);
     }
     let out = c.output()?;
@@ -395,17 +272,8 @@ fn meta_commit(cfg: &Config, dir: &Path) -> Result<String> {
 
 fn run_stdin(dir: &Path, args: &[&str], input: &str) -> Result<String> {
     use std::io::Write;
-    let mut child = git::cmd(dir)
-        .args(args)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()?;
-    child
-        .stdin
-        .take()
-        .ok_or_else(|| anyhow!("no stdin"))?
-        .write_all(input.as_bytes())?;
+    let mut child = git::cmd(dir).args(args).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+    child.stdin.take().ok_or_else(|| anyhow!("no stdin"))?.write_all(input.as_bytes())?;
     let out = child.wait_with_output()?;
     if !out.status.success() {
         bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
@@ -424,20 +292,8 @@ pub struct Meta {
 
 pub fn read_meta(bare: &Path) -> Option<Meta> {
     let config = git::run(bare, &["show", &format!("{META}:config")]).ok()?;
-    let head = git::run(bare, &["show", &format!("{META}:head")])
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    Some(Meta {
-        config: config
-            .lines()
-            .filter_map(|l| {
-                l.split_once(' ')
-                    .map(|(k, v)| (k.to_string(), v.to_string()))
-            })
-            .collect(),
-        head,
-    })
+    let head = git::run(bare, &["show", &format!("{META}:head")]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    Some(Meta { config: config.lines().filter_map(|l| l.split_once(' ').map(|(k, v)| (k.to_string(), v.to_string()))).collect(), head })
 }
 
 #[cfg(test)]
@@ -448,12 +304,7 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
         fs::create_dir_all(dir).unwrap();
         git::run(dir, &["init", "-q", "-b", "main"]).unwrap();
-        for (k, v) in [
-            ("user.name", "t"),
-            ("user.email", "t@t"),
-            ("commit.gpgsign", "false"),
-            ("tag.gpgsign", "false"),
-        ] {
+        for (k, v) in [("user.name", "t"), ("user.email", "t@t"), ("commit.gpgsign", "false"), ("tag.gpgsign", "false")] {
             git::run(dir, &["config", k, v]).unwrap();
         }
     }
@@ -472,40 +323,21 @@ mod tests {
         git::run(&w, &["commit", "-qm", "init"]).unwrap();
         git::run(&w, &["branch", "feature"]).unwrap();
         git::run(&w, &["tag", "v1"]).unwrap();
-        git::run(
-            &w,
-            &["remote", "add", "origin", "https://example.com/app.git"],
-        )
-        .unwrap();
+        git::run(&w, &["remote", "add", "origin", "https://example.com/app.git"]).unwrap();
         fs::write(w.join("f.txt"), "stashed\n").unwrap();
         git::run(&w, &["stash", "-q"]).unwrap();
 
         // Clean tree: branches, tags, stash and meta, no WIP.
         let r = backup(&cfg, &w, &b);
         assert!(r.found && !r.dirty && r.error.is_none(), "{r:?}");
-        let names: Vec<String> = refs(&b, "refs/devcmd/")
-            .into_iter()
-            .map(|(n, _)| n)
-            .collect();
-        for want in [
-            "refs/devcmd/backup/heads/main",
-            "refs/devcmd/backup/heads/feature",
-            "refs/devcmd/backup/tags/v1",
-            "refs/devcmd/backup/stash/0",
-            META,
-        ] {
-            assert!(
-                names.iter().any(|n| n == want),
-                "{want} missing in {names:?}"
-            );
+        let names: Vec<String> = refs(&b, "refs/devcmd/").into_iter().map(|(n, _)| n).collect();
+        for want in ["refs/devcmd/backup/heads/main", "refs/devcmd/backup/heads/feature", "refs/devcmd/backup/tags/v1", "refs/devcmd/backup/stash/0", META] {
+            assert!(names.iter().any(|n| n == want), "{want} missing in {names:?}");
         }
         assert!(newest_wip(&b).is_none());
         let meta = read_meta(&b).unwrap();
         assert_eq!(meta.head.as_deref(), Some("main"));
-        assert!(meta.config.contains(&(
-            "remote.origin.url".into(),
-            "https://example.com/app.git".into()
-        )));
+        assert!(meta.config.contains(&("remote.origin.url".into(), "https://example.com/app.git".into())));
 
         // Uncommitted work: a snapshot, the working tree and index untouched.
         fs::write(w.join("f.txt"), "two\n").unwrap();
@@ -516,43 +348,19 @@ mod tests {
         let r = backup(&cfg, &w, &b);
         assert!(r.dirty && r.skipped == vec!["big.bin".to_string()], "{r:?}");
         assert_eq!(fs::read(w.join(".git/index")).unwrap(), index_before);
-        assert!(
-            git::run(&w, &["status", "--porcelain"])
-                .unwrap()
-                .contains("?? new.txt")
-        );
+        assert!(git::run(&w, &["status", "--porcelain"]).unwrap().contains("?? new.txt"));
         let (wip, _) = newest_wip(&b).unwrap();
-        assert_eq!(
-            git::run(&b, &["show", &format!("{wip}:f.txt")]).unwrap(),
-            "two\n"
-        );
-        assert_eq!(
-            git::run(&b, &["show", &format!("{wip}^3:new.txt")]).unwrap(),
-            "new\n"
-        );
-        assert!(
-            git::run(&b, &["show", &format!("{wip}^3:secret")]).is_err(),
-            "ignored files stay out"
-        );
-        assert!(
-            git::run(&b, &["show", &format!("{wip}^3:big.bin")]).is_err(),
-            "large files stay out"
-        );
+        assert_eq!(git::run(&b, &["show", &format!("{wip}:f.txt")]).unwrap(), "two\n");
+        assert_eq!(git::run(&b, &["show", &format!("{wip}^3:new.txt")]).unwrap(), "new\n");
+        assert!(git::run(&b, &["show", &format!("{wip}^3:secret")]).is_err(), "ignored files stay out");
+        assert!(git::run(&b, &["show", &format!("{wip}^3:big.bin")]).is_err(), "large files stay out");
 
         // Unchanged work: no second snapshot; history bounded.
         std::thread::sleep(std::time::Duration::from_millis(1100));
         backup(&cfg, &w, &b);
         assert_eq!(refs(&b, WIP).len(), 1);
         for i in 0..(KEEP_WIP + 2) {
-            git::run(
-                &b,
-                &[
-                    "update-ref",
-                    &format!("{WIP}{:010}", 1000 + i),
-                    &refs(&b, WIP)[0].1,
-                ],
-            )
-            .unwrap();
+            git::run(&b, &["update-ref", &format!("{WIP}{:010}", 1000 + i), &refs(&b, WIP)[0].1]).unwrap();
         }
         prune_wip(&b, None);
         assert_eq!(refs(&b, WIP).len(), KEEP_WIP);
@@ -561,16 +369,8 @@ mod tests {
         git::run(&w, &["branch", "-D", "-q", "feature"]).unwrap();
         git::run(&w, &["stash", "drop", "-q"]).unwrap();
         backup(&cfg, &w, &b);
-        let names: Vec<String> = refs(&b, "refs/devcmd/backup/")
-            .into_iter()
-            .map(|(n, _)| n)
-            .collect();
-        assert!(
-            !names
-                .iter()
-                .any(|n| n.ends_with("/feature") || n.contains("/stash/")),
-            "{names:?}"
-        );
+        let names: Vec<String> = refs(&b, "refs/devcmd/backup/").into_iter().map(|(n, _)| n).collect();
+        assert!(!names.iter().any(|n| n.ends_with("/feature") || n.contains("/stash/")), "{names:?}");
         fs::remove_dir_all(&base).unwrap();
     }
 
@@ -578,38 +378,16 @@ mod tests {
     fn urls_round_trip() {
         let mut cfg = Config::default();
         cfg.device.id = Some("me".into());
-        cfg.peers.push(crate::config::Peer {
-            id: "p1".into(),
-            slug: "mac".into(),
-            name: "Mac".into(),
-            ..Default::default()
-        });
+        cfg.peers.push(crate::config::Peer { id: "p1".into(), slug: "mac".into(), name: "Mac".into(), ..Default::default() });
         assert_eq!(portable(&cfg, "devcmd://mac/app.git"), "dev:p1/app.git");
-        assert_eq!(
-            portable(&cfg, &format!("{}/team/app.git", cfg.self_url())),
-            "dev:me/team/app.git"
-        );
-        assert_eq!(
-            portable(&cfg, "git@github.com:me/app.git"),
-            "git@github.com:me/app.git"
-        );
+        assert_eq!(portable(&cfg, &format!("{}/team/app.git", cfg.self_url())), "dev:me/team/app.git");
+        assert_eq!(portable(&cfg, "git@github.com:me/app.git"), "git@github.com:me/app.git");
         // On another device that knows "me" as a peer.
         let mut other = Config::default();
         other.device.id = Some("p1".into());
-        other.peers.push(crate::config::Peer {
-            id: "me".into(),
-            slug: "laptop".into(),
-            name: "Laptop".into(),
-            ..Default::default()
-        });
-        assert_eq!(
-            local_url(&other, "dev:me/team/app.git").as_deref(),
-            Some("devcmd://laptop/team/app.git")
-        );
-        assert_eq!(
-            local_url(&other, "dev:p1/app.git"),
-            Some(format!("{}/app.git", other.self_url()))
-        );
+        other.peers.push(crate::config::Peer { id: "me".into(), slug: "laptop".into(), name: "Laptop".into(), ..Default::default() });
+        assert_eq!(local_url(&other, "dev:me/team/app.git").as_deref(), Some("devcmd://laptop/team/app.git"));
+        assert_eq!(local_url(&other, "dev:p1/app.git"), Some(format!("{}/app.git", other.self_url())));
         assert_eq!(local_url(&other, "dev:gone/app.git"), None);
     }
 }

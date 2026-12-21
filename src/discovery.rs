@@ -33,10 +33,7 @@ struct Shared {
     daemon: Option<ServiceDaemon>,
     users: usize,
 }
-static SHARED: std::sync::Mutex<Shared> = std::sync::Mutex::new(Shared {
-    daemon: None,
-    users: 0,
-});
+static SHARED: std::sync::Mutex<Shared> = std::sync::Mutex::new(Shared { daemon: None, users: 0 });
 
 fn acquire() -> Result<ServiceDaemon> {
     let mut s = SHARED.lock().unwrap_or_else(|e| e.into_inner());
@@ -75,13 +72,8 @@ impl Drop for Announcement {
 /// Announces the local server. Keep the returned announcement while serving.
 pub fn announce(name: &str, port: u16, auth: bool, id: Option<&str>) -> Result<Announcement> {
     let host = format!("{}.local.", crate::util::hostname());
-    let props = [
-        ("v", env!("CARGO_PKG_VERSION")),
-        ("auth", if auth { "1" } else { "0" }),
-        ("id", id.unwrap_or("")),
-    ];
-    let info =
-        ServiceInfo::new(SERVICE_TYPE, name, &host, "", port, &props[..])?.enable_addr_auto();
+    let props = [("v", env!("CARGO_PKG_VERSION")), ("auth", if auth { "1" } else { "0" }), ("id", id.unwrap_or(""))];
+    let info = ServiceInfo::new(SERVICE_TYPE, name, &host, "", port, &props[..])?.enable_addr_auto();
     let fullname = info.get_fullname().to_string();
     let daemon = acquire()?;
     if let Err(e) = daemon.register(info) {
@@ -114,14 +106,9 @@ pub fn discover(timeout: Duration) -> Result<Vec<Discovered>> {
 fn to_discovered(svc: &mdns_sd::ResolvedService) -> Discovered {
     let full = svc.get_fullname();
     let name = mdns_sd::instance_name_unescaped(full);
-    let name = name
-        .strip_suffix(&format!(".{SERVICE_TYPE}"))
-        .unwrap_or(&name)
-        .to_string();
+    let name = name.strip_suffix(&format!(".{SERVICE_TYPE}")).unwrap_or(&name).to_string();
     let addrs: Vec<_> = svc.get_addresses_v4().into_iter().collect();
-    let addr = best_address(&addrs)
-        .map(|a| a.to_string())
-        .unwrap_or_else(|| svc.get_hostname().trim_end_matches('.').to_string());
+    let addr = best_address(&addrs).map(|a| a.to_string()).unwrap_or_else(|| svc.get_hostname().trim_end_matches('.').to_string());
     Discovered {
         name,
         host: svc.get_hostname().trim_end_matches('.').to_string(),
@@ -179,12 +166,8 @@ fn best_address(addrs: &[Ipv4Addr]) -> Option<Ipv4Addr> {
         _ => None,
     };
     let score = |a: &Ipv4Addr| -> u32 {
-        let common = own
-            .map(|o| (u32::from(*a) ^ u32::from(o)).leading_zeros())
-            .unwrap_or(0);
-        let virtual_net = a.octets()[0] == 172 && (17..=31).contains(&a.octets()[1])
-            || a.is_loopback()
-            || a.is_link_local();
+        let common = own.map(|o| (u32::from(*a) ^ u32::from(o)).leading_zeros()).unwrap_or(0);
+        let virtual_net = a.octets()[0] == 172 && (17..=31).contains(&a.octets()[1]) || a.is_loopback() || a.is_link_local();
         common * 2 + if virtual_net { 0 } else { 1 }
     };
     let mut sorted = addrs.to_vec();

@@ -52,21 +52,9 @@ pub fn log(msg: impl AsRef<str>) {
 
 fn git_cmd(dir: &Path, device: Option<&str>) -> Command {
     let mut c = crate::git::cmd(dir);
-    c.args([
-        "-c",
-        "core.quotepath=false",
-        "-c",
-        "commit.gpgsign=false",
-        "-c",
-        "core.hooksPath=/dev/null",
-    ]);
+    c.args(["-c", "core.quotepath=false", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]);
     if let Some(d) = device {
-        c.args([
-            "-c",
-            &format!("user.name={d}"),
-            "-c",
-            &format!("user.email=devcmd@{}", crate::util::slug(d)),
-        ]);
+        c.args(["-c", &format!("user.name={d}"), "-c", &format!("user.email=devcmd@{}", crate::util::slug(d))]);
     }
     c
 }
@@ -76,11 +64,7 @@ fn run(mut c: Command) -> Result<String> {
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
-        let err = format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stderr),
-            String::from_utf8_lossy(&out.stdout)
-        );
+        let err = format!("{}{}", String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout));
         Err(anyhow!("{}", err.trim()))
     }
 }
@@ -98,16 +82,11 @@ fn git_as(dir: &Path, device: &str, args: &[&str]) -> Result<String> {
 }
 
 fn git_ok(dir: &Path, args: &[&str]) -> bool {
-    git_cmd(dir, None)
-        .args(args)
-        .output()
-        .is_ok_and(|o| o.status.success())
+    git_cmd(dir, None).args(args).output().is_ok_and(|o| o.status.success())
 }
 
 pub(crate) fn blob(dir: &Path, sha: &str) -> Result<Vec<u8>> {
-    let out = git_cmd(dir, None)
-        .args(["cat-file", "blob", sha])
-        .output()?;
+    let out = git_cmd(dir, None).args(["cat-file", "blob", sha]).output()?;
     if !out.status.success() {
         bail!("cannot read blob {sha}");
     }
@@ -115,10 +94,7 @@ pub(crate) fn blob(dir: &Path, sha: &str) -> Result<Vec<u8>> {
 }
 
 fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 // ---------------------------------------------------------------- lock
@@ -157,18 +133,13 @@ impl Lock {
     }
 
     fn stale(path: &Path) -> bool {
-        let old = fs::metadata(path)
-            .and_then(|m| m.modified())
-            .map(|t| t.elapsed().unwrap_or_default() > Duration::from_secs(600))
-            .unwrap_or(true);
+        let old = fs::metadata(path).and_then(|m| m.modified()).map(|t| t.elapsed().unwrap_or_default() > Duration::from_secs(600)).unwrap_or(true);
         if old {
             return true;
         }
         // On Linux a lock of a process that no longer exists is stale.
         let pid = fs::read_to_string(path).unwrap_or_default();
-        cfg!(target_os = "linux")
-            && !pid.trim().is_empty()
-            && !Path::new(&format!("/proc/{}", pid.trim())).exists()
+        cfg!(target_os = "linux") && !pid.trim().is_empty() && !Path::new(&format!("/proc/{}", pid.trim())).exists()
     }
 }
 
@@ -197,23 +168,12 @@ pub fn setup(path: &Path, remote_url: &str, device: &str) -> Result<()> {
     ] {
         git(path, &["config", k, v])?;
     }
-    git(
-        path,
-        &[
-            "config",
-            "user.email",
-            &format!("devcmd@{}", crate::util::slug(device)),
-        ],
-    )?;
+    git(path, &["config", "user.email", &format!("devcmd@{}", crate::util::slug(device))])?;
 
     // .gitignore: add our entries without touching the user's own ones.
     let gi = path.join(".gitignore");
     let existing = fs::read_to_string(&gi).unwrap_or_default();
-    let missing: Vec<&str> = IGNORE
-        .iter()
-        .copied()
-        .filter(|e| !existing.lines().any(|l| l.trim() == *e))
-        .collect();
+    let missing: Vec<&str> = IGNORE.iter().copied().filter(|e| !existing.lines().any(|l| l.trim() == *e)).collect();
     if !missing.is_empty() {
         let mut text = existing.clone();
         if !text.is_empty() && !text.ends_with('\n') {
@@ -229,10 +189,7 @@ pub fn setup(path: &Path, remote_url: &str, device: &str) -> Result<()> {
         fs::write(&gi, text)?;
     }
     // Files that were tracked before but are ignored now.
-    for e in [
-        ".obsidian/workspace.json",
-        ".obsidian/workspace-mobile.json",
-    ] {
+    for e in [".obsidian/workspace.json", ".obsidian/workspace-mobile.json"] {
         let _ = git(path, &["rm", "--cached", "-q", "--ignore-unmatch", "--", e]);
     }
 
@@ -258,10 +215,7 @@ fn state_path(vault: &Path) -> PathBuf {
 }
 
 pub fn load_state(vault: &Path) -> SyncState {
-    fs::read_to_string(state_path(vault))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    fs::read_to_string(state_path(vault)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
 fn save_state(vault: &Path, st: &SyncState) {
@@ -307,11 +261,7 @@ impl Outcome {
 pub fn sync_once(vault: &VaultConfig, device: &str, wait: Duration) -> Result<Outcome> {
     let dir = &vault.path;
     if !dir.join(".git").exists() {
-        bail!(
-            "{} is not set up – run `devcmd vault add {}`",
-            dir.display(),
-            dir.display()
-        );
+        bail!("{} is not set up – run `devcmd vault add {}`", dir.display(), dir.display());
     }
     let _lock = Lock::acquire(dir, wait)?;
     let result = sync_inner(dir, device);
@@ -321,9 +271,7 @@ pub fn sync_once(vault: &VaultConfig, device: &str, wait: Duration) -> Result<Ou
             st.last_sync = Some(now_secs());
             st.last_error = None;
         }
-        Err(e) => {
-            st.last_error = Some(e.to_string().lines().next().unwrap_or_default().to_string())
-        }
+        Err(e) => st.last_error = Some(e.to_string().lines().next().unwrap_or_default().to_string()),
     }
     save_state(dir, &st);
     result
@@ -333,37 +281,15 @@ fn sync_inner(dir: &Path, device: &str) -> Result<Outcome> {
     if dir.join(".git").join("MERGE_HEAD").exists() {
         let _ = git(dir, &["merge", "--abort"]);
     }
-    let mut out = Outcome {
-        committed: commit_all(dir, device, None)?,
-        ..Default::default()
-    };
+    let mut out = Outcome { committed: commit_all(dir, device, None)?, ..Default::default() };
 
     for attempt in 0..3 {
-        let fetched = git(
-            dir,
-            &[
-                "fetch",
-                "--quiet",
-                "--no-tags",
-                REMOTE,
-                &format!("+refs/heads/{BRANCH}:{REMOTE_REF}"),
-            ],
-        );
+        let fetched = git(dir, &["fetch", "--quiet", "--no-tags", REMOTE, &format!("+refs/heads/{BRANCH}:{REMOTE_REF}")]);
         let has_remote = match fetched {
             Ok(_) => true,
             // Empty repository, or none yet (the first push creates it).
-            Err(e)
-                if e.to_string().contains("couldn't find remote ref")
-                    || e.to_string().contains("not found") =>
-            {
-                false
-            }
-            Err(e) => {
-                return Err(anyhow!(
-                    "cannot reach server: {}",
-                    first_line(&e.to_string())
-                ));
-            }
+            Err(e) if e.to_string().contains("couldn't find remote ref") || e.to_string().contains("not found") => false,
+            Err(e) => return Err(anyhow!("cannot reach server: {}", first_line(&e.to_string()))),
         };
         let has_local = git_ok(dir, &["rev-parse", "--verify", "-q", "HEAD"]);
         if !has_remote {
@@ -415,16 +341,7 @@ fn is_rejected(e: &anyhow::Error) -> bool {
 }
 
 fn push(dir: &Path) -> Result<()> {
-    git(
-        dir,
-        &[
-            "push",
-            "--quiet",
-            REMOTE,
-            &format!("HEAD:refs/heads/{BRANCH}"),
-        ],
-    )
-    .map(drop)
+    git(dir, &["push", "--quiet", REMOTE, &format!("HEAD:refs/heads/{BRANCH}")]).map(drop)
 }
 
 /// Commits everything in the vault. Returns a short description if something was committed.
@@ -435,38 +352,19 @@ pub fn commit_all(dir: &Path, device: &str, message: Option<&str>) -> Result<Opt
     }
     let names = git(dir, &["diff", "--cached", "--name-only", "-z"])?;
     let names: Vec<&str> = names.split('\0').filter(|s| !s.is_empty()).collect();
-    let short: Vec<String> = names
-        .iter()
-        .take(3)
-        .map(|n| n.rsplit('/').next().unwrap_or(n).to_string())
-        .collect();
+    let short: Vec<String> = names.iter().take(3).map(|n| n.rsplit('/').next().unwrap_or(n).to_string()).collect();
     let mut desc = short.join(", ");
     if names.len() > 3 {
         desc.push_str(&format!(" +{}", names.len() - 3));
     }
-    let msg = message
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("sync: {desc}"));
+    let msg = message.map(str::to_string).unwrap_or_else(|| format!("sync: {desc}"));
     git_as(dir, device, &["commit", "-q", "--no-verify", "-m", &msg])?;
     Ok(Some(desc))
 }
 
 fn merge_remote(dir: &Path, device: &str, out: &mut Outcome) -> Result<()> {
     let msg = "sync: merge changes from other devices";
-    let merged = git_as(
-        dir,
-        device,
-        &[
-            "merge",
-            "--no-ff",
-            "--no-edit",
-            "--no-verify",
-            "--allow-unrelated-histories",
-            "-m",
-            msg,
-            REMOTE_REF,
-        ],
-    );
+    let merged = git_as(dir, device, &["merge", "--no-ff", "--no-edit", "--no-verify", "--allow-unrelated-histories", "-m", msg, REMOTE_REF]);
     if merged.is_ok() {
         return Ok(());
     }
@@ -482,10 +380,7 @@ fn merge_remote(dir: &Path, device: &str, out: &mut Outcome) -> Result<()> {
 }
 
 fn commit_time(dir: &Path, rev: &str, path: &str) -> u64 {
-    git(dir, &["log", "-1", "--format=%ct", rev, "--", path])
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(0)
+    git(dir, &["log", "-1", "--format=%ct", rev, "--", path]).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
 }
 
 fn write_file(dir: &Path, rel: &str, bytes: &[u8]) -> Result<()> {
@@ -500,14 +395,9 @@ fn resolve_unmerged(dir: &Path, device: &str, out: &mut Outcome) -> Result<()> {
     let ls = git(dir, &["ls-files", "-u", "-z"])?;
     let mut files: BTreeMap<String, [Option<String>; 3]> = BTreeMap::new();
     for entry in ls.split('\0').filter(|e| !e.is_empty()) {
-        let Some((meta, path)) = entry.split_once('\t') else {
-            continue;
-        };
+        let Some((meta, path)) = entry.split_once('\t') else { continue };
         let f: Vec<&str> = meta.split_whitespace().collect();
-        let (Some(sha), Some(stage)) = (f.get(1), f.get(2).and_then(|s| s.parse::<usize>().ok()))
-        else {
-            continue;
-        };
+        let (Some(sha), Some(stage)) = (f.get(1), f.get(2).and_then(|s| s.parse::<usize>().ok())) else { continue };
         if (1..=3).contains(&stage) {
             files.entry(path.to_string()).or_default()[stage - 1] = Some(sha.to_string());
         }
@@ -517,40 +407,22 @@ fn resolve_unmerged(dir: &Path, device: &str, out: &mut Outcome) -> Result<()> {
         match (ours, theirs) {
             (Some(_), None) => {
                 git(dir, &["add", "--", &path])?;
-                out.auto_resolved
-                    .push((path, "kept the edit, it was deleted on another device"));
+                out.auto_resolved.push((path, "kept the edit, it was deleted on another device"));
             }
             (None, Some(t)) => {
                 write_file(dir, &path, &blob(dir, &t)?)?;
                 git(dir, &["add", "--", &path])?;
-                out.auto_resolved.push((
-                    path,
-                    "kept the edit from another device, it was deleted here",
-                ));
+                out.auto_resolved.push((path, "kept the edit from another device, it was deleted here"));
             }
             (None, None) => {
-                git(
-                    dir,
-                    &["rm", "--cached", "-q", "--ignore-unmatch", "--", &path],
-                )?;
+                git(dir, &["rm", "--cached", "-q", "--ignore-unmatch", "--", &path])?;
             }
             (Some(o), Some(t)) => {
                 let cur = blob(dir, &o)?;
                 let oth = blob(dir, &t)?;
                 let base = base.map(|b| blob(dir, &b)).transpose()?;
-                let newer =
-                    if commit_time(dir, "MERGE_HEAD", &path) > commit_time(dir, "HEAD", &path) {
-                        merge::Side::Other
-                    } else {
-                        merge::Side::Current
-                    };
-                let input = merge::Input {
-                    path: &path,
-                    base: base.as_deref(),
-                    current: &cur,
-                    other: &oth,
-                    newer,
-                };
+                let newer = if commit_time(dir, "MERGE_HEAD", &path) > commit_time(dir, "HEAD", &path) { merge::Side::Other } else { merge::Side::Current };
+                let input = merge::Input { path: &path, base: base.as_deref(), current: &cur, other: &oth, newer };
                 match merge::resolve(&scratch, &input) {
                     merge::Auto::Merged(bytes, how) => {
                         write_file(dir, &path, &bytes)?;
@@ -561,24 +433,12 @@ fn resolve_unmerged(dir: &Path, device: &str, out: &mut Outcome) -> Result<()> {
                         // Keep this device's version in place, store both for the user.
                         write_file(dir, &path, &cur)?;
                         git(dir, &["add", "--", &path])?;
-                        let other_device = git(
-                            dir,
-                            &["log", "-1", "--format=%an", "MERGE_HEAD", "--", &path],
-                        )
-                        .ok()
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| "another device".into());
-                        let c = conflicts::record(
-                            dir,
-                            &path,
-                            reason,
-                            base.as_deref(),
-                            &cur,
-                            &oth,
-                            device,
-                            &other_device,
-                        )?;
+                        let other_device = git(dir, &["log", "-1", "--format=%an", "MERGE_HEAD", "--", &path])
+                            .ok()
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| "another device".into());
+                        let c = conflicts::record(dir, &path, reason, base.as_deref(), &cur, &oth, device, &other_device)?;
                         out.conflicts.push(c);
                     }
                 }
@@ -606,17 +466,11 @@ struct VaultState {
 /// Cheap fingerprint of local changes: git status plus modification times
 /// (status alone does not change while a note keeps being edited).
 fn local_signature(dir: &Path) -> Result<String> {
-    let st = git(
-        dir,
-        &["status", "--porcelain", "-z", "--untracked-files=all"],
-    )?;
+    let st = git(dir, &["status", "--porcelain", "-z", "--untracked-files=all"])?;
     let mut sig = st.clone();
     for entry in st.split('\0').filter(|e| e.len() > 3) {
         if let Ok(m) = fs::metadata(dir.join(&entry[3..])).and_then(|m| m.modified()) {
-            let t = m
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_millis())
-                .unwrap_or(0);
+            let t = m.duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
             sig.push_str(&t.to_string());
         }
     }
@@ -628,21 +482,11 @@ fn notify_conflicts(vault: &VaultConfig, new: &[conflicts::Conflict]) {
         [] => {}
         [c] => crate::notify::send(
             &format!("Sync conflict in {}", vault.name),
-            &format!(
-                "{} was changed on {} and {}.\nRun: devcmd vault resolve",
-                c.path, c.current_device, c.other_device
-            ),
+            &format!("{} was changed on {} and {}.\nRun: devcmd vault resolve", c.path, c.current_device, c.other_device),
         ),
         many => crate::notify::send(
             &format!("{} sync conflicts in {}", many.len(), vault.name),
-            &format!(
-                "{} …\nRun: devcmd vault resolve",
-                many.iter()
-                    .map(|c| c.path.as_str())
-                    .take(3)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+            &format!("{} …\nRun: devcmd vault resolve", many.iter().map(|c| c.path.as_str()).take(3).collect::<Vec<_>>().join(", ")),
         ),
     }
 }
@@ -663,9 +507,7 @@ pub fn daemon(serve: bool) -> Result<()> {
     }
     let mut server: Option<crate::server::ServerHandle> = None;
     let mut server_retry: Option<Instant> = None;
-    let update_server = |cfg: &mut Config,
-                         server: &mut Option<crate::server::ServerHandle>,
-                         retry: &mut Option<Instant>| {
+    let update_server = |cfg: &mut Config, server: &mut Option<crate::server::ServerHandle>, retry: &mut Option<Instant>| {
         let want = serve || cfg.server.serve;
         if !want {
             if let Some(h) = server.take() {
@@ -703,9 +545,7 @@ pub fn daemon(serve: bool) -> Result<()> {
             }
             Err(e) => {
                 if retry.is_none() {
-                    log(format!(
-                        "git server could not start: {e:#} – retrying every 30 s"
-                    ));
+                    log(format!("git server could not start: {e:#} – retrying every 30 s"));
                 }
                 *retry = Some(Instant::now());
             }
@@ -731,20 +571,13 @@ pub fn daemon(serve: bool) -> Result<()> {
     watch_peers();
 
     let device = cfg.device_name();
-    log(format!(
-        "devcmd sync running as '{device}' for {} vault(s)",
-        cfg.vaults.len()
-    ));
+    log(format!("devcmd sync running as '{device}' for {} vault(s)", cfg.vaults.len()));
     if cfg.vaults.is_empty() {
-        log(
-            "no vaults configured yet – add one with `devcmd vault add <path>` (picked up automatically)",
-        );
+        log("no vaults configured yet – add one with `devcmd vault add <path>` (picked up automatically)");
     }
     let mut states: HashMap<PathBuf, VaultState> = HashMap::new();
     // Follows the paired devices through address changes.
-    let mut browser = crate::discovery::Browser::new()
-        .map_err(|e| log(format!("device discovery disabled: {e}")))
-        .ok();
+    let mut browser = crate::discovery::Browser::new().map_err(|e| log(format!("device discovery disabled: {e}"))).ok();
     let mut browser_since = Instant::now();
     let mut rediscover = false;
     // Local sockets for the Docker engines of paired devices (`devcmd docker connect`).
@@ -754,9 +587,7 @@ pub fn daemon(serve: bool) -> Result<()> {
         // A fresh browse queries the network again: regularly, and soon after a
         // sync failed (the other device may have a new address).
         let age = browser_since.elapsed();
-        if browser.is_some()
-            && (age > Duration::from_secs(120) || (rediscover && age > Duration::from_secs(15)))
-        {
+        if browser.is_some() && (age > Duration::from_secs(120) || (rediscover && age > Duration::from_secs(15))) {
             drop(browser.take());
             browser = crate::discovery::Browser::new().ok();
             browser_since = Instant::now();
@@ -767,10 +598,7 @@ pub fn daemon(serve: bool) -> Result<()> {
             if !found.is_empty() {
                 let mut fresh = Config::load().unwrap_or_else(|_| cfg.clone());
                 if crate::peers::apply_discovered(&mut fresh, &found) {
-                    for d in found
-                        .iter()
-                        .filter(|d| fresh.peers.iter().any(|p| p.id == d.id))
-                    {
+                    for d in found.iter().filter(|d| fresh.peers.iter().any(|p| p.id == d.id)) {
                         log(format!("device {} at {}:{}", d.name, d.addr, d.port));
                     }
                     let _ = fresh.save();
@@ -782,10 +610,7 @@ pub fn daemon(serve: bool) -> Result<()> {
             cfg_mtime = mtime(&cfg_path);
             if let Ok(c) = Config::load() {
                 cfg = c;
-                log(format!(
-                    "configuration reloaded: {} vault(s)",
-                    cfg.vaults.len()
-                ));
+                log(format!("configuration reloaded: {} vault(s)", cfg.vaults.len()));
             }
         }
         update_server(&mut cfg, &mut server, &mut server_retry);
@@ -795,11 +620,7 @@ pub fn daemon(serve: bool) -> Result<()> {
             let state = states.entry(vault.path.clone()).or_insert_with(|| {
                 let open = conflicts::list(&vault.path);
                 if !open.is_empty() {
-                    log(format!(
-                        "[{}] {} open conflict(s) – run `devcmd vault resolve`",
-                        vault.name,
-                        open.len()
-                    ));
+                    log(format!("[{}] {} open conflict(s) – run `devcmd vault resolve`", vault.name, open.len()));
                     if s.notify {
                         notify_conflicts(vault, &open);
                     }
@@ -815,18 +636,12 @@ pub fn daemon(serve: bool) -> Result<()> {
             });
             if !vault.path.join(".git").exists() {
                 if !state.failing {
-                    log(format!(
-                        "[{}] {} is missing or not set up",
-                        vault.name,
-                        vault.path.display()
-                    ));
+                    log(format!("[{}] {} is missing or not set up", vault.name, vault.path.display()));
                     state.failing = true;
                 }
                 continue;
             }
-            let Ok(sig) = local_signature(&vault.path) else {
-                continue;
-            };
+            let Ok(sig) = local_signature(&vault.path) else { continue };
             let now = Instant::now();
             if sig != state.sig {
                 state.sig = sig;
@@ -839,12 +654,8 @@ pub fn daemon(serve: bool) -> Result<()> {
                 state.dirty_since = None;
             }
             let quiet = now.duration_since(state.sig_since) >= Duration::from_secs(s.quiet_secs);
-            let overdue = state
-                .dirty_since
-                .is_some_and(|d| now.duration_since(d) >= Duration::from_secs(60));
-            let fetch_due = state
-                .last_fetch
-                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(s.fetch_secs));
+            let overdue = state.dirty_since.is_some_and(|d| now.duration_since(d) >= Duration::from_secs(60));
+            let fetch_due = state.last_fetch.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(s.fetch_secs));
             // While the user is typing, wait (at most a minute) before touching the vault.
             if dirty && !quiet && !overdue {
                 continue;
@@ -858,16 +669,7 @@ pub fn daemon(serve: bool) -> Result<()> {
                 && !reachable(&addr)
             {
                 if !state.failing {
-                    log(format!(
-                        "[{}] {} not reachable at {addr} – waiting for it",
-                        vault.name,
-                        vault
-                            .remote
-                            .trim_start_matches(crate::peers::SCHEME)
-                            .split('/')
-                            .next()
-                            .unwrap_or("")
-                    ));
+                    log(format!("[{}] {} not reachable at {addr} – waiting for it", vault.name, vault.remote.trim_start_matches(crate::peers::SCHEME).split('/').next().unwrap_or("")));
                 }
                 state.failing = true;
                 state.last_fetch = Some(Instant::now());
@@ -887,11 +689,7 @@ pub fn daemon(serve: bool) -> Result<()> {
                 Err(e) if e.to_string().contains("busy") => {}
                 Err(e) => {
                     if !state.failing {
-                        log(format!(
-                            "[{}] sync failed: {}",
-                            vault.name,
-                            first_line(&e.to_string())
-                        ));
+                        log(format!("[{}] sync failed: {}", vault.name, first_line(&e.to_string())));
                     }
                     state.failing = true;
                     rediscover = true;
@@ -902,11 +700,7 @@ pub fn daemon(serve: bool) -> Result<()> {
             state.sig.clear();
             // Conflicts may come from this device or arrive from another one.
             let open = conflicts::list(&vault.path);
-            let new: Vec<_> = open
-                .iter()
-                .filter(|c| !state.known_conflicts.contains(&c.id))
-                .cloned()
-                .collect();
+            let new: Vec<_> = open.iter().filter(|c| !state.known_conflicts.contains(&c.id)).cloned().collect();
             if !new.is_empty() && s.notify {
                 notify_conflicts(vault, &new);
             }
@@ -925,17 +719,10 @@ fn watch_peers() {
         loop {
             if let Ok(mut cfg) = Config::load() {
                 let before = serde_json::to_string(&cfg.peers).unwrap_or_default();
-                let ids: Vec<String> = cfg
-                    .peers
-                    .iter()
-                    .filter(|p| !p.fp.is_empty())
-                    .map(|p| p.id.clone())
-                    .collect();
+                let ids: Vec<String> = cfg.peers.iter().filter(|p| !p.fp.is_empty()).map(|p| p.id.clone()).collect();
                 // All devices at once: one unreachable device costs 4 s, not 4 s each.
                 let moved = crate::peers::each_peer(&mut cfg, &ids, |cfg, id| {
-                    let Some(p) = cfg.peers.iter().find(|p| p.id == id).cloned() else {
-                        return false;
-                    };
+                    let Some(p) = cfg.peers.iter().find(|p| p.id == id).cloned() else { return false };
                     match crate::peers::info_at(cfg, &p, &p.addr, Duration::from_secs(4)) {
                         Ok(info) => {
                             crate::peers::learn(cfg, id, &info);
@@ -971,15 +758,8 @@ fn watch_peers() {
 
 /// Current `host:port` of the paired device behind a `devcmd://` remote.
 fn peer_addr(cfg: &Config, remote: &str) -> Option<String> {
-    let slug = remote
-        .strip_prefix(crate::peers::SCHEME)?
-        .split('/')
-        .next()?;
-    cfg.peers
-        .iter()
-        .find(|p| p.slug == slug)
-        .map(|p| p.addr.clone())
-        .filter(|a| !a.is_empty())
+    let slug = remote.strip_prefix(crate::peers::SCHEME)?.split('/').next()?;
+    cfg.peers.iter().find(|p| p.slug == slug).map(|p| p.addr.clone()).filter(|a| !a.is_empty())
 }
 
 pub(crate) fn reachable(addr: &str) -> bool {

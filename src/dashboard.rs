@@ -33,19 +33,9 @@ pub struct Overview {
 }
 
 fn containers() -> Vec<(String, String)> {
-    let out = std::process::Command::new("docker")
-        .args(["ps", "-a", "--format", "{{.Names}}\t{{.State}}"])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output();
+    let out = std::process::Command::new("docker").args(["ps", "-a", "--format", "{{.Names}}\t{{.State}}"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output();
     match out {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
-            .lines()
-            .filter_map(|l| {
-                l.split_once('\t')
-                    .map(|(a, b)| (a.to_string(), b.to_string()))
-            })
-            .collect(),
+        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| l.split_once('\t').map(|(a, b)| (a.to_string(), b.to_string()))).collect(),
         _ => Vec::new(),
     }
 }
@@ -70,35 +60,13 @@ pub fn local(client: &str) -> Overview {
         o.containers = Some(containers());
     }
     if cfg.allows(ShareKind::Ports, client) {
-        o.dev_servers = Some(
-            crate::ports::local()
-                .into_iter()
-                .filter(|l| l.dev)
-                .map(|l| {
-                    (
-                        l.port,
-                        l.container
-                            .map(|c| format!("docker: {c}"))
-                            .unwrap_or(if l.kind.is_empty() { l.process } else { l.kind }),
-                    )
-                })
-                .collect(),
-        );
+        o.dev_servers = Some(crate::ports::local().into_iter().filter(|l| l.dev).map(|l| (l.port, l.container.map(|c| format!("docker: {c}")).unwrap_or(if l.kind.is_empty() { l.process } else { l.kind }))).collect());
     }
     if client == "local" {
-        o.vaults = cfg
-            .vaults
-            .iter()
-            .map(|v| {
-                let st = crate::sync::load_state(&v.path);
-                (
-                    v.name.clone(),
-                    st.last_sync,
-                    st.last_error,
-                    crate::sync::conflicts::list(&v.path).len(),
-                )
-            })
-            .collect();
+        o.vaults = cfg.vaults.iter().map(|v| {
+            let st = crate::sync::load_state(&v.path);
+            (v.name.clone(), st.last_sync, st.last_error, crate::sync::conflicts::list(&v.path).len())
+        }).collect();
     }
     o
 }
@@ -106,14 +74,9 @@ pub fn local(client: &str) -> Overview {
 /// `GET /api/overview`
 pub fn serve(req: Request, own_token: Option<&str>, password: Option<String>) -> Result<()> {
     let Some(client) = crate::build::requester(own_token, password.as_deref()) else {
-        return req
-            .respond(Response::from_string("only for paired devices\n").with_status_code(403))
-            .map_err(Into::into);
+        return req.respond(Response::from_string("only for paired devices\n").with_status_code(403)).map_err(Into::into);
     };
-    req.respond(Response::from_string(serde_json::to_string(&local(
-        &client,
-    ))?))
-    .map_err(Into::into)
+    req.respond(Response::from_string(serde_json::to_string(&local(&client))?)).map_err(Into::into)
 }
 
 /// This device and every paired device.
@@ -127,34 +90,16 @@ pub fn collect() -> Vec<Overview> {
             .iter()
             .map(|p| {
                 s.spawn(move || {
-                    let fail = |e: String| Overview {
-                        name: p.name.clone(),
-                        error: Some(e),
-                        ..Default::default()
-                    };
+                    let fail = |e: String| Overview { name: p.name.clone(), error: Some(e), ..Default::default() };
                     if p.addr.is_empty() {
                         return fail("offline".into());
                     }
-                    match crate::server::http(
-                        "GET",
-                        &crate::peers::endpoint(cfg, Some(p)),
-                        "/api/overview",
-                        None,
-                        Duration::from_secs(4),
-                    ) {
-                        Ok((200, body)) => {
-                            serde_json::from_str(&body).unwrap_or_else(|e| fail(e.to_string()))
-                        }
+                    match crate::server::http("GET", &crate::peers::endpoint(cfg, Some(p)), "/api/overview", None, Duration::from_secs(4)) {
+                        Ok((200, body)) => serde_json::from_str(&body).unwrap_or_else(|e| fail(e.to_string())),
                         Ok((404, _)) => {
                             // Older devcmd: at least the load.
                             match crate::server::fetch_info(&crate::peers::endpoint(cfg, Some(p))) {
-                                Ok(i) => Overview {
-                                    name: p.name.clone(),
-                                    version: i.version,
-                                    stats: i.stats,
-                                    error: Some("update devcmd there for more".into()),
-                                    ..Default::default()
-                                },
+                                Ok(i) => Overview { name: p.name.clone(), version: i.version, stats: i.stats, error: Some("update devcmd there for more".into()), ..Default::default() },
                                 Err(_) => fail("older devcmd".into()),
                             }
                         }
@@ -172,18 +117,8 @@ pub fn collect() -> Vec<Overview> {
 
 fn bar(share: f64, width: usize) -> String {
     let filled = ((share.clamp(0.0, 1.0)) * width as f64).round() as usize;
-    let color = if share > 0.85 {
-        "31"
-    } else if share > 0.6 {
-        "33"
-    } else {
-        "32"
-    };
-    format!(
-        "\x1b[{color}m{}\x1b[2m{}\x1b[0m",
-        "█".repeat(filled),
-        "░".repeat(width - filled)
-    )
+    let color = if share > 0.85 { "31" } else if share > 0.6 { "33" } else { "32" };
+    format!("\x1b[{color}m{}\x1b[2m{}\x1b[0m", "█".repeat(filled), "░".repeat(width - filled))
 }
 
 pub fn render(list: &[Overview]) -> String {
@@ -191,10 +126,7 @@ pub fn render(list: &[Overview]) -> String {
     for o in list {
         let mut head = format!("\x1b[1m{}\x1b[0m", o.name);
         if !o.platform.is_empty() {
-            head.push_str(&format!(
-                "  \x1b[2m{} · devcmd {}\x1b[0m",
-                o.platform, o.version
-            ));
+            head.push_str(&format!("  \x1b[2m{} · devcmd {}\x1b[0m", o.platform, o.version));
         }
         if let Some(e) = &o.error {
             head.push_str(&format!("  \x1b[33m{e}\x1b[0m"));
@@ -202,16 +134,8 @@ pub fn render(list: &[Overview]) -> String {
         out.push_str(&head);
         out.push('\n');
         if let Some(st) = &o.stats {
-            let mem = if st.mem_total > 0 {
-                st.mem_used() as f64 / st.mem_total as f64
-            } else {
-                0.0
-            };
-            let disk = if st.disk_total > 0 {
-                1.0 - st.disk_free as f64 / st.disk_total as f64
-            } else {
-                0.0
-            };
+            let mem = if st.mem_total > 0 { st.mem_used() as f64 / st.mem_total as f64 } else { 0.0 };
+            let disk = if st.disk_total > 0 { 1.0 - st.disk_free as f64 / st.disk_total as f64 } else { 0.0 };
             let power = match (st.battery, st.on_battery) {
                 (Some(b), true) => format!("  🔋 {b}% on battery"),
                 (Some(b), false) => format!("  ⚡ {b}%"),
@@ -228,55 +152,26 @@ pub fn render(list: &[Overview]) -> String {
                 human_bytes(st.disk_free)
             ));
             if st.jobs > 0 {
-                out.push_str(&format!(
-                    "  \x1b[33m⚙ {} build job(s) running for other devices\x1b[0m\n",
-                    st.jobs
-                ));
+                out.push_str(&format!("  \x1b[33m⚙ {} build job(s) running for other devices\x1b[0m\n", st.jobs));
             }
         }
         if !o.history.is_empty() {
-            out.push_str(&format!(
-                "  \x1b[2mCPU last hour\x1b[0m {}\n",
-                crate::health::sparkline(&o.history, 60)
-            ));
+            out.push_str(&format!("  \x1b[2mCPU last hour\x1b[0m {}\n", crate::health::sparkline(&o.history, 60)));
         }
         for w in &o.warnings {
-            out.push_str(&format!(
-                "  \x1b[33m▲ {}\x1b[0m \x1b[2m– {}\x1b[0m\n",
-                w.message, w.hint
-            ));
+            out.push_str(&format!("  \x1b[33m▲ {}\x1b[0m \x1b[2m– {}\x1b[0m\n", w.message, w.hint));
         }
         if let Some(c) = &o.containers {
-            let running: Vec<&String> = c
-                .iter()
-                .filter(|(_, s)| s == "running")
-                .map(|(n, _)| n)
-                .collect();
+            let running: Vec<&String> = c.iter().filter(|(_, s)| s == "running").map(|(n, _)| n).collect();
             if !c.is_empty() {
-                let names = running
-                    .iter()
-                    .take(6)
-                    .map(|s| s.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                out.push_str(&format!(
-                    "  🐳 {}/{} running  \x1b[2m{names}{}\x1b[0m\n",
-                    running.len(),
-                    c.len(),
-                    if running.len() > 6 { ", …" } else { "" }
-                ));
+                let names = running.iter().take(6).map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
+                out.push_str(&format!("  🐳 {}/{} running  \x1b[2m{names}{}\x1b[0m\n", running.len(), c.len(), if running.len() > 6 { ", …" } else { "" }));
             }
         }
         if let Some(d) = &o.dev_servers
             && !d.is_empty()
         {
-            out.push_str(&format!(
-                "  📡 {}\n",
-                d.iter()
-                    .map(|(p, w)| format!(":{p} {w}"))
-                    .collect::<Vec<_>>()
-                    .join("  ")
-            ));
+            out.push_str(&format!("  📡 {}\n", d.iter().map(|(p, w)| format!(":{p} {w}")).collect::<Vec<_>>().join("  ")));
         }
         for (name, last, err, conflicts) in &o.vaults {
             let when = last.map(|t| {
@@ -286,10 +181,7 @@ pub fn render(list: &[Overview]) -> String {
             let state = match (err, conflicts) {
                 (Some(e), _) => format!("\x1b[31m✗ {e}\x1b[0m"),
                 (None, n) if *n > 0 => format!("\x1b[33m▲ {n} conflict(s)\x1b[0m"),
-                _ => format!(
-                    "\x1b[32m●\x1b[0m \x1b[2m{}\x1b[0m",
-                    when.unwrap_or_else(|| "never synced".into())
-                ),
+                _ => format!("\x1b[32m●\x1b[0m \x1b[2m{}\x1b[0m", when.unwrap_or_else(|| "never synced".into())),
             };
             out.push_str(&format!("  📝 {name}  {state}\n"));
         }
@@ -330,33 +222,17 @@ pub fn run(web: bool, watch: bool) -> Result<()> {
         let server = tiny_http::Server::http("127.0.0.1:0").map_err(|e| anyhow::anyhow!("{e}"))?;
         let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(0);
         let url = format!("http://127.0.0.1:{port}/");
-        println!(
-            "\x1b[32m●\x1b[0m dashboard: \x1b[1m{url}\x1b[0m \x1b[2m(only on this device; Ctrl-C ends it)\x1b[0m"
-        );
-        let opener = if cfg!(target_os = "macos") {
-            "open"
-        } else {
-            "xdg-open"
-        };
-        let _ = std::process::Command::new(opener)
-            .arg(&url)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
+        println!("\x1b[32m●\x1b[0m dashboard: \x1b[1m{url}\x1b[0m \x1b[2m(only on this device; Ctrl-C ends it)\x1b[0m");
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        let _ = std::process::Command::new(opener).arg(&url).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
         for mut req in server.incoming_requests() {
             let mut sink = Vec::new();
             let _ = req.as_reader().take(1024).read_to_end(&mut sink);
             let url = req.url().to_string();
             let resp = if url.starts_with("/data.json") {
-                Response::from_string(serde_json::to_string(&collect()).unwrap_or_default())
-                    .with_header(
-                        tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap(),
-                    )
+                Response::from_string(serde_json::to_string(&collect()).unwrap_or_default()).with_header(tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap())
             } else {
-                Response::from_string(PAGE).with_header(
-                    tiny_http::Header::from_bytes("Content-Type", "text/html; charset=utf-8")
-                        .unwrap(),
-                )
+                Response::from_string(PAGE).with_header(tiny_http::Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap())
             };
             let _ = req.respond(resp);
         }
@@ -371,12 +247,7 @@ pub fn run(web: bool, watch: bool) -> Result<()> {
         if !watch {
             return Ok(());
         }
-        let (d, h) = crate::util::local_datetime(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0),
-        );
+        let (d, h) = crate::util::local_datetime(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
         println!("\x1b[2m{d} {h} – refreshes every 3 s, Ctrl-C ends\x1b[0m");
         std::thread::sleep(Duration::from_secs(3));
     }
@@ -386,12 +257,7 @@ pub fn run(web: bool, watch: bool) -> Result<()> {
 mod tests {
     #[test]
     fn renders() {
-        let o = super::Overview {
-            name: "mac".into(),
-            containers: Some(vec![("db".into(), "running".into())]),
-            dev_servers: Some(vec![(5173, "Vite".into())]),
-            ..Default::default()
-        };
+        let o = super::Overview { name: "mac".into(), containers: Some(vec![("db".into(), "running".into())]), dev_servers: Some(vec![(5173, "Vite".into())]), ..Default::default() };
         let t = super::render(&[o]);
         assert!(t.contains("mac") && t.contains("1/1 running") && t.contains(":5173 Vite"));
     }

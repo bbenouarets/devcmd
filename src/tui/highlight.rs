@@ -22,20 +22,8 @@ fn hunk_start(line: &str) -> Option<(usize, usize, String)> {
     let rest = line.strip_prefix("@@ ")?;
     let (ranges, ctx) = rest.split_once(" @@").unwrap_or((rest, ""));
     let mut it = ranges.split_whitespace();
-    let old = it
-        .next()?
-        .trim_start_matches('-')
-        .split(',')
-        .next()?
-        .parse()
-        .ok()?;
-    let new = it
-        .next()?
-        .trim_start_matches('+')
-        .split(',')
-        .next()?
-        .parse()
-        .ok()?;
+    let old = it.next()?.trim_start_matches('-').split(',').next()?.parse().ok()?;
+    let new = it.next()?.trim_start_matches('+').split(',').next()?.parse().ok()?;
     Some((old, new, ctx.trim().to_string()))
 }
 
@@ -51,18 +39,12 @@ pub fn diff_view(input: &str, banners: bool) -> (Vec<Line<'static>>, DiffStats) 
     let mut hunks_in_file = 0;
     let (mut old_no, mut new_no) = (0usize, 0usize);
     let gutter = |o: Option<usize>, n: Option<usize>| {
-        let f = |x: Option<usize>| {
-            x.map(|v| format!("{v:>4}"))
-                .unwrap_or_else(|| "    ".into())
-        };
+        let f = |x: Option<usize>| x.map(|v| format!("{v:>4}")).unwrap_or_else(|| "    ".into());
         Span::styled(format!("{} {} ", f(o), f(n)), Style::new().fg(OVERLAY))
     };
     for (count, raw) in input.lines().enumerate() {
         if count >= MAX_LINES {
-            out.push(Line::styled(
-                format!("… output truncated after {MAX_LINES} lines"),
-                subtle(),
-            ));
+            out.push(Line::styled(format!("… output truncated after {MAX_LINES} lines"), subtle()));
             break;
         }
         let line = raw.replace('\t', "    ");
@@ -70,10 +52,7 @@ pub fn diff_view(input: &str, banners: bool) -> (Vec<Line<'static>>, DiffStats) 
             in_header = true;
             hunks_in_file = 0;
             if banners {
-                let path = rest
-                    .rsplit_once(" b/")
-                    .map(|(_, p)| p.to_string())
-                    .unwrap_or_else(|| rest.to_string());
+                let path = rest.rsplit_once(" b/").map(|(_, p)| p.to_string()).unwrap_or_else(|| rest.to_string());
                 if !out.is_empty() && out.last().is_some_and(|l| l.width() > 0) {
                     out.push(Line::raw(""));
                 }
@@ -105,21 +84,9 @@ pub fn diff_view(input: &str, banners: bool) -> (Vec<Line<'static>>, DiffStats) 
             if let (Some((t, c)), Some(i)) = (tag, banner) {
                 out[i].spans.push(Span::styled(format!("  {t}"), bold(c)));
             }
-            let is_header = [
-                "index ",
-                "--- ",
-                "+++ ",
-                "new file",
-                "deleted file",
-                "similarity",
-                "rename ",
-                "old mode",
-                "new mode",
-                "Binary files",
-                "copy ",
-            ]
-            .iter()
-            .any(|p| line.starts_with(p));
+            let is_header = ["index ", "--- ", "+++ ", "new file", "deleted file", "similarity", "rename ", "old mode", "new mode", "Binary files", "copy "]
+                .iter()
+                .any(|p| line.starts_with(p));
             if is_header {
                 continue;
             }
@@ -133,15 +100,9 @@ pub fn diff_view(input: &str, banners: bool) -> (Vec<Line<'static>>, DiffStats) 
             old_no = o;
             new_no = n;
             let range = line.split(" @@").next().unwrap_or(&line).to_string() + " @@";
-            let mut spans = vec![
-                Span::styled("        ⋯ ", Style::new().fg(OVERLAY)),
-                Span::styled(range, Style::new().fg(TEAL)),
-            ];
+            let mut spans = vec![Span::styled("        ⋯ ", Style::new().fg(OVERLAY)), Span::styled(range, Style::new().fg(TEAL))];
             if !ctx.is_empty() {
-                spans.push(Span::styled(
-                    format!("  {ctx}"),
-                    subtle().add_modifier(Modifier::ITALIC),
-                ));
+                spans.push(Span::styled(format!("  {ctx}"), subtle().add_modifier(Modifier::ITALIC)));
             }
             out.push(Line::from(spans));
             continue;
@@ -151,33 +112,21 @@ pub fn diff_view(input: &str, banners: bool) -> (Vec<Line<'static>>, DiffStats) 
                 Some('+') => {
                     stats.added += 1;
                     new_no += 1;
-                    Line::from(vec![
-                        gutter(None, Some(new_no - 1)),
-                        Span::styled(format!("+ {}", &line[1..]), Style::new().fg(GREEN)),
-                    ])
-                    .style(Style::new().bg(ADD_BG))
+                    Line::from(vec![gutter(None, Some(new_no - 1)), Span::styled(format!("+ {}", &line[1..]), Style::new().fg(GREEN))])
+                        .style(Style::new().bg(ADD_BG))
                 }
                 Some('-') => {
                     stats.removed += 1;
                     old_no += 1;
-                    Line::from(vec![
-                        gutter(Some(old_no - 1), None),
-                        Span::styled(format!("- {}", &line[1..]), Style::new().fg(RED)),
-                    ])
-                    .style(Style::new().bg(DEL_BG))
+                    Line::from(vec![gutter(Some(old_no - 1), None), Span::styled(format!("- {}", &line[1..]), Style::new().fg(RED))])
+                        .style(Style::new().bg(DEL_BG))
                 }
                 Some(' ') => {
                     old_no += 1;
                     new_no += 1;
-                    Line::from(vec![
-                        gutter(Some(old_no - 1), Some(new_no - 1)),
-                        Span::styled(format!("  {}", &line[1..]), text()),
-                    ])
+                    Line::from(vec![gutter(Some(old_no - 1), Some(new_no - 1)), Span::styled(format!("  {}", &line[1..]), text())])
                 }
-                Some('\\') => Line::from(vec![
-                    gutter(None, None),
-                    Span::styled(line.clone(), subtle().add_modifier(Modifier::ITALIC)),
-                ]),
+                Some('\\') => Line::from(vec![gutter(None, None), Span::styled(line.clone(), subtle().add_modifier(Modifier::ITALIC))]),
                 _ => plain_line(line),
             };
             out.push(styled);
@@ -194,19 +143,12 @@ pub fn diff_view(input: &str, banners: bool) -> (Vec<Line<'static>>, DiffStats) 
 /// Text outside of diff hunks: stats, short logs, status output.
 fn plain_line(line: String) -> Line<'static> {
     if let Some(h) = line.strip_prefix("commit ") {
-        Line::from(vec![
-            Span::styled("commit ", subtle()),
-            Span::styled(h.to_string(), bold(YELLOW)),
-        ])
+        Line::from(vec![Span::styled("commit ", subtle()), Span::styled(h.to_string(), bold(YELLOW))])
     } else if let Some((k, v)) = meta_line(&line) {
         Line::from(vec![Span::styled(k, subtle()), Span::styled(v, text())])
-    } else if line.contains(" | ")
-        && (line.ends_with('+') || line.ends_with('-') || line.contains("Bin "))
-    {
+    } else if line.contains(" | ") && (line.ends_with('+') || line.ends_with('-') || line.contains("Bin ")) {
         stat_line(line)
-    } else if line.contains(" changed, ")
-        && (line.contains("insertion") || line.contains("deletion"))
-    {
+    } else if line.contains(" changed, ") && (line.contains("insertion") || line.contains("deletion")) {
         Line::styled(line, subtle())
     } else if looks_like_short_log(&line) {
         short_log(line)
@@ -229,10 +171,7 @@ pub struct CommitMeta {
 pub fn commit_card(m: &CommitMeta) -> Vec<Line<'static>> {
     let mut out = Vec::new();
     let mut msg = m.message.trim_end().lines();
-    out.push(Line::styled(
-        msg.next().unwrap_or("").to_string(),
-        bold(TEXT),
-    ));
+    out.push(Line::styled(msg.next().unwrap_or("").to_string(), bold(TEXT)));
     let body: Vec<&str> = msg.collect();
     if body.iter().any(|l| !l.trim().is_empty()) {
         for l in body {
@@ -241,20 +180,9 @@ pub fn commit_card(m: &CommitMeta) -> Vec<Line<'static>> {
     }
     out.push(Line::raw(""));
     let label = |s: &str| Span::styled(format!("{s:<8}"), subtle());
-    out.push(Line::from(vec![
-        label("author"),
-        Span::styled(m.author.clone(), bold(MAUVE)),
-        Span::styled(format!("  <{}>", m.email), subtle()),
-    ]));
-    out.push(Line::from(vec![
-        label("date"),
-        Span::styled(m.relative.clone(), text()),
-        Span::styled(format!("  {}", m.date), subtle()),
-    ]));
-    out.push(Line::from(vec![
-        label("commit"),
-        Span::styled(m.hash.clone(), Style::new().fg(YELLOW)),
-    ]));
+    out.push(Line::from(vec![label("author"), Span::styled(m.author.clone(), bold(MAUVE)), Span::styled(format!("  <{}>", m.email), subtle())]));
+    out.push(Line::from(vec![label("date"), Span::styled(m.relative.clone(), text()), Span::styled(format!("  {}", m.date), subtle())]));
+    out.push(Line::from(vec![label("commit"), Span::styled(m.hash.clone(), Style::new().fg(YELLOW))]));
     if !m.refs.trim().is_empty() {
         let mut spans = vec![label("refs")];
         for r in m.refs.split(", ") {
@@ -280,24 +208,11 @@ pub fn ref_chip(r: &str) -> Vec<Span<'static>> {
     } else {
         (r.to_string(), TEAL)
     };
-    vec![Span::styled(
-        format!(" {txt} "),
-        Style::new()
-            .fg(color)
-            .bg(SELECTION)
-            .add_modifier(Modifier::BOLD),
-    )]
+    vec![Span::styled(format!(" {txt} "), Style::new().fg(color).bg(SELECTION).add_modifier(Modifier::BOLD))]
 }
 
 fn meta_line(line: &str) -> Option<(String, String)> {
-    for k in [
-        "Author:",
-        "AuthorDate:",
-        "Commit:",
-        "CommitDate:",
-        "Date:",
-        "Merge:",
-    ] {
+    for k in ["Author:", "AuthorDate:", "Commit:", "CommitDate:", "Date:", "Merge:"] {
         if let Some(v) = line.strip_prefix(k) {
             return Some((k.to_string(), v.to_string()));
         }
@@ -307,16 +222,10 @@ fn meta_line(line: &str) -> Option<(String, String)> {
 
 fn stat_line(line: String) -> Line<'static> {
     let (left, right) = line.split_once(" | ").unwrap();
-    let mut spans = vec![
-        Span::styled(left.to_string(), text()),
-        Span::styled(" | ", subtle()),
-    ];
+    let mut spans = vec![Span::styled(left.to_string(), text()), Span::styled(" | ", subtle())];
     let plus = right.chars().filter(|c| *c == '+').count();
     let minus = right.chars().filter(|c| *c == '-').count();
-    let num: String = right
-        .chars()
-        .take_while(|c| !matches!(c, '+' | '-'))
-        .collect();
+    let num: String = right.chars().take_while(|c| !matches!(c, '+' | '-')).collect();
     spans.push(Span::styled(num, text()));
     spans.push(Span::styled("+".repeat(plus), Style::new().fg(GREEN)));
     spans.push(Span::styled("-".repeat(minus), Style::new().fg(RED)));
@@ -331,10 +240,7 @@ fn looks_like_short_log(line: &str) -> bool {
 }
 
 fn short_log(line: String) -> Line<'static> {
-    let graph_len = line.len()
-        - line
-            .trim_start_matches(['*', '|', '/', '\\', ' ', '_'])
-            .len();
+    let graph_len = line.len() - line.trim_start_matches(['*', '|', '/', '\\', ' ', '_']).len();
     let (graph, body) = line.split_at(graph_len);
     let hash_len = body.chars().take_while(|c| c.is_ascii_hexdigit()).count();
     let (hash, rest) = body.split_at(hash_len);
@@ -411,11 +317,7 @@ pub fn word_diff(input: &str) -> Vec<Line<'static>> {
                         spans.push(Span::styled(std::mem::take(&mut buf), style));
                     }
                     rest = &rest[i + 2..];
-                    state = if next_state.is_some() {
-                        None
-                    } else {
-                        Some(kind)
-                    };
+                    state = if next_state.is_some() { None } else { Some(kind) };
                 }
                 None => {
                     spans.push(Span::styled(rest.to_string(), style));
@@ -436,16 +338,7 @@ mod tests {
     use super::*;
 
     fn plain(l: &Line) -> Vec<(String, bool, bool)> {
-        l.spans
-            .iter()
-            .map(|s| {
-                (
-                    s.content.to_string(),
-                    s.style.fg == Some(RED),
-                    s.style.fg == Some(GREEN),
-                )
-            })
-            .collect()
+        l.spans.iter().map(|s| (s.content.to_string(), s.style.fg == Some(RED), s.style.fg == Some(GREEN))).collect()
     }
 
     #[test]
@@ -454,12 +347,7 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(
             plain(&lines[1]),
-            vec![
-                ("Status: ".into(), false, false),
-                ("In Review".into(), true, false),
-                ("Fertig".into(), false, true),
-                (" ok".into(), false, false)
-            ]
+            vec![("Status: ".into(), false, false), ("In Review".into(), true, false), ("Fertig".into(), false, true), (" ok".into(), false, false)]
         );
     }
 

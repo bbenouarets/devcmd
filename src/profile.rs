@@ -46,21 +46,14 @@ fn script(lang: Lang, secs: u32, args: &[String]) -> Result<String> {
              [ -n \"$BIN\" ] || {{ echo 'no executable was built' >&2; exit 1; }}; prof \"$BIN\" {a}",
             native_profiler(secs)
         ),
-        Lang::Go => format!(
-            "{}BIN=$(mktemp -d)/app; go build -o \"$BIN\" . >&2 || exit $?; prof \"$BIN\" {a}",
-            native_profiler(secs)
-        ),
+        Lang::Go => format!("{}BIN=$(mktemp -d)/app; go build -o \"$BIN\" . >&2 || exit $?; prof \"$BIN\" {a}", native_profiler(secs)),
         Lang::Swift => format!(
             "{}swift build -c release -Xswiftc -g >&2 || exit $?; D=$(swift build -c release --show-bin-path); \
              BIN=$(find \"$D\" -maxdepth 1 -type f -perm -u+x ! -name '*.*' | head -1); [ -n \"$BIN\" ] || {{ echo 'no executable was built' >&2; exit 1; }}; prof \"$BIN\" {a}",
             native_profiler(secs)
         ),
         Lang::Python => {
-            let entry = if args.is_empty() {
-                "set -- $(for f in main.py app.py manage.py __main__.py; do [ -f \"$f\" ] && { echo \"$f\"; break; }; done)".to_string()
-            } else {
-                format!("set -- {a}")
-            };
+            let entry = if args.is_empty() { "set -- $(for f in main.py app.py manage.py __main__.py; do [ -f \"$f\" ] && { echo \"$f\"; break; }; done)".to_string() } else { format!("set -- {a}") };
             format!(
                 "PY=python3; [ -x .venv/bin/python ] && PY=.venv/bin/python; [ -x venv/bin/python ] && PY=venv/bin/python; {entry}; \
                  [ $# -gt 0 ] || {{ echo 'which script? devcmd profile -- main.py' >&2; exit 2; }}; \
@@ -71,21 +64,14 @@ fn script(lang: Lang, secs: u32, args: &[String]) -> Result<String> {
             )
         }
         Lang::Node => {
-            let entry = if args.is_empty() {
-                "$(node -p \"require('./package.json').main || 'index.js'\")".to_string()
-            } else {
-                a
-            };
+            let entry = if args.is_empty() { "$(node -p \"require('./package.json').main || 'index.js'\")".to_string() } else { a };
             format!(
                 "[ -d node_modules ] || npm install --no-audit --no-fund >&2; echo \"devcmd: profiling for up to {secs}s\" >&2; \
                  TO=; command -v timeout >/dev/null 2>&1 && TO=\"timeout -s INT {secs}\"; \
                  $TO node --cpu-prof --cpu-prof-dir=\"$DEVCMD_OUT\" -e \"process.on('SIGINT',()=>process.exit(130));require(require('path').resolve(process.argv[1]))\" {entry}"
             )
         }
-        _ => bail!(
-            "profiling {} is not supported yet – use `devcmd remote` with your profiler and write the result to $DEVCMD_OUT",
-            lang.label()
-        ),
+        _ => bail!("profiling {} is not supported yet – use `devcmd remote` with your profiler and write the result to $DEVCMD_OUT", lang.label()),
     })
 }
 
@@ -123,16 +109,8 @@ pub fn collapse_perf(text: &str) -> BTreeMap<String, u64> {
         };
         let sym = sym.rsplit_once("+0x").map(|(s, _)| s).unwrap_or(&sym);
         let sym = if sym == "[unknown]" {
-            let base = dso
-                .trim_matches(|c| c == '(' || c == ')')
-                .rsplit('/')
-                .next()
-                .unwrap_or("");
-            if base.is_empty() {
-                "[unknown]".to_string()
-            } else {
-                format!("[{base}]")
-            }
+            let base = dso.trim_matches(|c| c == '(' || c == ')').rsplit('/').next().unwrap_or("");
+            if base.is_empty() { "[unknown]".to_string() } else { format!("[{base}]") }
         } else {
             sym.replace(';', ":")
         };
@@ -154,11 +132,7 @@ fn insert(node: &mut Node, path: &[&str], n: u64) {
         let i = match node.children.iter().position(|c| c.name == *first) {
             Some(i) => i,
             None => {
-                node.children.push(Node {
-                    name: first.to_string(),
-                    value: 0,
-                    children: Vec::new(),
-                });
+                node.children.push(Node { name: first.to_string(), value: 0, children: Vec::new() });
                 node.children.len() - 1
             }
         };
@@ -167,19 +141,12 @@ fn insert(node: &mut Node, path: &[&str], n: u64) {
 }
 
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
 /// Folded stacks → a flamegraph as SVG (hover shows the share).
 pub fn flamegraph(folded: &BTreeMap<String, u64>, title: &str) -> String {
-    let mut root = Node {
-        name: "all".into(),
-        value: 0,
-        children: Vec::new(),
-    };
+    let mut root = Node { name: "all".into(), value: 0, children: Vec::new() };
     for (stack, n) in folded {
         let parts: Vec<&str> = stack.split(';').collect();
         insert(&mut root, &parts, *n);
@@ -194,38 +161,18 @@ pub fn flamegraph(folded: &BTreeMap<String, u64>, title: &str) -> String {
     let total = root.value.max(1) as f64;
     let mut body = String::new();
     fn color(name: &str) -> String {
-        let h = name
-            .bytes()
-            .fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32);
-        format!(
-            "rgb({},{},{})",
-            205 + (h % 50),
-            80 + (h / 50 % 120),
-            40 + (h / 6000 % 50)
-        )
+        let h = name.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32);
+        format!("rgb({},{},{})", 205 + (h % 50), 80 + (h / 50 % 120), 40 + (h / 6000 % 50))
     }
     #[allow(clippy::too_many_arguments)]
-    fn draw(
-        n: &Node,
-        x: f64,
-        level: usize,
-        total: f64,
-        width: f64,
-        row: f64,
-        height: f64,
-        out: &mut String,
-    ) {
+    fn draw(n: &Node, x: f64, level: usize, total: f64, width: f64, row: f64, height: f64, out: &mut String) {
         let w = n.value as f64 / total * width;
         if w < 0.3 {
             return;
         }
         let y = height - (level as f64 + 2.0) * row;
         let pct = n.value as f64 / total * 100.0;
-        let label = if w > 30.0 {
-            esc(&n.name.chars().take((w / 7.0) as usize).collect::<String>())
-        } else {
-            String::new()
-        };
+        let label = if w > 30.0 { esc(&n.name.chars().take((w / 7.0) as usize).collect::<String>()) } else { String::new() };
         out.push_str(&format!(
             "<g><title>{} – {} samples ({:.2}%)</title><rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{w:.1}\" height=\"{:.1}\" fill=\"{}\" rx=\"2\"/><text x=\"{:.1}\" y=\"{:.1}\">{label}</text></g>\n",
             esc(&n.name),
@@ -255,48 +202,19 @@ pub fn flamegraph(folded: &BTreeMap<String, u64>, title: &str) -> String {
 }
 
 fn open(path: &Path) {
-    let cmd = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let _ = std::process::Command::new(cmd)
-        .arg(path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+    let cmd = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let _ = std::process::Command::new(cmd).arg(path).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
 }
 
 pub fn run(o: ProfileOpts) -> Result<i32> {
     let mut cfg = Config::load()?;
-    let probe = build::Opts {
-        on: o.on.clone(),
-        action: Action::Build,
-        release: true,
-        lang: o.lang,
-        args: Vec::new(),
-    };
+    let probe = build::Opts { on: o.on.clone(), action: Action::Build, release: true, lang: o.lang, args: Vec::new() };
     let p = build::prepare(&probe)?;
-    let Some(lang) = p.lang else {
-        bail!("no supported project here")
-    };
+    let Some(lang) = p.lang else { bail!("no supported project here") };
     let script = script(lang, o.seconds.max(1), &o.args)?;
     let target = build::choose_target(&mut cfg, o.on.as_deref(), Some(lang))?;
-    eprintln!(
-        "\x1b[1;34m▶\x1b[0m \x1b[1m{} profile\x1b[0m on \x1b[1m{}\x1b[0m \x1b[2m({}, up to {}s)\x1b[0m",
-        lang.label(),
-        target.name,
-        target.info.platform(),
-        o.seconds
-    );
-    let opts = build::Opts {
-        on: None,
-        action: Action::Exec,
-        release: true,
-        lang: Some(lang),
-        args: vec![script],
-    };
+    eprintln!("\x1b[1;34m▶\x1b[0m \x1b[1m{} profile\x1b[0m on \x1b[1m{}\x1b[0m \x1b[2m({}, up to {}s)\x1b[0m", lang.label(), target.name, target.info.platform(), o.seconds);
+    let opts = build::Opts { on: None, action: Action::Exec, release: true, lang: Some(lang), args: vec![script] };
     let code = build::run_on(&target, &p, &opts, &Console::Direct, &|_| {})?;
     let got = p.root.join(".devcmd").join("out").join(&target.slug);
     let dir = p.root.join(".devcmd").join("profile");
@@ -310,29 +228,9 @@ pub fn run(o: ProfileOpts) -> Result<i32> {
             bail!("the profile is empty");
         }
         let svg = dir.join(format!("{base}.svg"));
-        fs::write(
-            &svg,
-            flamegraph(
-                &folded,
-                &format!(
-                    "{} on {} ({} samples)",
-                    p.root
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_default(),
-                    target.name,
-                    folded.values().sum::<u64>()
-                ),
-            ),
-        )?;
+        fs::write(&svg, flamegraph(&folded, &format!("{} on {} ({} samples)", p.root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), target.name, folded.values().sum::<u64>())))?;
         let txt = dir.join(format!("{base}.folded"));
-        fs::write(
-            &txt,
-            folded
-                .iter()
-                .map(|(k, v)| format!("{k} {v}\n"))
-                .collect::<String>(),
-        )?;
+        fs::write(&txt, folded.iter().map(|(k, v)| format!("{k} {v}\n")).collect::<String>())?;
         result = Some(svg);
     }
     for (file, ext) in [("profile.svg", "svg"), ("profile.prof", "prof")] {
@@ -360,22 +258,15 @@ pub fn run(o: ProfileOpts) -> Result<i32> {
         }
         return Ok(code);
     };
-    let shown = r
-        .strip_prefix(&p.root)
-        .map(|x| x.display().to_string())
-        .unwrap_or_else(|_| r.display().to_string());
+    let shown = r.strip_prefix(&p.root).map(|x| x.display().to_string()).unwrap_or_else(|_| r.display().to_string());
     eprintln!("\x1b[32m●\x1b[0m profile: \x1b[1m{shown}\x1b[0m");
     match r.extension().and_then(|x| x.to_str()) {
         Some("svg") if o.open => open(&r),
         Some("svg") => {}
         Some("trace") if cfg!(target_os = "macos") && o.open => open(&r),
         Some("trace") => eprintln!("  \x1b[2mopen it in Instruments on a Mac\x1b[0m"),
-        Some("cpuprofile") => eprintln!(
-            "  \x1b[2mopen it in Chrome DevTools (Performance → Load profile) or VS Code\x1b[0m"
-        ),
-        Some("prof") => {
-            eprintln!("  \x1b[2mview it with: snakeviz {shown}  (pip install snakeviz)\x1b[0m")
-        }
+        Some("cpuprofile") => eprintln!("  \x1b[2mopen it in Chrome DevTools (Performance → Load profile) or VS Code\x1b[0m"),
+        Some("prof") => eprintln!("  \x1b[2mview it with: snakeviz {shown}  (pip install snakeviz)\x1b[0m"),
         _ => {}
     }
     Ok(code)
@@ -383,10 +274,7 @@ pub fn run(o: ProfileOpts) -> Result<i32> {
 
 /// "20261218-153012" in local time.
 fn chrono_stamp() -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let (d, h) = crate::util::local_datetime(now);
     format!("{}-{}", d.replace('-', ""), h.replace(':', ""))
 }

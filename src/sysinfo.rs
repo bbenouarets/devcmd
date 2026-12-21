@@ -61,12 +61,7 @@ pub struct Net {
 }
 
 pub fn stats() -> Stats {
-    let mut s = Stats {
-        cpus: std::thread::available_parallelism()
-            .map(|n| n.get() as u32)
-            .unwrap_or(1),
-        ..Default::default()
-    };
+    let mut s = Stats { cpus: std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(1), ..Default::default() };
     #[cfg(unix)]
     {
         let mut l = [0f64; 3];
@@ -87,56 +82,24 @@ pub fn stats() -> Stats {
     }
     if cfg!(target_os = "linux") {
         if let Ok(m) = std::fs::read_to_string("/proc/meminfo") {
-            let kb = |key: &str| {
-                m.lines()
-                    .find_map(|l| l.strip_prefix(key))
-                    .and_then(|r| r.split_whitespace().next()?.parse::<u64>().ok())
-                    .unwrap_or(0)
-                    * 1024
-            };
+            let kb = |key: &str| m.lines().find_map(|l| l.strip_prefix(key)).and_then(|r| r.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0) * 1024;
             s.mem_total = kb("MemTotal:");
             s.mem_available = kb("MemAvailable:");
         }
         if let Ok(u) = std::fs::read_to_string("/proc/uptime") {
-            s.uptime = u
-                .split_whitespace()
-                .next()
-                .and_then(|v| v.parse::<f64>().ok())
-                .unwrap_or(0.0) as u64;
+            s.uptime = u.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) as u64;
         }
     } else if cfg!(target_os = "macos") {
         let sysctl = |k: &str| output("sysctl", &["-n", k]);
-        s.mem_total = sysctl("hw.memsize")
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(0);
+        s.mem_total = sysctl("hw.memsize").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
         if let Some(vm) = output("vm_stat", &[]) {
-            let page: u64 = vm
-                .split("page size of ")
-                .nth(1)
-                .and_then(|r| r.split_whitespace().next()?.parse().ok())
-                .unwrap_or(4096);
-            let pages = |key: &str| {
-                vm.lines()
-                    .find_map(|l| l.strip_prefix(key))
-                    .and_then(|r| r.trim().trim_end_matches('.').parse::<u64>().ok())
-                    .unwrap_or(0)
-            };
-            s.mem_available = (pages("Pages free:")
-                + pages("Pages inactive:")
-                + pages("Pages speculative:")
-                + pages("Pages purgeable:"))
-                * page;
+            let page: u64 = vm.split("page size of ").nth(1).and_then(|r| r.split_whitespace().next()?.parse().ok()).unwrap_or(4096);
+            let pages = |key: &str| vm.lines().find_map(|l| l.strip_prefix(key)).and_then(|r| r.trim().trim_end_matches('.').parse::<u64>().ok()).unwrap_or(0);
+            s.mem_available = (pages("Pages free:") + pages("Pages inactive:") + pages("Pages speculative:") + pages("Pages purgeable:")) * page;
         }
         // "{ sec = 1700000000, usec = 0 } …"
-        if let Some(b) = sysctl("kern.boottime").and_then(|v| {
-            v.split("sec = ")
-                .nth(1)
-                .and_then(|r| r.split(',').next()?.trim().parse::<u64>().ok())
-        }) {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
+        if let Some(b) = sysctl("kern.boottime").and_then(|v| v.split("sec = ").nth(1).and_then(|r| r.split(',').next()?.trim().parse::<u64>().ok())) {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
             s.uptime = now.saturating_sub(b);
         }
     }
@@ -153,10 +116,7 @@ pub fn stats() -> Stats {
 fn throttled() -> bool {
     cfg!(target_os = "macos")
         && output("pmset", &["-g", "therm"]).is_some_and(|o| {
-            o.lines()
-                .filter_map(|l| l.split_once("CPU_Speed_Limit"))
-                .filter_map(|(_, r)| r.trim_start_matches([' ', '=']).trim().parse::<u32>().ok())
-                .any(|v| v < 100)
+            o.lines().filter_map(|l| l.split_once("CPU_Speed_Limit")).filter_map(|(_, r)| r.trim_start_matches([' ', '=']).trim().parse::<u32>().ok()).any(|v| v < 100)
         })
 }
 
@@ -166,13 +126,7 @@ fn cpu_ticks() -> Option<(u64, u64)> {
     {
         // "cpu  user nice system idle iowait irq softirq steal …"
         let stat = std::fs::read_to_string("/proc/stat").ok()?;
-        let v: Vec<u64> = stat
-            .lines()
-            .next()?
-            .split_whitespace()
-            .skip(1)
-            .filter_map(|x| x.parse().ok())
-            .collect();
+        let v: Vec<u64> = stat.lines().next()?.split_whitespace().skip(1).filter_map(|x| x.parse().ok()).collect();
         if v.len() < 4 {
             return None;
         }
@@ -182,20 +136,11 @@ fn cpu_ticks() -> Option<(u64, u64)> {
     }
     #[cfg(target_os = "macos")]
     {
-        let mut info = libc::host_cpu_load_info {
-            cpu_ticks: [0; libc::CPU_STATE_MAX as usize],
-        };
+        let mut info = libc::host_cpu_load_info { cpu_ticks: [0; libc::CPU_STATE_MAX as usize] };
         let mut count = libc::HOST_CPU_LOAD_INFO_COUNT;
         // SAFETY: host_statistics fills `count` integers of the struct, which holds exactly that many.
         #[allow(deprecated)]
-        let r = unsafe {
-            libc::host_statistics(
-                libc::mach_host_self(),
-                libc::HOST_CPU_LOAD_INFO,
-                &mut info as *mut _ as libc::host_info_t,
-                &mut count,
-            )
-        };
+        let r = unsafe { libc::host_statistics(libc::mach_host_self(), libc::HOST_CPU_LOAD_INFO, &mut info as *mut _ as libc::host_info_t, &mut count) };
         if r != 0 {
             return None;
         }
@@ -257,10 +202,7 @@ pub fn load_text(load: f64, cpus: u32) -> String {
     if cpus == 0 {
         return format!("load {load:.2}");
     }
-    format!(
-        "load {load:.2} (≈ {:.0} % of {cpus} cores)",
-        (load / cpus as f64 * 100.0).min(999.0)
-    )
+    format!("load {load:.2} (≈ {:.0} % of {cpus} cores)", (load / cpus as f64 * 100.0).min(999.0))
 }
 
 /// (charge in percent, running on battery).
@@ -269,17 +211,9 @@ pub fn battery() -> (Option<u8>, bool) {
         let mut charge = None;
         let mut discharging = false;
         let mut on_ac = None;
-        for e in std::fs::read_dir("/sys/class/power_supply")
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
+        for e in std::fs::read_dir("/sys/class/power_supply").into_iter().flatten().flatten() {
             let p = e.path();
-            let read = |f: &str| {
-                std::fs::read_to_string(p.join(f))
-                    .map(|s| s.trim().to_string())
-                    .unwrap_or_default()
-            };
+            let read = |f: &str| std::fs::read_to_string(p.join(f)).map(|s| s.trim().to_string()).unwrap_or_default();
             match read("type").as_str() {
                 "Battery" if read("scope") != "Device" => {
                     if let Ok(c) = read("capacity").parse::<u8>() {
@@ -301,13 +235,8 @@ pub fn battery() -> (Option<u8>, bool) {
         (charge, on_battery)
     } else if cfg!(target_os = "macos") {
         // "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=…)\t87%; discharging; …"
-        let Some(out) = output("pmset", &["-g", "batt"]) else {
-            return (None, false);
-        };
-        let charge = out
-            .lines()
-            .find(|l| l.contains("InternalBattery"))
-            .and_then(|l| l.split('\t').nth(1)?.split('%').next()?.trim().parse().ok());
+        let Some(out) = output("pmset", &["-g", "batt"]) else { return (None, false) };
+        let charge = out.lines().find(|l| l.contains("InternalBattery")).and_then(|l| l.split('\t').nth(1)?.split('%').next()?.trim().parse().ok());
         (charge, charge.is_some() && out.contains("'Battery Power'"))
     } else {
         (None, false)
@@ -315,14 +244,8 @@ pub fn battery() -> (Option<u8>, bool) {
 }
 
 fn output(cmd: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(cmd)
-        .args(args)
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).to_string())
+    let out = Command::new(cmd).args(args).stderr(Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).to_string())
 }
 
 /// IPv4 interfaces (name, address) except loopback.
@@ -340,17 +263,10 @@ fn interfaces() -> Vec<(String, Ipv4Addr)> {
         if !ifa.ifa_addr.is_null() && unsafe { (*ifa.ifa_addr).sa_family } as i32 == libc::AF_INET {
             let sin = unsafe { &*(ifa.ifa_addr as *const libc::sockaddr_in) };
             let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
-            let name = unsafe { std::ffi::CStr::from_ptr(ifa.ifa_name) }
-                .to_string_lossy()
-                .to_string();
+            let name = unsafe { std::ffi::CStr::from_ptr(ifa.ifa_name) }.to_string_lossy().to_string();
             // Container and VM bridges only lead back to this machine.
-            const VIRTUAL: [&str; 9] = [
-                "docker", "br-", "veth", "virbr", "vboxnet", "vmnet", "lxc", "cni", "podman",
-            ];
-            if !ip.is_loopback()
-                && !ip.is_link_local()
-                && !VIRTUAL.iter().any(|v| name.starts_with(v))
-            {
+            const VIRTUAL: [&str; 9] = ["docker", "br-", "veth", "virbr", "vboxnet", "vmnet", "lxc", "cni", "podman"];
+            if !ip.is_loopback() && !ip.is_link_local() && !VIRTUAL.iter().any(|v| name.starts_with(v)) {
                 out.push((name, ip));
             }
         }
@@ -367,18 +283,11 @@ fn interfaces() -> Vec<(String, Ipv4Addr)> {
 
 fn mac_of(iface: &str) -> Option<String> {
     let mac = if cfg!(target_os = "linux") {
-        std::fs::read_to_string(format!("/sys/class/net/{iface}/address"))
-            .ok()?
-            .trim()
-            .to_string()
+        std::fs::read_to_string(format!("/sys/class/net/{iface}/address")).ok()?.trim().to_string()
     } else {
         // macOS: "\tether 3c:22:fb:…"
         let out = output("ifconfig", &[iface])?;
-        out.lines().find_map(|l| {
-            l.trim()
-                .strip_prefix("ether ")
-                .map(|m| m.trim().to_string())
-        })?
+        out.lines().find_map(|l| l.trim().strip_prefix("ether ").map(|m| m.trim().to_string()))?
     };
     (parse_mac(&mac).is_ok() && mac != "00:00:00:00:00:00").then_some(mac)
 }
@@ -386,25 +295,13 @@ fn mac_of(iface: &str) -> Option<String> {
 pub fn net() -> Net {
     let ifs = interfaces();
     let primary = crate::util::primary_ip();
-    let mac = ifs
-        .iter()
-        .find(|(_, ip)| Some(std::net::IpAddr::V4(*ip)) == primary)
-        .and_then(|(name, _)| mac_of(name));
-    Net {
-        mac,
-        addrs: ifs.into_iter().map(|(_, ip)| ip.to_string()).collect(),
-    }
+    let mac = ifs.iter().find(|(_, ip)| Some(std::net::IpAddr::V4(*ip)) == primary).and_then(|(name, _)| mac_of(name));
+    Net { mac, addrs: ifs.into_iter().map(|(_, ip)| ip.to_string()).collect() }
 }
 
 pub fn parse_mac(s: &str) -> Result<[u8; 6]> {
-    let parts: Vec<u8> = s
-        .split([':', '-'])
-        .map(|p| u8::from_str_radix(p, 16))
-        .collect::<Result<_, _>>()
-        .map_err(|_| anyhow!("invalid MAC address {s:?}"))?;
-    parts
-        .try_into()
-        .map_err(|_| anyhow!("invalid MAC address {s:?}"))
+    let parts: Vec<u8> = s.split([':', '-']).map(|p| u8::from_str_radix(p, 16)).collect::<Result<_, _>>().map_err(|_| anyhow!("invalid MAC address {s:?}"))?;
+    parts.try_into().map_err(|_| anyhow!("invalid MAC address {s:?}"))
 }
 
 /// Sends Wake-on-LAN magic packets for `mac` (broadcast, and to `last_ip`'s
@@ -446,13 +343,7 @@ pub fn human_bytes(n: u64) -> String {
         v /= 1024.0;
         i += 1;
     }
-    if i == 0 {
-        format!("{n} B")
-    } else if v >= 100.0 {
-        format!("{v:.0} {}", UNITS[i])
-    } else {
-        format!("{v:.1} {}", UNITS[i])
-    }
+    if i == 0 { format!("{n} B") } else if v >= 100.0 { format!("{v:.0} {}", UNITS[i]) } else { format!("{v:.1} {}", UNITS[i]) }
 }
 
 pub fn human_uptime(secs: u64) -> String {
@@ -487,10 +378,7 @@ mod tests {
 
     #[test]
     fn mac_and_stats() {
-        assert_eq!(
-            parse_mac("3c:22:FB:01:02:0a").unwrap(),
-            [0x3c, 0x22, 0xfb, 1, 2, 0x0a]
-        );
+        assert_eq!(parse_mac("3c:22:FB:01:02:0a").unwrap(), [0x3c, 0x22, 0xfb, 1, 2, 0x0a]);
         assert!(parse_mac("3c:22:fb").is_err());
         let s = stats();
         assert!(s.cpus >= 1);

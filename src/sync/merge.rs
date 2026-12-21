@@ -45,17 +45,9 @@ pub fn resolve(scratch: &Path, inp: &Input) -> Auto {
         Side::Current => inp.current.to_vec(),
         Side::Other => inp.other.to_vec(),
     };
-    let texts = (
-        as_text(inp.current),
-        as_text(inp.other),
-        inp.base.map(as_text),
-    );
+    let texts = (as_text(inp.current), as_text(inp.other), inp.base.map(as_text));
     let (Some(cur), Some(oth)) = (texts.0, texts.1) else {
-        return if is_settings {
-            Auto::Merged(pick_newer(), "settings: newest version wins")
-        } else {
-            Auto::Failed("binary file changed on both devices")
-        };
+        return if is_settings { Auto::Merged(pick_newer(), "settings: newest version wins") } else { Auto::Failed("binary file changed on both devices") };
     };
     if normalize(cur) == normalize(oth) {
         return Auto::Merged(inp.current.to_vec(), "only whitespace differed");
@@ -68,9 +60,7 @@ pub fn resolve(scratch: &Path, inp: &Input) -> Auto {
     let merged = three_way(scratch, base, cur, oth);
     let is_json = inp.path.ends_with(".json") || inp.path.ends_with(".canvas");
     match merged {
-        Some(m) if !is_json || serde_json::from_str::<serde_json::Value>(&m).is_ok() => {
-            Auto::Merged(m.into_bytes(), "merged automatically")
-        }
+        Some(m) if !is_json || serde_json::from_str::<serde_json::Value>(&m).is_ok() => Auto::Merged(m.into_bytes(), "merged automatically"),
         _ if is_settings => Auto::Merged(pick_newer(), "settings: newest version wins"),
         _ => Auto::Failed("both devices changed the same lines"),
     }
@@ -84,10 +74,7 @@ fn as_text(b: &[u8]) -> Option<&str> {
 }
 
 fn normalize(s: &str) -> Vec<&str> {
-    s.lines()
-        .map(str::trim_end)
-        .filter(|l| !l.is_empty())
-        .collect()
+    s.lines().map(str::trim_end).filter(|l| !l.is_empty()).collect()
 }
 
 const MARKER: usize = 31;
@@ -95,27 +82,12 @@ const MARKER: usize = 31;
 /// Runs `git merge-file` and resolves the remaining conflict regions.
 pub fn three_way(scratch: &Path, base: Option<&str>, cur: &str, oth: &str) -> Option<String> {
     let _ = fs::create_dir_all(scratch);
-    let (fc, fb, fo) = (
-        scratch.join("current"),
-        scratch.join("base"),
-        scratch.join("other"),
-    );
+    let (fc, fb, fo) = (scratch.join("current"), scratch.join("base"), scratch.join("other"));
     fs::write(&fc, cur).ok()?;
     fs::write(&fb, base.unwrap_or("")).ok()?;
     fs::write(&fo, oth).ok()?;
     let out = Command::new("git")
-        .args([
-            "merge-file",
-            "-p",
-            "--diff3",
-            &format!("--marker-size={MARKER}"),
-            "-L",
-            "current",
-            "-L",
-            "base",
-            "-L",
-            "other",
-        ])
+        .args(["merge-file", "-p", "--diff3", &format!("--marker-size={MARKER}"), "-L", "current", "-L", "base", "-L", "other"])
         .args([&fc, &fb, &fo])
         .output()
         .ok()?;
@@ -191,12 +163,7 @@ fn is_subsequence(sub: &[&str], of: &[&str]) -> bool {
     sub.iter().all(|s| it.any(|x| key(x) == key(s)))
 }
 
-fn resolve_region(
-    base: &[&str],
-    cur: &[&str],
-    oth: &[&str],
-    has_base: bool,
-) -> Option<Vec<String>> {
+fn resolve_region(base: &[&str], cur: &[&str], oth: &[&str], has_base: bool) -> Option<Vec<String>> {
     let owned = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     if same(cur, oth) {
         return Some(owned(cur));
@@ -244,26 +211,13 @@ mod tests {
     use super::*;
 
     fn scratch() -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!(
-            "devcmd-merge-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
+        let d = std::env::temp_dir().join(format!("devcmd-merge-{}-{:?}", std::process::id(), std::thread::current().id()));
         fs::create_dir_all(&d).unwrap();
         d
     }
 
     fn run(path: &str, base: Option<&str>, cur: &str, oth: &str) -> Auto {
-        resolve(
-            &scratch(),
-            &Input {
-                path,
-                base: base.map(str::as_bytes),
-                current: cur.as_bytes(),
-                other: oth.as_bytes(),
-                newer: Side::Other,
-            },
-        )
+        resolve(&scratch(), &Input { path, base: base.map(str::as_bytes), current: cur.as_bytes(), other: oth.as_bytes(), newer: Side::Other })
     }
 
     fn merged(a: Auto) -> String {
@@ -276,12 +230,7 @@ mod tests {
     #[test]
     fn both_appended_to_daily_note() {
         let base = "# Today\n- [ ] milk\n";
-        let r = merged(run(
-            "daily.md",
-            Some(base),
-            "# Today\n- [ ] milk\n- [ ] bread\n",
-            "# Today\n- [ ] milk\n- [ ] call mum\n",
-        ));
+        let r = merged(run("daily.md", Some(base), "# Today\n- [ ] milk\n- [ ] bread\n", "# Today\n- [ ] milk\n- [ ] call mum\n"));
         assert_eq!(r, "# Today\n- [ ] milk\n- [ ] bread\n- [ ] call mum\n");
     }
 
@@ -293,23 +242,12 @@ mod tests {
 
     #[test]
     fn competing_edits_need_the_user() {
-        assert!(matches!(
-            run(
-                "n.md",
-                Some("title: draft\n"),
-                "title: final\n",
-                "title: v2\n"
-            ),
-            Auto::Failed(_)
-        ));
+        assert!(matches!(run("n.md", Some("title: draft\n"), "title: final\n", "title: v2\n"), Auto::Failed(_)));
     }
 
     #[test]
     fn whitespace_only() {
-        assert!(matches!(
-            run("n.md", Some("x\n"), "a  \nb\n", "a\n\nb\n"),
-            Auto::Merged(..)
-        ));
+        assert!(matches!(run("n.md", Some("x\n"), "a  \nb\n", "a\n\nb\n"), Auto::Merged(..)));
     }
 
     #[test]
@@ -320,35 +258,18 @@ mod tests {
 
     #[test]
     fn settings_newest_wins() {
-        let r = merged(run(
-            ".obsidian/app.json",
-            Some("{\"a\":1}"),
-            "{\"a\":2}",
-            "{\"a\":3}",
-        ));
+        let r = merged(run(".obsidian/app.json", Some("{\"a\":1}"), "{\"a\":2}", "{\"a\":3}"));
         assert_eq!(r, "{\"a\":3}");
     }
 
     #[test]
     fn different_new_files_need_the_user() {
-        assert!(matches!(
-            run("n.md", None, "mine\n", "theirs\n"),
-            Auto::Failed(_)
-        ));
+        assert!(matches!(run("n.md", None, "mine\n", "theirs\n"), Auto::Failed(_)));
     }
 
     #[test]
     fn binary() {
-        let r = resolve(
-            &scratch(),
-            &Input {
-                path: "img.png",
-                base: None,
-                current: b"\x89PNG\0a",
-                other: b"\x89PNG\0b",
-                newer: Side::Current,
-            },
-        );
+        let r = resolve(&scratch(), &Input { path: "img.png", base: None, current: b"\x89PNG\0a", other: b"\x89PNG\0b", newer: Side::Current });
         assert!(matches!(r, Auto::Failed(_)));
     }
 }

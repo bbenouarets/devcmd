@@ -23,23 +23,12 @@ pub struct Record {
 }
 
 fn ps(args: &[&str]) -> String {
-    Command::new("ps")
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-        .unwrap_or_default()
+    Command::new("ps").args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default()
 }
 
 /// When `pid` started, as `ps` shows it; None: not running.
 pub fn start_time(pid: u32) -> Option<String> {
-    Some(
-        ps(&["-o", "lstart=", "-p", &pid.to_string()])
-            .trim()
-            .to_string(),
-    )
-    .filter(|s| !s.is_empty())
+    Some(ps(&["-o", "lstart=", "-p", &pid.to_string()]).trim().to_string()).filter(|s| !s.is_empty())
 }
 
 /// (pid, pgid, rss in bytes) of every living process (zombies left out:
@@ -63,20 +52,12 @@ fn parse_table(out: &str) -> Vec<(u32, u32, u64)> {
 
 /// Processes in group `pgid`.
 pub fn members(pgid: u32) -> Vec<u32> {
-    table()
-        .into_iter()
-        .filter(|(_, g, _)| *g == pgid)
-        .map(|(p, _, _)| p)
-        .collect()
+    table().into_iter().filter(|(_, g, _)| *g == pgid).map(|(p, _, _)| p).collect()
 }
 
 /// Resident memory of the whole group (the dev server and its workers).
 pub fn group_rss(pgid: u32) -> u64 {
-    table()
-        .into_iter()
-        .filter(|(_, g, _)| *g == pgid)
-        .map(|(_, _, r)| r)
-        .sum()
+    table().into_iter().filter(|(_, g, _)| *g == pgid).map(|(_, _, r)| r).sum()
 }
 
 /// SIGTERM to the group, SIGKILL after `grace`.
@@ -97,19 +78,13 @@ pub fn kill_group(pgid: u32, grace: Duration) {
     #[cfg(windows)]
     {
         let _ = grace;
-        let _ = Command::new("taskkill")
-            .args(["/T", "/F", "/PID", &pgid.to_string()])
-            .output();
+        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &pgid.to_string()]).output();
     }
 }
 
 /// Remembers the group `pid` leads in `path`.
 pub fn record(path: &Path, pid: u32, command: &str) {
-    let r = Record {
-        pid,
-        started: start_time(pid).unwrap_or_default(),
-        command: command.to_string(),
-    };
+    let r = Record { pid, started: start_time(pid).unwrap_or_default(), command: command.to_string() };
     if let Ok(b) = serde_json::to_vec(&r) {
         let _ = fs::write(path, b);
     }
@@ -120,9 +95,7 @@ pub fn record(path: &Path, pid: u32, command: &str) {
 /// start time) is left alone; a group whose leader is gone is still ours –
 /// its id cannot be reused while it has members.
 pub fn reap(path: &Path) -> Option<Record> {
-    let r: Record = fs::read(path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())?;
+    let r: Record = fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok())?;
     let _ = fs::remove_file(path);
     if r.pid <= 1 || members(r.pid).is_empty() {
         return None;
@@ -170,10 +143,7 @@ pub fn parse_size(s: &str) -> Result<u64> {
         Some('T') => (&t[..t.len() - 1], 1 << 40),
         _ => (t, 1 << 20),
     };
-    let v: f64 = num
-        .trim()
-        .parse()
-        .map_err(|_| anyhow!("invalid size '{s}' (use e.g. 3G or 512M)"))?;
+    let v: f64 = num.trim().parse().map_err(|_| anyhow!("invalid size '{s}' (use e.g. 3G or 512M)"))?;
     if v <= 0.0 {
         return Err(anyhow!("invalid size '{s}'"));
     }
@@ -200,9 +170,7 @@ pub fn auto_limit(total: u64) -> u64 {
 /// collector works harder before the guard has to step in). None: the user
 /// set one already.
 pub fn node_options(existing: Option<&str>, script: &str, limit: u64) -> Option<String> {
-    if existing.is_some_and(|e| e.contains("max-old-space-size"))
-        || script.contains("max-old-space-size")
-    {
+    if existing.is_some_and(|e| e.contains("max-old-space-size")) || script.contains("max-old-space-size") {
         return None;
     }
     let flag = format!("--max-old-space-size={}", (limit / 4 * 3) >> 20);
@@ -233,19 +201,12 @@ pub struct MemGuard {
 
 impl MemGuard {
     pub fn new(limit: u64) -> MemGuard {
-        MemGuard {
-            limit,
-            rss: 0,
-            last: None,
-        }
+        MemGuard { limit, rss: 0, last: None }
     }
 
     /// Every 3 s: Some(true) over the limit, Some(false) measured, None not yet.
     pub fn check(&mut self, pgid: u32) -> Option<bool> {
-        if self
-            .last
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(3))
-        {
+        if self.last.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
             return None;
         }
         self.last = Some(Instant::now());
@@ -275,26 +236,10 @@ mod tests {
 
     #[test]
     fn node_flags() {
-        assert_eq!(
-            node_options(None, "next dev", 4 << 30).as_deref(),
-            Some("--max-old-space-size=3072")
-        );
-        assert_eq!(
-            node_options(Some("--enable-source-maps"), "x", 4 << 30).as_deref(),
-            Some("--enable-source-maps --max-old-space-size=3072")
-        );
-        assert_eq!(
-            node_options(Some("--max-old-space-size=8000"), "x", 4 << 30),
-            None
-        );
-        assert_eq!(
-            node_options(
-                None,
-                "NODE_OPTIONS=--max-old-space-size=1 next dev",
-                4 << 30
-            ),
-            None
-        );
+        assert_eq!(node_options(None, "next dev", 4 << 30).as_deref(), Some("--max-old-space-size=3072"));
+        assert_eq!(node_options(Some("--enable-source-maps"), "x", 4 << 30).as_deref(), Some("--enable-source-maps --max-old-space-size=3072"));
+        assert_eq!(node_options(Some("--max-old-space-size=8000"), "x", 4 << 30), None);
+        assert_eq!(node_options(None, "NODE_OPTIONS=--max-old-space-size=1 next dev", 4 << 30), None);
     }
 
     #[test]
@@ -309,11 +254,7 @@ mod tests {
         use std::os::unix::process::CommandExt;
         let dir = std::env::temp_dir().join(format!("devcmd-reap-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let mut child = Command::new("sh")
-            .args(["-c", "sleep 30 & sleep 30"])
-            .process_group(0)
-            .spawn()
-            .unwrap();
+        let mut child = Command::new("sh").args(["-c", "sleep 30 & sleep 30"]).process_group(0).spawn().unwrap();
         let pid = child.id();
         let waiter = std::thread::spawn(move || child.wait());
         let rec = dir.join("job.json");
@@ -321,16 +262,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         assert!(members(pid).len() >= 2);
         // Another start time: the pid was reused, nothing is killed.
-        fs::write(
-            &rec,
-            serde_json::to_vec(&Record {
-                pid,
-                started: "then".into(),
-                command: "x".into(),
-            })
-            .unwrap(),
-        )
-        .unwrap();
+        fs::write(&rec, serde_json::to_vec(&Record { pid, started: "then".into(), command: "x".into() }).unwrap()).unwrap();
         assert!(reap(&rec).is_none() && !rec.exists());
         assert!(!members(pid).is_empty());
         record(&rec, pid, "sleep");

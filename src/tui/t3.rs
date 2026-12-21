@@ -51,18 +51,8 @@ pub fn thread_rows(threads: &[ThreadInfo]) -> Vec<Row> {
     }
     let mut out = Vec::new();
     for p in projects {
-        out.push(Row::Project(if p.is_empty() {
-            "(no project)".into()
-        } else {
-            p.to_string()
-        }));
-        out.extend(
-            threads
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| t.project == p)
-                .map(|(i, _)| Row::Thread(i)),
-        );
+        out.push(Row::Project(if p.is_empty() { "(no project)".into() } else { p.to_string() }));
+        out.extend(threads.iter().enumerate().filter(|(_, t)| t.project == p).map(|(i, _)| Row::Thread(i)));
     }
     out
 }
@@ -124,21 +114,11 @@ impl App {
 
     fn t3_rows(&mut self) {
         let sel = self.t3.rows.get(self.t3.pane.selected()).cloned();
-        self.t3.rows = if self.t3.doctor {
-            check_rows(&self.t3.checks)
-        } else {
-            thread_rows(&self.t3.threads)
-        };
+        self.t3.rows = if self.t3.doctor { check_rows(&self.t3.checks) } else { thread_rows(&self.t3.threads) };
         self.t3.pane.set_len(self.t3.rows.len());
         match sel.and_then(|s| self.t3.rows.iter().position(|r| *r == s)) {
             Some(i) => self.t3.pane.select(i),
-            None if matches!(
-                self.t3.rows.first(),
-                Some(Row::Project(_) | Row::Section(_))
-            ) && self.t3.pane.selected() == 0 =>
-            {
-                self.t3.pane.select(1)
-            }
+            None if matches!(self.t3.rows.first(), Some(Row::Project(_) | Row::Section(_))) && self.t3.pane.selected() == 0 => self.t3.pane.select(1),
             None => {}
         }
         if self.tab == Tab::T3 {
@@ -171,30 +151,18 @@ impl App {
             if items.is_empty() {
                 return self.toast(Level::Info, "Pair a device first (Devices tab, p)");
             }
-            self.ask_pick(
-                &format!("Move the {what} to …"),
-                items,
-                move |app, dev| {
-                    let f = Form::new(&["t3", "move"]).map(|f| {
-                        let f = f.set("to", &dev);
-                        if project {
-                            f.set("project", &t.project_root).focus("keep")
-                        } else {
-                            f.set("thread", &t.id).focus("keep")
-                        }
-                    });
-                    app.open_form(f.map(Form::danger));
-                },
-            );
+            self.ask_pick(&format!("Move the {what} to …"), items, move |app, dev| {
+                let f = Form::new(&["t3", "move"]).map(|f| {
+                    let f = f.set("to", &dev);
+                    if project { f.set("project", &t.project_root).focus("keep") } else { f.set("thread", &t.id).focus("keep") }
+                });
+                app.open_form(f.map(Form::danger));
+            });
         } else {
             let from = self.t3.on.clone();
             let f = Form::new(&["t3", "pull"]).map(|f| {
                 let f = f.set("from", &from);
-                if project {
-                    f.set("project", &t.project_root).focus("keep")
-                } else {
-                    f.set("thread", &t.id).focus("keep")
-                }
+                if project { f.set("project", &t.project_root).focus("keep") } else { f.set("thread", &t.id).focus("keep") }
             });
             self.open_form(f.map(Form::danger));
         }
@@ -203,52 +171,21 @@ impl App {
     fn t3_proxy(&mut self) {
         let items = vec![
             PickItem::new("Status", "the proxy's address and certificate", "status"),
-            PickItem::new(
-                "On …",
-                "T3 Code over HTTPS for other devices (port, names)",
-                "on",
-            ),
+            PickItem::new("On …", "T3 Code over HTTPS for other devices (port, names)", "on"),
             PickItem::new("Off", "stop the proxy", "off"),
-            PickItem::new(
-                "Trust a device's proxy …",
-                "fetch its certificate authority over the paired connection",
-                "trust",
-            ),
-            PickItem::new(
-                "Certificate authority",
-                "this device's CA for the proxy (PEM)",
-                "ca",
-            ),
+            PickItem::new("Trust a device's proxy …", "fetch its certificate authority over the paired connection", "trust"),
+            PickItem::new("Certificate authority", "this device's CA for the proxy (PEM)", "ca"),
         ];
         self.ask_pick("T3 Code proxy", items, |app, v| match v.as_str() {
             "status" => app.devcmd_bg("t3 proxy", vec!["t3".into(), "proxy".into()], show_output),
-            "ca" => app.devcmd_bg(
-                "t3 proxy ca",
-                vec!["t3".into(), "proxy".into(), "ca".into()],
-                show_output,
-            ),
+            "ca" => app.devcmd_bg("t3 proxy ca", vec!["t3".into(), "proxy".into(), "ca".into()], show_output),
             "on" => app.open_form(Form::new(&["t3", "proxy", "on"])),
-            "off" => app.ask_yes(
-                "Stop the T3 Code proxy",
-                "Other devices can no longer reach T3 Code here over HTTPS.",
-                false,
-                |app| {
-                    app.devcmd_bg(
-                        "t3 proxy off",
-                        vec!["t3".into(), "proxy".into(), "off".into()],
-                        done,
-                    )
-                },
-            ),
+            "off" => app.ask_yes("Stop the T3 Code proxy", "Other devices can no longer reach T3 Code here over HTTPS.", false, |app| {
+                app.devcmd_bg("t3 proxy off", vec!["t3".into(), "proxy".into(), "off".into()], done)
+            }),
             "trust" => {
                 let items = app.device_items(&[]);
-                app.ask_pick("Trust the proxy of …", items, |app, dev| {
-                    app.devcmd_bg(
-                        "t3 proxy trust",
-                        vec!["t3".into(), "proxy".into(), "trust".into(), dev],
-                        done,
-                    )
-                });
+                app.ask_pick("Trust the proxy of …", items, |app, dev| app.devcmd_bg("t3 proxy trust", vec!["t3".into(), "proxy".into(), "trust".into(), dev], done));
             }
             _ => {}
         });
@@ -261,11 +198,7 @@ fn show_output(app: &mut App, r: Result<String, String>) {
         Ok(t) => ("Output", t),
         Err(e) => ("Failed", e),
     };
-    app.modal = Some(Modal::Output {
-        title: title.into(),
-        lines: text.lines().map(super::panels::output_line).collect(),
-        scroll: 0,
-    });
+    app.modal = Some(Modal::Output { title: title.into(), lines: text.lines().map(super::panels::output_line).collect(), scroll: 0 });
 }
 
 fn done(app: &mut App, r: Result<String, String>) {
@@ -294,17 +227,9 @@ pub fn refresh(app: &mut App) {
 pub fn detail(app: &mut App, _force: bool) {
     let mut lines = Vec::new();
     let mut title = "T3 Code".to_string();
-    let field = |k: &str, v: String, c| {
-        Line::from(vec![
-            Span::styled(format!("{k:<10}"), th::subtle()),
-            Span::styled(v, Style::new().fg(c)),
-        ])
-    };
+    let field = |k: &str, v: String, c| Line::from(vec![Span::styled(format!("{k:<10}"), th::subtle()), Span::styled(v, Style::new().fg(c))]);
     if let Some(e) = &app.t3.error {
-        lines.extend(
-            e.lines()
-                .map(|l| Line::styled(l.to_string(), th::bold(RED))),
-        );
+        lines.extend(e.lines().map(|l| Line::styled(l.to_string(), th::bold(RED))));
         lines.push(Line::raw(""));
     }
     if let Some(t) = app.t3_thread().cloned() {
@@ -313,97 +238,37 @@ pub fn detail(app: &mut App, _force: bool) {
         lines.push(field("project", t.project.clone(), MAUVE));
         lines.push(field("folder", t.cwd.clone(), TEXT));
         lines.push(field("agent", t.provider.clone(), TEXT));
-        lines.push(field(
-            "updated",
-            t.updated.get(..16).unwrap_or(&t.updated).replace('T', " "),
-            TEXT,
-        ));
-        lines.push(field(
-            "state",
-            if t.running {
-                "an agent is working".into()
-            } else {
-                "idle".into()
-            },
-            if t.running { YELLOW } else { GREEN },
-        ));
+        lines.push(field("updated", t.updated.get(..16).unwrap_or(&t.updated).replace('T', " "), TEXT));
+        lines.push(field("state", if t.running { "an agent is working".into() } else { "idle".into() }, if t.running { YELLOW } else { GREEN }));
         lines.push(Line::raw(""));
         if app.t3.on.is_empty() {
-            lines.push(Line::styled(
-                "m move it to a device · M move its whole project",
-                th::subtle(),
-            ));
-            lines.push(Line::styled(
-                "By default the thread is archived here once it is there (keep: stays here too).",
-                th::subtle(),
-            ));
+            lines.push(Line::styled("m move it to a device · M move its whole project", th::subtle()));
+            lines.push(Line::styled("By default the thread is archived here once it is there (keep: stays here too).", th::subtle()));
         } else {
-            lines.push(Line::styled(
-                "p pull it here · P pull its whole project",
-                th::subtle(),
-            ));
-            lines.push(Line::styled(
-                "By default it is archived there once it is here (keep: stays there too).",
-                th::subtle(),
-            ));
+            lines.push(Line::styled("p pull it here · P pull its whole project", th::subtle()));
+            lines.push(Line::styled("By default it is archived there once it is here (keep: stays there too).", th::subtle()));
         }
     } else if let Some(c) = app.t3_check().cloned() {
         title = "Check".into();
         lines.push(Line::styled(c.text.clone(), th::bold(level_color(c.level))));
         if let Some(fix) = &c.fix {
             lines.push(Line::raw(""));
-            lines.push(Line::from(vec![
-                Span::styled("fix  ", th::subtle()),
-                Span::styled(fix.clone(), th::bold(ACCENT)),
-            ]));
-            lines.push(Line::styled(
-                if runnable_fix(fix).is_some() {
-                    "⏎ runs it here (after asking)"
-                } else {
-                    "a step on another device or in T3 Code – not run from here"
-                },
-                th::subtle(),
-            ));
+            lines.push(Line::from(vec![Span::styled("fix  ", th::subtle()), Span::styled(fix.clone(), th::bold(ACCENT))]));
+            lines.push(Line::styled(if runnable_fix(fix).is_some() { "⏎ runs it here (after asking)" } else { "a step on another device or in T3 Code – not run from here" }, th::subtle()));
         }
     } else if app.t3.doctor {
-        let (w, f) = app
-            .t3
-            .checks
-            .iter()
-            .flat_map(|(_, c)| c)
-            .fold((0, 0), |(w, f), c| match c.level {
-                CheckLevel::Warn => (w + 1, f),
-                CheckLevel::Fail => (w, f + 1),
-                CheckLevel::Ok => (w, f),
-            });
-        lines.push(Line::styled(
-            if app.t3.loading {
-                "Checking every device …".to_string()
-            } else if w + f == 0 {
-                "Everything T3 Code needs across your devices is set up.".into()
-            } else {
-                format!("{f} problem(s), {w} warning(s) – select one for its fix")
-            },
-            th::text(),
-        ));
+        let (w, f) = app.t3.checks.iter().flat_map(|(_, c)| c).fold((0, 0), |(w, f), c| match c.level {
+            CheckLevel::Warn => (w + 1, f),
+            CheckLevel::Fail => (w, f + 1),
+            CheckLevel::Ok => (w, f),
+        });
+        lines.push(Line::styled(if app.t3.loading { "Checking every device …".to_string() } else if w + f == 0 { "Everything T3 Code needs across your devices is set up.".into() } else { format!("{f} problem(s), {w} warning(s) – select one for its fix") }, th::text()));
     } else if app.t3.loading {
         lines.push(Line::styled("Reading threads …", th::subtle()));
     }
     let key = format!("t3:{}:{}", app.t3.pane.selected(), title);
-    let scroll = if app.detail.key == key {
-        app.detail.scroll
-    } else {
-        0
-    };
-    app.detail = Detail {
-        key,
-        title,
-        lines,
-        scroll,
-        height: app.detail.height,
-        wrap: true,
-        ..Default::default()
-    };
+    let scroll = if app.detail.key == key { app.detail.scroll } else { 0 };
+    app.detail = Detail { key, title, lines, scroll, height: app.detail.height, wrap: true, ..Default::default() };
 }
 
 fn level_color(l: CheckLevel) -> ratatui::style::Color {
@@ -467,30 +332,15 @@ pub fn key(app: &mut App, key: KeyEvent) {
 }
 
 pub fn hints(app: &App) -> Vec<Hint> {
-    let mut h = vec![hint(
-        "c",
-        if app.t3.doctor { "threads" } else { "doctor" },
-        KeyCode::Char('c'),
-    )];
+    let mut h = vec![hint("c", if app.t3.doctor { "threads" } else { "doctor" }, KeyCode::Char('c'))];
     if app.t3.doctor {
         h.push(hint("⏎", "run fix", KeyCode::Enter));
     } else if app.t3.on.is_empty() {
-        h.extend([
-            hint("m", "move", KeyCode::Char('m')),
-            hint("M", "move project", KeyCode::Char('M')),
-        ]);
+        h.extend([hint("m", "move", KeyCode::Char('m')), hint("M", "move project", KeyCode::Char('M'))]);
     } else {
-        h.extend([
-            hint("p", "pull", KeyCode::Char('p')),
-            hint("P", "pull project", KeyCode::Char('P')),
-        ]);
+        h.extend([hint("p", "pull", KeyCode::Char('p')), hint("P", "pull project", KeyCode::Char('P'))]);
     }
-    h.extend([
-        hint("d", "device", KeyCode::Char('d')),
-        hint("l", "link", KeyCode::Char('l')),
-        hint("r", "restart idle", KeyCode::Char('r')),
-        hint("x", "proxy", KeyCode::Char('x')),
-    ]);
+    h.extend([hint("d", "device", KeyCode::Char('d')), hint("l", "link", KeyCode::Char('l')), hint("r", "restart idle", KeyCode::Char('r')), hint("x", "proxy", KeyCode::Char('x'))]);
     h
 }
 
@@ -502,27 +352,15 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
         .rows
         .iter()
         .map(|r| match r {
-            Row::Project(p) | Row::Section(p) => {
-                ListItem::new(Line::styled(p.clone(), th::bold(MAUVE)))
-            }
+            Row::Project(p) | Row::Section(p) => ListItem::new(Line::styled(p.clone(), th::bold(MAUVE))),
             Row::Thread(i) => {
                 let t = &app.t3.threads[*i];
-                let mark = if t.running {
-                    Span::styled("◐ ", th::bold(YELLOW))
-                } else {
-                    Span::raw("  ")
-                };
+                let mark = if t.running { Span::styled("◐ ", th::bold(YELLOW)) } else { Span::raw("  ") };
                 ListItem::new(Line::from(vec![
                     mark,
-                    Span::styled(
-                        format!("{} ", t.id.get(..8).unwrap_or(&t.id)),
-                        Style::new().fg(OVERLAY),
-                    ),
+                    Span::styled(format!("{} ", t.id.get(..8).unwrap_or(&t.id)), Style::new().fg(OVERLAY)),
                     Span::styled(ui::truncate(&t.title, 60), th::text()),
-                    Span::styled(
-                        format!("  {}", t.updated.get(5..16).unwrap_or("").replace('T', " ")),
-                        th::subtle(),
-                    ),
+                    Span::styled(format!("  {}", t.updated.get(5..16).unwrap_or("").replace('T', " ")), th::subtle()),
                 ]))
             }
             Row::Check(s, c) => {
@@ -532,11 +370,7 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
                     CheckLevel::Warn => th::State::Warn,
                     CheckLevel::Fail => th::State::Err,
                 };
-                let mut spans = vec![
-                    Span::raw("  "),
-                    state.span(),
-                    Span::styled(ch.text.clone(), th::text()),
-                ];
+                let mut spans = vec![Span::raw("  "), state.span(), Span::styled(ch.text.clone(), th::text())];
                 if ch.fix.as_deref().and_then(runnable_fix).is_some() {
                     spans.push(Span::styled("  ⏎ fix", Style::new().fg(TEAL)));
                 }
@@ -544,36 +378,11 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
             }
         })
         .collect();
-    let what = if app.t3.doctor {
-        "T3 doctor".to_string()
-    } else {
-        format!("Threads · {}", app.device_name(&app.t3.on.clone()))
-    };
-    let extra = if app.t3.loading {
-        Some("…".to_string())
-    } else if app.t3.doctor {
-        None
-    } else {
-        Some(format!("{}", app.t3.threads.len()))
-    };
+    let what = if app.t3.doctor { "T3 doctor".to_string() } else { format!("Threads · {}", app.device_name(&app.t3.on.clone())) };
+    let extra = if app.t3.loading { Some("…".to_string()) } else if app.t3.doctor { None } else { Some(format!("{}", app.t3.threads.len())) };
     let block = ui::pane_block(ui::title_line(&what, extra, focused), focused);
-    let empty = if app.t3.loading {
-        "Asking …"
-    } else if app.t3.error.is_some() {
-        "Could not read them – see the right side"
-    } else {
-        "No T3 Code threads"
-    };
-    ui::render_list(
-        f,
-        app,
-        ListId::Tool(Tab::T3),
-        list_area,
-        block,
-        items,
-        focused,
-        empty,
-    );
+    let empty = if app.t3.loading { "Asking …" } else if app.t3.error.is_some() { "Could not read them – see the right side" } else { "No T3 Code threads" };
+    ui::render_list(f, app, ListId::Tool(Tab::T3), list_area, block, items, focused, empty);
     ui::draw_detail(f, app, detail_area);
 }
 
@@ -582,54 +391,17 @@ mod tests {
     use super::*;
 
     fn t(id: &str, project: &str) -> ThreadInfo {
-        ThreadInfo {
-            id: id.into(),
-            title: format!("thread {id}"),
-            project: project.into(),
-            provider: "claude".into(),
-            updated: "2026-12-19T10:00:00Z".into(),
-            running: false,
-            cwd: "/p".into(),
-            project_id: project.into(),
-            project_root: format!("/p/{project}"),
-        }
+        ThreadInfo { id: id.into(), title: format!("thread {id}"), project: project.into(), provider: "claude".into(), updated: "2026-12-19T10:00:00Z".into(), running: false, cwd: "/p".into(), project_id: project.into(), project_root: format!("/p/{project}") }
     }
 
     #[test]
     fn rows_and_fixes() {
         let list = vec![t("a", "web"), t("b", "cli"), t("c", "web")];
-        assert_eq!(
-            thread_rows(&list),
-            vec![
-                Row::Project("web".into()),
-                Row::Thread(0),
-                Row::Thread(2),
-                Row::Project("cli".into()),
-                Row::Thread(1)
-            ]
-        );
-        assert_eq!(
-            runnable_fix("devcmd t3 proxy trust box"),
-            Some(vec![
-                "t3".into(),
-                "proxy".into(),
-                "trust".into(),
-                "box".into()
-            ])
-        );
+        assert_eq!(thread_rows(&list), vec![Row::Project("web".into()), Row::Thread(0), Row::Thread(2), Row::Project("cli".into()), Row::Thread(1)]);
+        assert_eq!(runnable_fix("devcmd t3 proxy trust box"), Some(vec!["t3".into(), "proxy".into(), "trust".into(), "box".into()]));
         assert_eq!(runnable_fix("on Box: devcmd allow t3"), None);
         assert_eq!(runnable_fix("quit and reopen T3 Code"), None);
-        let checks = vec![(
-            "Here".to_string(),
-            vec![Check {
-                level: CheckLevel::Ok,
-                text: "ok".into(),
-                fix: None,
-            }],
-        )];
-        assert_eq!(
-            check_rows(&checks),
-            vec![Row::Section("Here".into()), Row::Check(0, 0)]
-        );
+        let checks = vec![("Here".to_string(), vec![Check { level: CheckLevel::Ok, text: "ok".into(), fix: None }])];
+        assert_eq!(check_rows(&checks), vec![Row::Section("Here".into()), Row::Check(0, 0)]);
     }
 }

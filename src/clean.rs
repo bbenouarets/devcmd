@@ -40,31 +40,14 @@ struct Item {
 fn classify(name: &str, dir: &Path, parent: &Path) -> Option<&'static str> {
     let has = |f: &str| parent.join(f).exists();
     let has_ext = |exts: &[&str]| {
-        fs::read_dir(parent)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .any(|e| {
-                e.path()
-                    .extension()
-                    .is_some_and(|x| exts.iter().any(|ext| x == *ext))
-            })
+        fs::read_dir(parent).into_iter().flatten().flatten().any(|e| e.path().extension().is_some_and(|x| exts.iter().any(|ext| x == *ext)))
     };
-    let gradle = || {
-        has("build.gradle")
-            || has("build.gradle.kts")
-            || has("settings.gradle")
-            || has("settings.gradle.kts")
-    };
+    let gradle = || has("build.gradle") || has("build.gradle.kts") || has("settings.gradle") || has("settings.gradle.kts");
     match name {
         "target" if has("Cargo.toml") => Some("Rust"),
         "target" if has("pom.xml") => Some("Maven"),
         "node_modules" if has("package.json") => Some("Node.js"),
-        ".next" | ".nuxt" | ".turbo" | ".parcel-cache" | ".svelte-kit" | ".angular"
-            if has("package.json") =>
-        {
-            Some("Node.js")
-        }
+        ".next" | ".nuxt" | ".turbo" | ".parcel-cache" | ".svelte-kit" | ".angular" if has("package.json") => Some("Node.js"),
         ".build" if has("Package.swift") => Some("Swift"),
         "bin" | "obj" if has_ext(&["csproj", "fsproj", "vbproj"]) => Some(".NET"),
         "build" | ".gradle" if gradle() => Some("Gradle"),
@@ -86,23 +69,7 @@ fn skip_walk(name: &str, dir: &Path, home: Option<&Path>) -> bool {
     }
     let parent = dir.parent();
     // Large system folders below the home directory.
-    if parent.is_some_and(|p| Some(p) == home)
-        && matches!(
-            name,
-            "Library"
-                | "Applications"
-                | ".cache"
-                | ".local"
-                | ".rustup"
-                | ".cargo"
-                | ".npm"
-                | ".gradle"
-                | ".m2"
-                | "go"
-                | ".Trash"
-                | "snap"
-        )
-    {
+    if parent.is_some_and(|p| Some(p) == home) && matches!(name, "Library" | "Applications" | ".cache" | ".local" | ".rustup" | ".cargo" | ".npm" | ".gradle" | ".m2" | "go" | ".Trash" | "snap") {
         return true;
     }
     // Hidden folders hold tools and caches, rarely projects (.devcmd holds build output).
@@ -123,12 +90,7 @@ fn scan(root: &Path, out: &mut Vec<Item>, depth: usize, home: Option<&Path>) {
         let path = e.path();
         let name = e.file_name().to_string_lossy().to_string();
         if let Some(kind) = classify(&name, &path, root) {
-            out.push(Item {
-                path,
-                kind,
-                size: 0,
-                age: 0,
-            });
+            out.push(Item { path, kind, size: 0, age: 0 });
             continue;
         }
         if !skip_walk(&name, &path, home) {
@@ -157,18 +119,12 @@ fn age_days(item: &Path) -> u64 {
             }
         }
     }
-    newest
-        .and_then(|t| t.elapsed().ok())
-        .map(|d| d.as_secs() / 86400)
-        .unwrap_or(0)
+    newest.and_then(|t| t.elapsed().ok()).map(|d| d.as_secs() / 86400).unwrap_or(0)
 }
 
 /// Sizes in parallel – dependency folders have many small files.
 fn measure(items: &mut [Item]) {
-    let threads = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4)
-        .min(8);
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8);
     let chunk = items.len().div_ceil(threads).max(1);
     std::thread::scope(|s| {
         for part in items.chunks_mut(chunk) {
@@ -196,15 +152,8 @@ pub enum Clear {
 }
 
 fn command_output(cmd: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(cmd)
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    let out = Command::new(cmd).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 /// Where dependencies and build caches of development tools live outside the
@@ -216,51 +165,26 @@ fn cache_dirs() -> Vec<(String, PathBuf)> {
     let mut v: Vec<(String, PathBuf)> = Vec::new();
     let mut add = |name: &str, p: PathBuf| v.push((name.to_string(), p));
     // Go
-    if let Some(go) =
-        command_output("go", &["env", "GOCACHE"]).filter(|p| !p.is_empty() && p != "off")
-    {
+    if let Some(go) = command_output("go", &["env", "GOCACHE"]).filter(|p| !p.is_empty() && p != "off") {
         add("Go build cache", PathBuf::from(go));
     }
     // Apple platforms
     let dev = home.join("Library/Developer");
     add("Xcode DerivedData", dev.join("Xcode/DerivedData"));
     for os in ["iOS", "watchOS", "tvOS", "visionOS", "macOS"] {
-        add(
-            &format!("Xcode {os} DeviceSupport (symbols of connected devices)"),
-            dev.join(format!("Xcode/{os} DeviceSupport")),
-        );
+        add(&format!("Xcode {os} DeviceSupport (symbols of connected devices)"), dev.join(format!("Xcode/{os} DeviceSupport")));
     }
     add("Xcode Previews", dev.join("Xcode/UserData/Previews"));
     add("Simulator caches", dev.join("CoreSimulator/Caches"));
     add("Xcode cache", cache_home.join("com.apple.dt.Xcode"));
-    add(
-        "Swift Package Manager cache",
-        cache_home.join("org.swift.swiftpm"),
-    );
+    add("Swift Package Manager cache", cache_home.join("org.swift.swiftpm"));
     add("CocoaPods cache", cache_home.join("CocoaPods"));
-    add(
-        "Carthage cache",
-        cache_home.join("org.carthage.CarthageKit"),
-    );
+    add("Carthage cache", cache_home.join("org.carthage.CarthageKit"));
     // JavaScript
     add("npm cache", home.join(".npm/_cacache"));
-    add(
-        "Yarn cache",
-        cache_home.join(if cfg!(target_os = "macos") {
-            "Yarn"
-        } else {
-            "yarn"
-        }),
-    );
+    add("Yarn cache", cache_home.join(if cfg!(target_os = "macos") { "Yarn" } else { "yarn" }));
     add("Yarn Berry cache", home.join(".yarn/berry/cache"));
-    add(
-        "pnpm store",
-        if cfg!(target_os = "macos") {
-            home.join("Library/pnpm/store")
-        } else {
-            data_home.join("pnpm/store")
-        },
-    );
+    add("pnpm store", if cfg!(target_os = "macos") { home.join("Library/pnpm/store") } else { data_home.join("pnpm/store") });
     add("Bun cache", home.join(".bun/install/cache"));
     add("Deno cache", cache_home.join("deno"));
     add("node-gyp headers", cache_home.join("node-gyp"));
@@ -281,14 +205,7 @@ fn cache_dirs() -> Vec<(String, PathBuf)> {
     add("Cargo downloads", home.join(".cargo/registry/cache"));
     add("Cargo sources", home.join(".cargo/registry/src"));
     add("Cargo git checkouts", home.join(".cargo/git/checkouts"));
-    add(
-        "sccache",
-        cache_home.join(if cfg!(target_os = "macos") {
-            "Mozilla.sccache"
-        } else {
-            "sccache"
-        }),
-    );
+    add("sccache", cache_home.join(if cfg!(target_os = "macos") { "Mozilla.sccache" } else { "sccache" }));
     add("ccache", cache_home.join("ccache"));
     add("Bazel cache", cache_home.join("bazel"));
     // Others
@@ -302,97 +219,33 @@ fn cache_dirs() -> Vec<(String, PathBuf)> {
 fn caches() -> Vec<Cache> {
     let dirs = cache_dirs();
     let mut out: Vec<Cache> = std::thread::scope(|s| {
-        let mut hs: Vec<_> = dirs
-            .into_iter()
-            .filter(|(_, p)| p.is_dir())
-            .map(|(n, p)| {
-                s.spawn(move || {
-                    Some(Cache {
-                        name: n,
-                        size: dir_size(&p),
-                        clear: Clear::Dir(p),
-                    })
-                })
-            })
-            .collect();
+        let mut hs: Vec<_> = dirs.into_iter().filter(|(_, p)| p.is_dir()).map(|(n, p)| s.spawn(move || Some(Cache { name: n, size: dir_size(&p), clear: Clear::Dir(p) }))).collect();
         // Caches a tool has to clear itself (read-only files, its own bookkeeping).
         hs.push(s.spawn(|| {
             let p = command_output("go", &["env", "GOMODCACHE"]).filter(|p| !p.is_empty())?;
             let size = dir_size(Path::new(&p));
-            Some(Cache {
-                name: "Go module cache".into(),
-                size,
-                clear: Clear::Cmd(vec!["go".into(), "clean".into(), "-modcache".into()]),
-            })
+            Some(Cache { name: "Go module cache".into(), size, clear: Clear::Cmd(vec!["go".into(), "clean".into(), "-modcache".into()]) })
         }));
         hs.push(s.spawn(|| {
             let p = command_output("brew", &["--cache"]).filter(|p| !p.is_empty())?;
             let size = dir_size(Path::new(&p));
-            Some(Cache {
-                name: "Homebrew downloads and old versions".into(),
-                size,
-                clear: Clear::Cmd(vec![
-                    "brew".into(),
-                    "cleanup".into(),
-                    "--prune=all".into(),
-                    "-s".into(),
-                ]),
-            })
+            Some(Cache { name: "Homebrew downloads and old versions".into(), size, clear: Clear::Cmd(vec!["brew".into(), "cleanup".into(), "--prune=all".into(), "-s".into()]) })
         }));
         hs.push(s.spawn(unavailable_simulators));
         hs.push(s.spawn(|| {
             // Docker's build cache (BuildKit): only through docker itself.
-            let df = command_output(
-                "docker",
-                &["system", "df", "--format", "{{.Type}}\t{{.Reclaimable}}"],
-            )?;
+            let df = command_output("docker", &["system", "df", "--format", "{{.Type}}\t{{.Reclaimable}}"])?;
             let line = df.lines().find(|l| l.starts_with("Build Cache"))?;
-            let size = line
-                .split('\t')
-                .nth(1)
-                .and_then(|r| parse_docker_size(r.split_whitespace().next()?))
-                .unwrap_or(0);
-            Some(Cache {
-                name: "Docker build cache".into(),
-                size,
-                clear: Clear::Cmd(vec![
-                    "docker".into(),
-                    "builder".into(),
-                    "prune".into(),
-                    "--force".into(),
-                ]),
-            })
+            let size = line.split('\t').nth(1).and_then(|r| parse_docker_size(r.split_whitespace().next()?)).unwrap_or(0);
+            Some(Cache { name: "Docker build cache".into(), size, clear: Clear::Cmd(vec!["docker".into(), "builder".into(), "prune".into(), "--force".into()]) })
         }));
         hs.push(s.spawn(|| {
             // Untagged leftovers of rebuilt images; images in use are never touched.
-            let list = command_output(
-                "docker",
-                &[
-                    "images",
-                    "--filter",
-                    "dangling=true",
-                    "--format",
-                    "{{.Size}}",
-                ],
-            )?;
-            let size = list
-                .lines()
-                .filter_map(|l| parse_docker_size(l.trim()))
-                .sum();
-            Some(Cache {
-                name: "Docker dangling images".into(),
-                size,
-                clear: Clear::Cmd(vec![
-                    "docker".into(),
-                    "image".into(),
-                    "prune".into(),
-                    "--force".into(),
-                ]),
-            })
+            let list = command_output("docker", &["images", "--filter", "dangling=true", "--format", "{{.Size}}"])?;
+            let size = list.lines().filter_map(|l| parse_docker_size(l.trim())).sum();
+            Some(Cache { name: "Docker dangling images".into(), size, clear: Clear::Cmd(vec!["docker".into(), "image".into(), "prune".into(), "--force".into()]) })
         }));
-        hs.into_iter()
-            .filter_map(|h| h.join().ok().flatten())
-            .collect()
+        hs.into_iter().filter_map(|h| h.join().ok().flatten()).collect()
     });
     out.retain(|c| c.size > 0);
     out.sort_by_key(|c| std::cmp::Reverse(c.size));
@@ -404,28 +257,11 @@ fn unavailable_simulators() -> Option<Cache> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    let json = command_output(
-        "xcrun",
-        &["simctl", "list", "devices", "unavailable", "--json"],
-    )?;
+    let json = command_output("xcrun", &["simctl", "list", "devices", "unavailable", "--json"])?;
     let v: serde_json::Value = serde_json::from_str(&json).ok()?;
     let root = dirs::home_dir()?.join("Library/Developer/CoreSimulator/Devices");
-    let size = v["devices"]
-        .as_object()?
-        .values()
-        .flat_map(|l| l.as_array().cloned().unwrap_or_default())
-        .filter_map(|d| d["udid"].as_str().map(|u| dir_size(&root.join(u))))
-        .sum();
-    Some(Cache {
-        name: "Unavailable simulators".into(),
-        size,
-        clear: Clear::Cmd(vec![
-            "xcrun".into(),
-            "simctl".into(),
-            "delete".into(),
-            "unavailable".into(),
-        ]),
-    })
+    let size = v["devices"].as_object()?.values().flat_map(|l| l.as_array().cloned().unwrap_or_default()).filter_map(|d| d["udid"].as_str().map(|u| dir_size(&root.join(u)))).sum();
+    Some(Cache { name: "Unavailable simulators".into(), size, clear: Clear::Cmd(vec!["xcrun".into(), "simctl".into(), "delete".into(), "unavailable".into()]) })
 }
 
 /// Clears all tool caches; the bytes freed.
@@ -433,13 +269,7 @@ pub fn clear_caches() -> (usize, u64) {
     let mut n = 0;
     let mut freed = 0;
     for c in caches() {
-        let e = Entry {
-            label: c.name,
-            kind: "cache".into(),
-            size: c.size,
-            age: None,
-            clear: c.clear,
-        };
+        let e = Entry { label: c.name, kind: "cache".into(), size: c.size, age: None, clear: c.clear };
         if let Ok(b) = delete(&e) {
             n += 1;
             freed += b;
@@ -492,37 +322,14 @@ pub fn entries(roots: &[PathBuf], with_caches: bool) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::new();
     for root in roots {
         for it in find(root, 0) {
-            let rel = it
-                .path
-                .strip_prefix(root)
-                .map(|r| r.display().to_string())
-                .unwrap_or_else(|_| it.path.display().to_string());
-            let base = root
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            let label = if roots.len() > 1 {
-                format!("{base}/{rel}")
-            } else {
-                rel
-            };
-            out.push(Entry {
-                label,
-                kind: it.kind.to_string(),
-                size: it.size,
-                age: Some(it.age),
-                clear: Clear::Dir(it.path),
-            });
+            let rel = it.path.strip_prefix(root).map(|r| r.display().to_string()).unwrap_or_else(|_| it.path.display().to_string());
+            let base = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let label = if roots.len() > 1 { format!("{base}/{rel}") } else { rel };
+            out.push(Entry { label, kind: it.kind.to_string(), size: it.size, age: Some(it.age), clear: Clear::Dir(it.path) });
         }
     }
     if with_caches {
-        out.extend(caches().into_iter().map(|c| Entry {
-            label: c.name,
-            kind: "cache".into(),
-            size: c.size,
-            age: None,
-            clear: c.clear,
-        }));
+        out.extend(caches().into_iter().map(|c| Entry { label: c.name, kind: "cache".into(), size: c.size, age: None, clear: c.clear }));
     }
     out.sort_by_key(|e| std::cmp::Reverse(e.size));
     out
@@ -531,17 +338,9 @@ pub fn entries(roots: &[PathBuf], with_caches: bool) -> Vec<Entry> {
 /// Deletes `e`; the bytes freed.
 pub fn delete(e: &Entry) -> Result<u64> {
     match &e.clear {
-        Clear::Dir(p) => {
-            fs::remove_dir_all(p).map_err(|err| anyhow::anyhow!("{}: {err}", p.display()))?
-        }
+        Clear::Dir(p) => fs::remove_dir_all(p).map_err(|err| anyhow::anyhow!("{}: {err}", p.display()))?,
         Clear::Cmd(args) => {
-            let ok = Command::new(&args[0])
-                .args(&args[1..])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success());
+            let ok = Command::new(&args[0]).args(&args[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
             if !ok {
                 bail!("{} failed", args.join(" "));
             }
@@ -551,19 +350,12 @@ pub fn delete(e: &Entry) -> Result<u64> {
 }
 
 /// `devcmd clean --auto on|off [path]`
-pub fn set_auto(
-    on: bool,
-    path: Option<PathBuf>,
-    older_than: Option<Duration>,
-    caches: bool,
-) -> Result<()> {
+pub fn set_auto(on: bool, path: Option<PathBuf>, older_than: Option<Duration>, caches: bool) -> Result<()> {
     let mut cfg = Config::load()?;
     cfg.clean.auto = on;
     cfg.clean.caches = on && caches;
     if let Some(p) = path {
-        let p = p
-            .canonicalize()
-            .map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?;
+        let p = p.canonicalize().map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?;
         if p == Path::new("/") {
             bail!("refusing / – pass a folder with projects");
         }
@@ -575,33 +367,22 @@ pub fn set_auto(
         cfg.clean.older_than_days = Some((d.as_secs() / 86400).max(1) as u32);
     }
     if on && cfg.clean.paths.is_empty() && !caches {
-        bail!(
-            "which folder? devcmd clean --auto on ~/code (or only caches: devcmd clean --auto on --caches)"
-        );
+        bail!("which folder? devcmd clean --auto on ~/code (or only caches: devcmd clean --auto on --caches)");
     }
     cfg.save()?;
     let days = cfg.clean.older_than_days.unwrap_or(30);
     if on {
-        println!(
-            "\x1b[32m✓\x1b[0m Automatic cleanup on: every 6 hours, build output of projects untouched for {days} days is deleted in"
-        );
+        println!("\x1b[32m✓\x1b[0m Automatic cleanup on: every 6 hours, build output of projects untouched for {days} days is deleted in");
         for p in &cfg.clean.paths {
             println!("  {}", p.display());
         }
         if cfg.clean.caches {
-            println!(
-                "  and tool caches (Xcode, simulators, npm, Gradle, Cargo, Homebrew, Docker …) are cleared whenever less than {} GB are free",
-                cfg.clean.warn_free_gb.unwrap_or(10)
-            );
+            println!("  and tool caches (Xcode, simulators, npm, Gradle, Cargo, Homebrew, Docker …) are cleared whenever less than {} GB are free", cfg.clean.warn_free_gb.unwrap_or(10));
         } else {
-            println!(
-                "  \x1b[2mTool caches are only cleared automatically with --caches. Off: devcmd clean --auto off\x1b[0m"
-            );
+            println!("  \x1b[2mTool caches are only cleared automatically with --caches. Off: devcmd clean --auto off\x1b[0m");
         }
         if !crate::sync::service::installed() {
-            println!(
-                "  \x1b[33m!\x1b[0m It runs in the background service: devcmd service install"
-            );
+            println!("  \x1b[33m!\x1b[0m It runs in the background service: devcmd service install");
         }
     } else {
         println!("Automatic cleanup off.");
@@ -629,49 +410,25 @@ pub fn auto_loop(log: fn(String)) {
                     }
                 }
                 if freed > 0 {
-                    log(format!(
-                        "cleanup: {} of build output in projects untouched for {days} days deleted",
-                        human_bytes(freed)
-                    ));
-                    crate::notify::send(
-                        "devcmd cleaned up",
-                        &format!("{} of old build output deleted", human_bytes(freed)),
-                    );
+                    log(format!("cleanup: {} of build output in projects untouched for {days} days deleted", human_bytes(freed)));
+                    crate::notify::send("devcmd cleaned up", &format!("{} of old build output deleted", human_bytes(freed)));
                 }
             }
             // Low disk space: tell the user, at most once a day.
             let warn_gb = c.warn_free_gb.unwrap_or(10) as u64;
             let free = crate::sysinfo::stats().disk_free;
-            if warn_gb > 0
-                && free > 0
-                && free < warn_gb * 1_000_000_000
-                && warned_at.is_none_or(|t| t.elapsed() > Duration::from_secs(86400))
-            {
+            if warn_gb > 0 && free > 0 && free < warn_gb * 1_000_000_000 && warned_at.is_none_or(|t| t.elapsed() > Duration::from_secs(86400)) {
                 warned_at = Some(std::time::Instant::now());
                 let hint = match c.paths.first() {
                     Some(p) => {
                         let possible: u64 = find(p, 0).iter().map(|i| i.size).sum();
-                        format!(
-                            "devcmd clean {} could free {}",
-                            p.display(),
-                            human_bytes(possible)
-                        )
+                        format!("devcmd clean {} could free {}", p.display(), human_bytes(possible))
                     }
                     None => "devcmd clean ~/code --caches shows what can go".into(),
                 };
-                let hint = if c.caches {
-                    hint
-                } else {
-                    format!("{hint}; tool caches: devcmd clean --caches")
-                };
-                log(format!(
-                    "only {} disk space left – {hint}",
-                    human_bytes(free)
-                ));
-                crate::notify::send(
-                    &format!("Only {} disk space left", human_bytes(free)),
-                    &hint,
-                );
+                let hint = if c.caches { hint } else { format!("{hint}; tool caches: devcmd clean --caches") };
+                log(format!("only {} disk space left – {hint}", human_bytes(free)));
+                crate::notify::send(&format!("Only {} disk space left", human_bytes(free)), &hint);
             }
             std::thread::sleep(Duration::from_secs(6 * 3600));
         }
@@ -684,9 +441,7 @@ pub fn parse_age(s: &str) -> Result<Duration> {
         Some(i) => s.split_at(i),
         None => (s, "d"),
     };
-    let n: u64 = num
-        .parse()
-        .map_err(|_| anyhow::anyhow!("invalid age {s:?} – e.g. 30 or 30d, 4w, 6m"))?;
+    let n: u64 = num.parse().map_err(|_| anyhow::anyhow!("invalid age {s:?} – e.g. 30 or 30d, 4w, 6m"))?;
     let days = match unit {
         "d" => n,
         "w" => n * 7,
@@ -701,18 +456,12 @@ fn confirm(question: &str) -> bool {
     eprint!("{question} [y/N] ");
     let _ = io::stderr().flush();
     let mut line = String::new();
-    io::stdin().lock().read_line(&mut line).is_ok()
-        && matches!(
-            line.trim().to_lowercase().as_str(),
-            "y" | "yes" | "j" | "ja"
-        )
+    io::stdin().lock().read_line(&mut line).is_ok() && matches!(line.trim().to_lowercase().as_str(), "y" | "yes" | "j" | "ja")
 }
 
 pub fn run(o: Opts) -> Result<()> {
     let root = match &o.path {
-        Some(p) => p
-            .canonicalize()
-            .map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?,
+        Some(p) => p.canonicalize().map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?,
         None => std::env::current_dir()?,
     };
     if root == Path::new("/") {
@@ -720,10 +469,7 @@ pub fn run(o: Opts) -> Result<()> {
     }
 
     // 1. Projects.
-    eprintln!(
-        "\x1b[2mLooking for build output in {} …\x1b[0m",
-        root.display()
-    );
+    eprintln!("\x1b[2mLooking for build output in {} …\x1b[0m", root.display());
     let min_days = o.older_than.map(|d| d.as_secs() / 86400).unwrap_or(0);
     let mut items = find(&root, 0);
     let total_found = items.len();
@@ -732,9 +478,7 @@ pub fn run(o: Opts) -> Result<()> {
 
     if items.is_empty() {
         if total_found > 0 && min_days > 0 {
-            println!(
-                "No build output untouched for {min_days} days ({total_found} newer folder(s) kept)."
-            );
+            println!("No build output untouched for {min_days} days ({total_found} newer folder(s) kept).");
         } else {
             println!("No build output found in {}.", root.display());
         }
@@ -742,38 +486,18 @@ pub fn run(o: Opts) -> Result<()> {
         println!("\x1b[1m      SIZE     AGE  KIND         FOLDER\x1b[0m");
         let shown = 25;
         for it in items.iter().take(shown) {
-            let rel = it
-                .path
-                .strip_prefix(&root)
-                .map(|r| r.display().to_string())
-                .unwrap_or_else(|_| it.path.display().to_string());
+            let rel = it.path.strip_prefix(&root).map(|r| r.display().to_string()).unwrap_or_else(|_| it.path.display().to_string());
             let rel = if rel.is_empty() { ".".into() } else { rel };
-            println!(
-                "{:>10}  {:>5}d  {:<12} {rel}",
-                human_bytes(it.size),
-                it.age,
-                it.kind
-            );
+            println!("{:>10}  {:>5}d  {:<12} {rel}", human_bytes(it.size), it.age, it.kind);
         }
         if items.len() > shown {
             let rest: u64 = items[shown..].iter().map(|i| i.size).sum();
-            println!(
-                "\x1b[2m{:>10}          … {} more folder(s)\x1b[0m",
-                human_bytes(rest),
-                items.len() - shown
-            );
+            println!("\x1b[2m{:>10}          … {} more folder(s)\x1b[0m", human_bytes(rest), items.len() - shown);
         }
         if min_days > 0 && total_found > items.len() {
-            println!(
-                "\x1b[2m  {} folder(s) of projects used in the last {min_days} days are kept\x1b[0m",
-                total_found - items.len()
-            );
+            println!("\x1b[2m  {} folder(s) of projects used in the last {min_days} days are kept\x1b[0m", total_found - items.len());
         }
-        println!(
-            "\x1b[1m{:>10}\x1b[0m  in {} folder(s) – rebuilt or reinstalled when needed",
-            human_bytes(project_bytes),
-            items.len()
-        );
+        println!("\x1b[1m{:>10}\x1b[0m  in {} folder(s) – rebuilt or reinstalled when needed", human_bytes(project_bytes), items.len());
     }
 
     // 2. Tool caches.
@@ -791,37 +515,20 @@ pub fn run(o: Opts) -> Result<()> {
 
     // 3. Workspaces on other devices (sizes are only known there).
     let mut cfg = Config::load()?;
-    let remote_targets: Vec<crate::config::Peer> = if o.remote {
-        cfg.peers
-            .iter()
-            .filter(|p| !p.addr.is_empty() && !p.fp.is_empty())
-            .cloned()
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let remote_targets: Vec<crate::config::Peer> = if o.remote { cfg.peers.iter().filter(|p| !p.addr.is_empty() && !p.fp.is_empty()).cloned().collect() } else { Vec::new() };
     if o.remote {
         println!();
         if remote_targets.is_empty() {
             println!("No paired devices to clean up.");
         } else {
-            println!(
-                "Build workspaces of this device on: {} (and here)",
-                remote_targets
-                    .iter()
-                    .map(|p| p.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            );
+            println!("Build workspaces of this device on: {} (and here)", remote_targets.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "));
         }
     }
 
     let nothing = items.is_empty() && caches.is_empty() && !o.remote;
     if nothing {
         if !o.caches || !o.remote {
-            println!(
-                "\x1b[2mMore: --caches (tool caches), --remote (workspaces on other devices)\x1b[0m"
-            );
+            println!("\x1b[2mMore: --caches (tool caches), --remote (workspaces on other devices)\x1b[0m");
         }
         return Ok(());
     }
@@ -845,11 +552,7 @@ pub fn run(o: Opts) -> Result<()> {
         if o.remote {
             what.push("the workspaces on other devices".into());
         }
-        let size = if project_bytes + cache_bytes > 0 {
-            format!(" ({})", human_bytes(project_bytes + cache_bytes))
-        } else {
-            String::new()
-        };
+        let size = if project_bytes + cache_bytes > 0 { format!(" ({})", human_bytes(project_bytes + cache_bytes)) } else { String::new() };
         if !confirm(&format!("Delete {}{size}?", what.join(", "))) {
             println!("Nothing deleted.");
             return Ok(());
@@ -871,12 +574,7 @@ pub fn run(o: Opts) -> Result<()> {
     for c in &caches {
         let ok = match &c.clear {
             Clear::Dir(p) => fs::remove_dir_all(p).is_ok(),
-            Clear::Cmd(args) => Command::new(&args[0])
-                .args(&args[1..])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success()),
+            Clear::Cmd(args) => Command::new(&args[0]).args(&args[1..]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success()),
         };
         if ok {
             freed += c.size;
@@ -901,24 +599,13 @@ pub fn run(o: Opts) -> Result<()> {
                     (
                         p.name.clone(),
                         s.spawn(move || -> Result<(u64, u64)> {
-                            let (status, body) = server::http(
-                                "POST",
-                                &peers::endpoint(cfg, Some(p)),
-                                "/api/build/clean",
-                                Some("{}"),
-                                Duration::from_secs(120),
-                            )?;
+                            let (status, body) = server::http("POST", &peers::endpoint(cfg, Some(p)), "/api/build/clean", Some("{}"), Duration::from_secs(120))?;
                             match status {
                                 200 => {
                                     let v: serde_json::Value = serde_json::from_str(&body)?;
-                                    Ok((
-                                        v["count"].as_u64().unwrap_or(0),
-                                        v["bytes"].as_u64().unwrap_or(0),
-                                    ))
+                                    Ok((v["count"].as_u64().unwrap_or(0), v["bytes"].as_u64().unwrap_or(0)))
                                 }
-                                404 => {
-                                    bail!("runs an older devcmd – update it (devcmd update --all)")
-                                }
+                                404 => bail!("runs an older devcmd – update it (devcmd update --all)"),
                                 403 => bail!("does not know this device"),
                                 s => bail!("HTTP {s}"),
                             }
@@ -926,14 +613,7 @@ pub fn run(o: Opts) -> Result<()> {
                     )
                 })
                 .collect();
-            hs.into_iter()
-                .map(|(n, h)| {
-                    (
-                        n,
-                        h.join().unwrap_or_else(|_| Err(anyhow::anyhow!("failed"))),
-                    )
-                })
-                .collect()
+            hs.into_iter().map(|(n, h)| (n, h.join().unwrap_or_else(|_| Err(anyhow::anyhow!("failed"))))).collect()
         });
         for (name, r) in results {
             match r {
@@ -941,18 +621,11 @@ pub fn run(o: Opts) -> Result<()> {
                     println!("  {name}: {n} workspace(s), {}", human_bytes(b));
                     freed += b;
                 }
-                Err(e) => println!(
-                    "  \x1b[2m{name}: {}\x1b[0m",
-                    e.to_string().replace("cannot reach", "offline –")
-                ),
+                Err(e) => println!("  \x1b[2m{name}: {}\x1b[0m", e.to_string().replace("cannot reach", "offline –")),
             }
         }
     }
-    let fail = if failed > 0 {
-        format!(" ({failed} could not be deleted)")
-    } else {
-        String::new()
-    };
+    let fail = if failed > 0 { format!(" ({failed} could not be deleted)") } else { String::new() };
     println!("\x1b[32m✓\x1b[0m {} freed{fail}", human_bytes(freed));
     Ok(())
 }
@@ -984,26 +657,9 @@ mod tests {
         let mut items = Vec::new();
         scan(&root, &mut items, 0, None);
         measure(&mut items);
-        let mut found: Vec<String> = items
-            .iter()
-            .map(|i| {
-                format!(
-                    "{} {}",
-                    i.kind,
-                    i.path.strip_prefix(&root).unwrap().display()
-                )
-            })
-            .collect();
+        let mut found: Vec<String> = items.iter().map(|i| format!("{} {}", i.kind, i.path.strip_prefix(&root).unwrap().display())).collect();
         found.sort();
-        assert_eq!(
-            found,
-            [
-                ".NET cs/bin",
-                "Node.js web/node_modules",
-                "Python venv py/.venv",
-                "Rust rs/target"
-            ]
-        );
+        assert_eq!(found, [".NET cs/bin", "Node.js web/node_modules", "Python venv py/.venv", "Rust rs/target"]);
         assert!(items.iter().all(|i| i.size > 0));
         let _ = fs::remove_dir_all(&root);
 

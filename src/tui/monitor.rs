@@ -56,9 +56,7 @@ pub struct MonitorState {
 fn collect() -> Vec<DeviceLoad> {
     let cfg = crate::config::Config::load().unwrap_or_default();
     let all = crate::dashboard::collect();
-    let slugs: Vec<Option<String>> = std::iter::once(None)
-        .chain(cfg.peers.iter().map(|p| Some(p.slug.clone())))
-        .collect();
+    let slugs: Vec<Option<String>> = std::iter::once(None).chain(cfg.peers.iter().map(|p| Some(p.slug.clone()))).collect();
     std::thread::scope(|s| {
         let hs: Vec<_> = all
             .into_iter()
@@ -69,16 +67,9 @@ fn collect() -> Vec<DeviceLoad> {
                     let top = match &slug {
                         None => Ok(crate::top::local(PROCESSES)),
                         Some(_) if offline => Err("offline".to_string()),
-                        Some(sl) => {
-                            crate::top::fetch(Some(sl), PROCESSES).map_err(|e| e.to_string())
-                        }
+                        Some(sl) => crate::top::fetch(Some(sl), PROCESSES).map_err(|e| e.to_string()),
                     };
-                    DeviceLoad {
-                        name: o.name.clone(),
-                        slug,
-                        overview: o,
-                        top,
-                    }
+                    DeviceLoad { name: o.name.clone(), slug, overview: o, top }
                 })
             })
             .collect();
@@ -121,11 +112,7 @@ fn warn_color(kind: &str) -> ratatui::style::Color {
 
 /// CPU of a process as shown: per core, or divided by `cpus` for the share of the device.
 fn process_cpu(p: &Process, cpus: u32, machine: bool) -> f64 {
-    if machine && cpus > 0 {
-        p.cpu / cpus as f64
-    } else {
-        p.cpu
-    }
+    if machine && cpus > 0 { p.cpu / cpus as f64 } else { p.cpu }
 }
 
 fn cpu_header(machine: bool) -> &'static str {
@@ -135,28 +122,16 @@ fn cpu_header(machine: bool) -> &'static str {
 fn process_line(p: &Process, cpu: f64, machine: bool, device: Option<&str>) -> Line<'static> {
     // A full core is a lot either way: per core 100 %, as a device share 100 % / cores.
     let (hot, warm) = if machine { (50.0, 15.0) } else { (100.0, 30.0) };
-    let cpu_color = if cpu >= hot {
-        RED
-    } else if cpu >= warm {
-        PEACH
-    } else {
-        TEXT
-    };
+    let cpu_color = if cpu >= hot { RED } else if cpu >= warm { PEACH } else { TEXT };
     let mut spans = vec![
         Span::styled(format!("{:>6.1}% ", cpu), bold(cpu_color)),
         Span::styled(format!("{:>9} ", human_bytes(p.rss)), Style::new().fg(TEAL)),
         Span::styled(format!("{:>7} ", p.pid), subtle()),
     ];
     if let Some(d) = device {
-        spans.push(Span::styled(
-            format!("{:<12} ", ui::truncate(d, 12)),
-            Style::new().fg(ACCENT),
-        ));
+        spans.push(Span::styled(format!("{:<12} ", ui::truncate(d, 12)), Style::new().fg(ACCENT)));
     }
-    spans.push(Span::styled(
-        format!("{:<10} ", ui::truncate(&p.user, 10)),
-        subtle(),
-    ));
+    spans.push(Span::styled(format!("{:<10} ", ui::truncate(&p.user, 10)), subtle()));
     spans.push(Span::styled(p.command.clone(), theme::text()));
     Line::from(spans)
 }
@@ -188,10 +163,7 @@ impl App {
             }
             dirty = true;
         }
-        if self.tab == Tab::Monitor
-            && self.modal.is_none()
-            && self.monitor.last.is_none_or(|t| t.elapsed() > EVERY)
-        {
+        if self.tab == Tab::Monitor && self.modal.is_none() && self.monitor.last.is_none_or(|t| t.elapsed() > EVERY) {
             self.monitor_load();
         }
         dirty
@@ -221,30 +193,13 @@ impl App {
             lines.push(Line::styled("Asking all devices …", subtle()));
         } else if sel == 0 {
             title = "All devices".to_string();
-            let warnings: Vec<(String, crate::health::Warning)> = self
-                .monitor
-                .devices
-                .iter()
-                .flat_map(|d| {
-                    d.overview
-                        .warnings
-                        .iter()
-                        .map(|w| (d.name.clone(), w.clone()))
-                })
-                .collect();
+            let warnings: Vec<(String, crate::health::Warning)> = self.monitor.devices.iter().flat_map(|d| d.overview.warnings.iter().map(|w| (d.name.clone(), w.clone()))).collect();
             lines.push(Line::styled("Warnings", bold(MAUVE)));
             if warnings.is_empty() {
-                lines.push(Line::styled(
-                    "  none – all devices are fine",
-                    Style::new().fg(GREEN),
-                ));
+                lines.push(Line::styled("  none – all devices are fine", Style::new().fg(GREEN)));
             }
             for (name, w) in warnings {
-                lines.push(Line::from(vec![
-                    Span::styled("  ▲ ", bold(warn_color(&w.kind))),
-                    Span::styled(format!("{name}: "), bold(TEXT)),
-                    Span::styled(w.message.clone(), theme::text()),
-                ]));
+                lines.push(Line::from(vec![Span::styled("  ▲ ", bold(warn_color(&w.kind))), Span::styled(format!("{name}: "), bold(TEXT)), Span::styled(w.message.clone(), theme::text())]));
                 lines.push(Line::styled(format!("      {}", w.hint), subtle()));
             }
             lines.push(Line::raw(""));
@@ -255,34 +210,15 @@ impl App {
                 .devices
                 .iter()
                 .filter_map(|d| d.top.as_ref().ok().map(|t| (d.name.as_str(), t)))
-                .flat_map(|(n, t)| {
-                    t.processes
-                        .iter()
-                        .map(move |p| (n, p, process_cpu(p, t.cpus, machine)))
-                })
+                .flat_map(|(n, t)| t.processes.iter().map(move |p| (n, p, process_cpu(p, t.cpus, machine))))
                 .collect();
             all.sort_by(|a, b| b.2.total_cmp(&a.2));
-            lines.push(Line::styled(
-                format!(
-                    "{:>7} {:>9} {:>7} {:<12} {:<10} command",
-                    cpu_header(machine),
-                    "memory",
-                    "pid",
-                    "device",
-                    "user"
-                ),
-                subtle(),
-            ));
+            lines.push(Line::styled(format!("{:>7} {:>9} {:>7} {:<12} {:<10} command", cpu_header(machine), "memory", "pid", "device", "user"), subtle()));
             for (name, p, cpu) in all.into_iter().take(30) {
                 lines.push(process_line(p, cpu, machine, Some(name)));
             }
             lines.push(Line::styled(cpu_note(machine), subtle()));
-            let failed: Vec<String> = self
-                .monitor
-                .devices
-                .iter()
-                .filter_map(|d| d.top.as_ref().err().map(|e| format!("{}: {e}", d.name)))
-                .collect();
+            let failed: Vec<String> = self.monitor.devices.iter().filter_map(|d| d.top.as_ref().err().map(|e| format!("{}: {e}", d.name))).collect();
             if !failed.is_empty() {
                 lines.push(Line::raw(""));
                 for f in failed {
@@ -290,150 +226,62 @@ impl App {
                 }
             }
         } else if let Some(d) = self.monitor.devices.get(sel - 1) {
-            title = format!(
-                "{} · {}",
-                d.name,
-                if d.slug.is_none() {
-                    "this device"
-                } else {
-                    d.overview.platform.as_str()
-                }
-            );
+            title = format!("{} · {}", d.name, if d.slug.is_none() { "this device" } else { d.overview.platform.as_str() });
             device_lines(d, self.monitor.machine, &mut lines);
         } else {
             title = "Monitor".to_string();
         }
-        let scroll = if self.detail.key == format!("monitor:{sel}") {
-            self.detail.scroll
-        } else {
-            0
-        };
-        self.detail = Detail {
-            key: format!("monitor:{sel}"),
-            title,
-            lines,
-            scroll,
-            height: self.detail.height,
-            ..Default::default()
-        };
+        let scroll = if self.detail.key == format!("monitor:{sel}") { self.detail.scroll } else { 0 };
+        self.detail = Detail { key: format!("monitor:{sel}"), title, lines, scroll, height: self.detail.height, ..Default::default() };
         self.detail.scroll_by(0);
     }
 }
 
 fn cpu_note(machine: bool) -> String {
-    if machine {
-        "  CPU all: share of the whole device, like a task manager – % switches to per core".into()
-    } else {
-        "  CPU per core like top: 100 % = one full core – % switches to the share of the whole device".into()
-    }
+    if machine { "  CPU all: share of the whole device, like a task manager – % switches to per core".into() } else { "  CPU per core like top: 100 % = one full core – % switches to the share of the whole device".into() }
 }
 
 fn device_lines(d: &DeviceLoad, machine: bool, lines: &mut Vec<Line<'static>>) {
     let o = &d.overview;
     if let Some(e) = &o.error {
-        lines.push(Line::styled(
-            e.clone(),
-            bold(if d.online() { PEACH } else { SUBTLE }),
-        ));
+        lines.push(Line::styled(e.clone(), bold(if d.online() { PEACH } else { SUBTLE })));
         lines.push(Line::raw(""));
     }
     if let Some(st) = &o.stats {
         let cpu = st.cpu_share();
-        let mem = if st.mem_total > 0 {
-            1.0 - st.mem_available as f64 / st.mem_total as f64
-        } else {
-            0.0
-        };
-        let disk = if st.disk_total > 0 {
-            1.0 - st.disk_free as f64 / st.disk_total as f64
-        } else {
-            0.0
-        };
+        let mem = if st.mem_total > 0 { 1.0 - st.mem_available as f64 / st.mem_total as f64 } else { 0.0 };
+        let disk = if st.disk_total > 0 { 1.0 - st.disk_free as f64 / st.disk_total as f64 } else { 0.0 };
         let row = |label: &str, v: f64, extra: String| {
             Line::from(vec![
                 Span::styled(format!("{label:<8}"), subtle()),
                 Span::styled(format!("{:>4.0} % ", v * 100.0), bold(share_color(v))),
-                Span::styled(
-                    format!(
-                        "{}{} ",
-                        "█".repeat((v * 20.0).round() as usize),
-                        "░".repeat(20 - (v * 20.0).round().min(20.0) as usize)
-                    ),
-                    Style::new().fg(share_color(v)),
-                ),
+                Span::styled(format!("{}{} ", "█".repeat((v * 20.0).round() as usize), "░".repeat(20 - (v * 20.0).round().min(20.0) as usize)), Style::new().fg(share_color(v))),
                 Span::styled(extra, subtle()),
             ])
         };
-        lines.push(row(
-            "CPU",
-            cpu,
-            format!(
-                "last second · {}{}",
-                crate::sysinfo::load_text(st.load, st.cpus),
-                if st.throttled { " · throttled" } else { "" }
-            ),
-        ));
-        lines.push(row(
-            "Memory",
-            mem,
-            format!(
-                "{} of {} free",
-                human_bytes(st.mem_available),
-                human_bytes(st.mem_total)
-            ),
-        ));
-        lines.push(row(
-            "Disk",
-            disk,
-            format!(
-                "{} of {} free",
-                human_bytes(st.disk_free),
-                human_bytes(st.disk_total)
-            ),
-        ));
+        lines.push(row("CPU", cpu, format!("last second · {}{}", crate::sysinfo::load_text(st.load, st.cpus), if st.throttled { " · throttled" } else { "" })));
+        lines.push(row("Memory", mem, format!("{} of {} free", human_bytes(st.mem_available), human_bytes(st.mem_total))));
+        lines.push(row("Disk", disk, format!("{} of {} free", human_bytes(st.disk_free), human_bytes(st.disk_total))));
         let mut more = vec![format!("up {}h", st.uptime / 3600)];
         if let Some(b) = st.battery {
-            more.push(format!(
-                "battery {b} %{}",
-                if st.on_battery { " (on battery)" } else { "" }
-            ));
+            more.push(format!("battery {b} %{}", if st.on_battery { " (on battery)" } else { "" }));
         }
         if st.jobs > 0 {
-            more.push(format!(
-                "{} remote job{}",
-                st.jobs,
-                if st.jobs == 1 { "" } else { "s" }
-            ));
+            more.push(format!("{} remote job{}", st.jobs, if st.jobs == 1 { "" } else { "s" }));
         }
-        lines.push(Line::styled(
-            format!("{:<8}{}", "", more.join(" · ")),
-            subtle(),
-        ));
+        lines.push(Line::styled(format!("{:<8}{}", "", more.join(" · ")), subtle()));
     }
     lines.push(Line::raw(""));
     lines.push(Line::styled("Last hour", bold(MAUVE)));
     if o.history.is_empty() {
-        lines.push(Line::styled(
-            "  no history – the background service samples once a minute",
-            subtle(),
-        ));
+        lines.push(Line::styled("  no history – the background service samples once a minute", subtle()));
     } else {
         let cpu: Vec<f64> = o.history.iter().map(|s| s.cpu as f64).collect();
         let mem: Vec<f64> = o.history.iter().map(|s| s.mem as f64).collect();
         let avg = cpu.iter().sum::<f64>() / cpu.len() as f64;
         let max = cpu.iter().copied().fold(0.0, f64::max);
-        lines.push(Line::from(vec![
-            Span::styled(format!("{:<8}", "CPU"), subtle()),
-            Span::styled(spark(&cpu, 60), Style::new().fg(ACCENT)),
-            Span::styled(
-                format!("  avg {:.0} % · max {:.0} %", avg * 100.0, max * 100.0),
-                subtle(),
-            ),
-        ]));
-        lines.push(Line::from(vec![
-            Span::styled(format!("{:<8}", "Memory"), subtle()),
-            Span::styled(spark(&mem, 60), Style::new().fg(TEAL)),
-        ]));
+        lines.push(Line::from(vec![Span::styled(format!("{:<8}", "CPU"), subtle()), Span::styled(spark(&cpu, 60), Style::new().fg(ACCENT)), Span::styled(format!("  avg {:.0} % · max {:.0} %", avg * 100.0, max * 100.0), subtle())]));
+        lines.push(Line::from(vec![Span::styled(format!("{:<8}", "Memory"), subtle()), Span::styled(spark(&mem, 60), Style::new().fg(TEAL))]));
     }
     lines.push(Line::raw(""));
     lines.push(Line::styled("Warnings", bold(MAUVE)));
@@ -441,31 +289,15 @@ fn device_lines(d: &DeviceLoad, machine: bool, lines: &mut Vec<Line<'static>>) {
         lines.push(Line::styled("  none", Style::new().fg(GREEN)));
     }
     for w in &o.warnings {
-        lines.push(Line::from(vec![
-            Span::styled("  ▲ ", bold(warn_color(&w.kind))),
-            Span::styled(w.message.clone(), theme::text()),
-        ]));
+        lines.push(Line::from(vec![Span::styled("  ▲ ", bold(warn_color(&w.kind))), Span::styled(w.message.clone(), theme::text())]));
         lines.push(Line::styled(format!("      {}", w.hint), subtle()));
     }
     lines.push(Line::raw(""));
     lines.push(Line::styled("Top processes", bold(MAUVE)));
     match &d.top {
         Ok(t) => {
-            lines.push(Line::styled(
-                format!(
-                    "{:>7} {:>9} {:>7} {:<10} command",
-                    cpu_header(machine),
-                    "memory",
-                    "pid",
-                    "user"
-                ),
-                subtle(),
-            ));
-            let mut list: Vec<(&Process, f64)> = t
-                .processes
-                .iter()
-                .map(|p| (p, process_cpu(p, t.cpus, machine)))
-                .collect();
+            lines.push(Line::styled(format!("{:>7} {:>9} {:>7} {:<10} command", cpu_header(machine), "memory", "pid", "user"), subtle()));
+            let mut list: Vec<(&Process, f64)> = t.processes.iter().map(|p| (p, process_cpu(p, t.cpus, machine))).collect();
             list.sort_by(|a, b| b.1.total_cmp(&a.1));
             for (p, cpu) in list {
                 lines.push(process_line(p, cpu, machine, None));
@@ -482,67 +314,32 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
     let mut items = Vec::new();
     if app.monitor.loaded {
         let n = app.monitor.devices.iter().filter(|d| d.online()).count();
-        let warn: usize = app
-            .monitor
-            .devices
-            .iter()
-            .map(|d| d.overview.warnings.len())
-            .sum();
+        let warn: usize = app.monitor.devices.iter().map(|d| d.overview.warnings.len()).sum();
         items.push(ListItem::new(Line::from(vec![
             Span::styled("◆ ", bold(ACCENT)),
             Span::styled(format!("{:<16}", "All devices"), bold(TEXT)),
             Span::styled(format!("{n} online"), subtle()),
-            if warn > 0 {
-                theme::State::Warn.label(&warn.to_string())
-            } else {
-                Span::raw("")
-            },
+            if warn > 0 { theme::State::Warn.label(&warn.to_string()) } else { Span::raw("") },
         ])));
         for d in &app.monitor.devices {
-            let mut spans = vec![
-                (if d.online() {
-                    theme::State::Running
-                } else {
-                    theme::State::Off
-                })
-                .span(),
-                Span::styled(theme::fit(&d.name, 16), theme::text()),
-            ];
+            let mut spans = vec![(if d.online() { theme::State::Running } else { theme::State::Off }).span(), Span::styled(theme::fit(&d.name, 16), theme::text())];
             if let Some(st) = &d.overview.stats {
                 let v = st.cpu_share();
-                spans.push(Span::styled(
-                    format!("{:>4.0} % ", v * 100.0),
-                    bold(share_color(v)),
-                ));
+                spans.push(Span::styled(format!("{:>4.0} % ", v * 100.0), bold(share_color(v))));
                 let cpu: Vec<f64> = d.overview.history.iter().map(|s| s.cpu as f64).collect();
-                spans.push(Span::styled(
-                    format!("{:<20}", spark(&cpu, 20)),
-                    Style::new().fg(ACCENT),
-                ));
+                spans.push(Span::styled(format!("{:<20}", spark(&cpu, 20)), Style::new().fg(ACCENT)));
             } else if !d.online() {
                 spans.push(Span::styled("offline", subtle()));
             }
             if !d.overview.warnings.is_empty() {
-                spans.push(Span::styled(
-                    format!(" ▲ {}", d.overview.warnings.len()),
-                    bold(PEACH),
-                ));
+                spans.push(Span::styled(format!(" ▲ {}", d.overview.warnings.len()), bold(PEACH)));
             }
             items.push(ListItem::new(Line::from(spans)));
         }
     }
     let extra = app.monitor.rx.as_ref().map(|_| "updating …".to_string());
     let block = ui::pane_block(ui::title_line("Devices", extra, focused), focused);
-    ui::render_list(
-        f,
-        app,
-        ListId::Monitor,
-        list_area,
-        block,
-        items,
-        focused,
-        "Asking all devices …",
-    );
+    ui::render_list(f, app, ListId::Monitor, list_area, block, items, focused, "Asking all devices …");
     ui::draw_detail(f, app, detail_area);
 }
 
@@ -582,19 +379,7 @@ impl App {
 
     pub(super) fn extra_hints(&self) -> Vec<Hint> {
         match self.tab {
-            Tab::Monitor => vec![
-                hint("⏎", "details", KeyCode::Enter),
-                hint("r", "refresh", KeyCode::Char('r')),
-                hint(
-                    "%",
-                    if self.monitor.machine {
-                        "CPU per core"
-                    } else {
-                        "CPU of device"
-                    },
-                    KeyCode::Char('%'),
-                ),
-            ],
+            Tab::Monitor => vec![hint("⏎", "details", KeyCode::Enter), hint("r", "refresh", KeyCode::Char('r')), hint("%", if self.monitor.machine { "CPU per core" } else { "CPU of device" }, KeyCode::Char('%'))],
             Tab::Security => self.security_hints(),
             Tab::Repos => self.repos_hints(),
             _ => Vec::new(),

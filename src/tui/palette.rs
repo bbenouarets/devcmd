@@ -76,10 +76,7 @@ pub fn actions(app: &mut App) -> Vec<PaletteAction> {
         other => format!("{other:?}").to_lowercase(),
     };
     for t in super::tools::all() {
-        let key = app
-            .tool_keys(t.id)
-            .map(|k| format!(" · {k}"))
-            .unwrap_or_default();
+        let key = app.tool_keys(t.id).map(|k| format!(" · {k}")).unwrap_or_default();
         out.push(PaletteAction::new(
             format!("Go to {}", t.title),
             format!("tool{key}"),
@@ -88,17 +85,9 @@ pub fn actions(app: &mut App) -> Vec<PaletteAction> {
     }
     let current = app.tab.tool().id;
     if app.toolbar.contains(&current) {
-        out.push(PaletteAction::new(
-            format!("Toolbar: unpin {}", app.tab.title()),
-            "[tui] toolbar",
-            Run::Pin(current, false),
-        ));
+        out.push(PaletteAction::new(format!("Toolbar: unpin {}", app.tab.title()), "[tui] toolbar", Run::Pin(current, false)));
     } else {
-        out.push(PaletteAction::new(
-            format!("Toolbar: pin {}", app.tab.title()),
-            "[tui] toolbar",
-            Run::Pin(current, true),
-        ));
+        out.push(PaletteAction::new(format!("Toolbar: pin {}", app.tab.title()), "[tui] toolbar", Run::Pin(current, true)));
     }
     if has_repo {
         out.push(PaletteAction::new(
@@ -125,23 +114,11 @@ pub fn actions(app: &mut App) -> Vec<PaletteAction> {
     out.push(PaletteAction::new("Notifications", "N", Run::Notifications));
     // init.lua: user commands first, then the keymap views.
     for (name, desc) in app.user_commands() {
-        out.push(PaletteAction::new(
-            name.clone(),
-            format!("{desc} · user command"),
-            Run::Action(name),
-        ));
+        out.push(PaletteAction::new(name.clone(), format!("{desc} · user command"), Run::Action(name)));
     }
-    out.push(PaletteAction::new(
-        "Keymaps: every mapping",
-        "keymaps · <leader>?",
-        Run::Action("keymaps".into()),
-    ));
+    out.push(PaletteAction::new("Keymaps: every mapping", "keymaps · <leader>?", Run::Action("keymaps".into())));
     if app.lua_dir.is_some() {
-        out.push(PaletteAction::new(
-            "Reload init.lua",
-            "reload",
-            Run::Action("reload".into()),
-        ));
+        out.push(PaletteAction::new("Reload init.lua", "reload", Run::Action("reload".into())));
     }
     out.push(PaletteAction::new(
         "Help: keys of this tab",
@@ -153,11 +130,7 @@ pub fn actions(app: &mut App) -> Vec<PaletteAction> {
         "q",
         Run::Key(None, KeyCode::Char('q'), KeyModifiers::NONE),
     ));
-    out.push(PaletteAction::new(
-        "Theme: pick with preview …",
-        "Themes tool",
-        Run::Tool("themes"),
-    ));
+    out.push(PaletteAction::new("Theme: pick with preview …", "Themes tool", Run::Tool("themes")));
     let active = theme::current();
     for name in theme::THEMES {
         if name != active {

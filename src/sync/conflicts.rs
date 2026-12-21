@@ -44,16 +44,7 @@ fn conflicts_dir(vault: &Path) -> PathBuf {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn record(
-    vault: &Path,
-    path: &str,
-    reason: &str,
-    base: Option<&[u8]>,
-    current: &[u8],
-    other: &[u8],
-    device: &str,
-    other_device: &str,
-) -> Result<Conflict> {
+pub fn record(vault: &Path, path: &str, reason: &str, base: Option<&[u8]>, current: &[u8], other: &[u8], device: &str, other_device: &str) -> Result<Conflict> {
     let id = crate::util::random_token()[..6].to_string();
     let dir = conflicts_dir(vault).join(&id);
     fs::create_dir_all(&dir)?;
@@ -73,10 +64,7 @@ pub fn record(
         fs::write(dir.join("base"), b)?;
     }
     fs::write(dir.join("meta.json"), serde_json::to_string_pretty(&c)?)?;
-    fs::write(
-        conflicts_dir(vault).parent().unwrap().join("README.md"),
-        README,
-    )?;
+    fs::write(conflicts_dir(vault).parent().unwrap().join("README.md"), README)?;
     Ok(c)
 }
 
@@ -84,15 +72,10 @@ const README: &str = "# devcmd sync\n\nThis hidden folder holds sync conflicts t
 
 pub fn list(vault: &Path) -> Vec<Conflict> {
     let mut out = Vec::new();
-    let Ok(entries) = fs::read_dir(conflicts_dir(vault)) else {
-        return out;
-    };
+    let Ok(entries) = fs::read_dir(conflicts_dir(vault)) else { return out };
     for e in entries.flatten() {
         let meta = e.path().join("meta.json");
-        if let Some(mut c) = fs::read_to_string(&meta)
-            .ok()
-            .and_then(|s| serde_json::from_str::<Conflict>(&s).ok())
-        {
+        if let Some(mut c) = fs::read_to_string(&meta).ok().and_then(|s| serde_json::from_str::<Conflict>(&s).ok()) {
             c.record_dir = e.path();
             out.push(c);
         }
@@ -103,27 +86,16 @@ pub fn list(vault: &Path) -> Vec<Conflict> {
 
 /// Open conflicts of all vaults, the dotfiles store included.
 pub fn list_all(cfg: &Config) -> Vec<(VaultConfig, Conflict)> {
-    cfg.vaults
-        .iter()
-        .cloned()
-        .chain(crate::dotfiles::vault(cfg))
-        .flat_map(|v| list(&v.path).into_iter().map(move |c| (v.clone(), c)))
-        .collect()
+    cfg.vaults.iter().cloned().chain(crate::dotfiles::vault(cfg)).flat_map(|v| list(&v.path).into_iter().map(move |c| (v.clone(), c))).collect()
 }
 
 /// `list_all`, only the vault named `only` (if given).
 fn list_in(cfg: &Config, only: Option<&str>) -> Vec<(VaultConfig, Conflict)> {
-    list_all(cfg)
-        .into_iter()
-        .filter(|(v, _)| only.is_none_or(|o| v.name == o))
-        .collect()
+    list_all(cfg).into_iter().filter(|(v, _)| only.is_none_or(|o| v.name == o)).collect()
 }
 
 fn find(cfg: &Config, only: Option<&str>, id: &str) -> Result<(VaultConfig, Conflict)> {
-    let matches: Vec<_> = list_in(cfg, only)
-        .into_iter()
-        .filter(|(_, c)| c.id.starts_with(id))
-        .collect();
+    let matches: Vec<_> = list_in(cfg, only).into_iter().filter(|(_, c)| c.id.starts_with(id)).collect();
     match matches.len() {
         0 => bail!("no conflict with id '{id}' – see `devcmd vault conflicts`"),
         1 => Ok(matches.into_iter().next().unwrap()),
@@ -143,20 +115,11 @@ fn copy_name(path: &str, device: &str, created: u64) -> String {
         _ => (file, String::new()),
     };
     let (date, _) = crate::util::local_datetime(created);
-    format!(
-        "{dir}{stem} (conflict {} {date}){ext}",
-        crate::util::slug(device)
-    )
+    format!("{dir}{stem} (conflict {} {date}){ext}", crate::util::slug(device))
 }
 
 /// Applies a decision, commits it and pushes it (if the server is reachable).
-pub fn apply(
-    vault: &VaultConfig,
-    c: &Conflict,
-    choice: Choice,
-    merged: Option<Vec<u8>>,
-    device: &str,
-) -> Result<String> {
+pub fn apply(vault: &VaultConfig, c: &Conflict, choice: Choice, merged: Option<Vec<u8>>, device: &str) -> Result<String> {
     let lock = super::Lock::acquire(&vault.path, Duration::from_secs(30))?;
     let target = vault.path.join(&c.path);
     let other = fs::read(c.record_dir.join("other")).context("conflict record is incomplete")?;
@@ -183,24 +146,14 @@ pub fn apply(
     };
     fs::remove_dir_all(&c.record_dir)?;
     let rest = conflicts_dir(&vault.path);
-    if fs::read_dir(&rest)
-        .map(|mut d| d.next().is_none())
-        .unwrap_or(false)
-    {
+    if fs::read_dir(&rest).map(|mut d| d.next().is_none()).unwrap_or(false) {
         let _ = fs::remove_dir_all(vault.path.join(STORE));
     }
-    commit_all(
-        &vault.path,
-        device,
-        Some(&format!("sync: resolved conflict in {} ({msg})", c.path)),
-    )?;
+    commit_all(&vault.path, device, Some(&format!("sync: resolved conflict in {} ({msg})", c.path)))?;
     drop(lock);
     match sync_once(vault, device, Duration::from_secs(30)) {
         Ok(_) => Ok(msg),
-        Err(e) => Ok(format!(
-            "{msg} – not yet sent: {}",
-            super::first_line(&e.to_string())
-        )),
+        Err(e) => Ok(format!("{msg} – not yet sent: {}", super::first_line(&e.to_string()))),
     }
 }
 
@@ -232,57 +185,30 @@ pub fn cli_list_in(only: Option<&str>) -> Result<()> {
     }
     println!("{BOLD}{} open conflict(s){RESET}\n", all.len());
     for (v, c) in &all {
-        println!(
-            "  {YELLOW}{}{RESET}  {BOLD}{}{RESET}  {DIM}in {}{RESET}",
-            c.id, c.path, v.name
-        );
-        println!(
-            "          {DIM}{} · {} vs. {} · {}{RESET}",
-            when(c.created),
-            c.current_device,
-            c.other_device,
-            c.reason
-        );
+        println!("  {YELLOW}{}{RESET}  {BOLD}{}{RESET}  {DIM}in {}{RESET}", c.id, c.path, v.name);
+        println!("          {DIM}{} · {} vs. {} · {}{RESET}", when(c.created), c.current_device, c.other_device, c.reason);
     }
-    let cmd = if only == Some(crate::dotfiles::NAME) {
-        "dotfiles"
-    } else {
-        "vault"
-    };
-    println!(
-        "\n{DIM}Compare: devcmd {cmd} diff <id>   Resolve: devcmd {cmd} resolve [<id>] [--current|--other|--both]{RESET}"
-    );
+    let cmd = if only == Some(crate::dotfiles::NAME) { "dotfiles" } else { "vault" };
+    println!("\n{DIM}Compare: devcmd {cmd} diff <id>   Resolve: devcmd {cmd} resolve [<id>] [--current|--other|--both]{RESET}");
     Ok(())
 }
 
 fn is_text(p: &Path) -> bool {
-    fs::read(p)
-        .map(|b| !b.contains(&0) && std::str::from_utf8(&b).is_ok())
-        .unwrap_or(false)
+    fs::read(p).map(|b| !b.contains(&0) && std::str::from_utf8(&b).is_ok()).unwrap_or(false)
 }
 
 /// The version currently in the vault (falls back to the recorded snapshot).
 fn current_file(vault: &VaultConfig, c: &Conflict) -> PathBuf {
     let live = vault.path.join(&c.path);
-    if live.exists() {
-        live
-    } else {
-        c.record_dir.join("current")
-    }
+    if live.exists() { live } else { c.record_dir.join("current") }
 }
 
 pub fn print_diff(vault: &VaultConfig, c: &Conflict, words: bool) -> Result<()> {
     let cur = current_file(vault, c);
     let oth = c.record_dir.join("other");
-    println!(
-        "{BOLD}{}{RESET}  {DIM}[{}] in {}{RESET}",
-        c.path, c.id, vault.name
-    );
+    println!("{BOLD}{}{RESET}  {DIM}[{}] in {}{RESET}", c.path, c.id, vault.name);
     println!("{DIM}{} · {}{RESET}", when(c.created), c.reason);
-    println!(
-        "  {CYAN}─ current{RESET}  {}  {DIM}(in the vault now){RESET}",
-        c.current_device
-    );
+    println!("  {CYAN}─ current{RESET}  {}  {DIM}(in the vault now){RESET}", c.current_device);
     println!("  {GREEN}+ other  {RESET}  {}", c.other_device);
     if fs::read(c.record_dir.join("current")).ok() != fs::read(&cur).ok() {
         println!("  {YELLOW}note: the file was edited after the conflict was recorded{RESET}");
@@ -290,11 +216,7 @@ pub fn print_diff(vault: &VaultConfig, c: &Conflict, words: bool) -> Result<()> 
     println!();
     if !is_text(&cur) || !is_text(&oth) {
         let size = |p: &Path| fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-        println!(
-            "  binary file – current {} bytes, other {} bytes",
-            size(&cur),
-            size(&oth)
-        );
+        println!("  binary file – current {} bytes, other {} bytes", size(&cur), size(&oth));
         return Ok(());
     }
     let mut cmd = Command::new("git");
@@ -302,12 +224,7 @@ pub fn print_diff(vault: &VaultConfig, c: &Conflict, words: bool) -> Result<()> 
     if words {
         cmd.arg("--word-diff=color");
     }
-    let out = cmd
-        .arg("--")
-        .arg(&cur)
-        .arg(&oth)
-        .stderr(Stdio::null())
-        .output()?;
+    let out = cmd.arg("--").arg(&cur).arg(&oth).stderr(Stdio::null()).output()?;
     let text = String::from_utf8_lossy(&out.stdout);
     // Skip git's file header, the hunks are what matters.
     let body: Vec<&str> = text.lines().skip_while(|l| !l.contains("@@")).collect();
@@ -357,24 +274,14 @@ pub fn cli_resolve_in(only: Option<&str>, id: Option<&str>, choice: Option<Choic
     let mut i = 0;
     while i < todo.len() {
         let (v, c) = &todo[i];
-        println!(
-            "{DIM}──────────────────────────────── conflict {}/{total}{RESET}",
-            i + 1
-        );
+        println!("{DIM}──────────────────────────────── conflict {}/{total}{RESET}", i + 1);
         print_diff(v, c, words)?;
         let text = is_text(&current_file(v, c)) && is_text(&c.record_dir.join("other"));
         print!(
             "{BOLD}[c]{RESET} keep current ({})  {BOLD}[o]{RESET} take other ({})  {BOLD}[b]{RESET} keep both  {}{BOLD}[s]{RESET} skip  {BOLD}[q]{RESET} quit\n> ",
             c.current_device,
             c.other_device,
-            if text {
-                format!(
-                    "{BOLD}[e]{RESET} merge in editor  {BOLD}[w]{RESET} {} diff  ",
-                    if words { "line" } else { "word" }
-                )
-            } else {
-                String::new()
-            }
+            if text { format!("{BOLD}[e]{RESET} merge in editor  {BOLD}[w]{RESET} {} diff  ", if words { "line" } else { "word" }) } else { String::new() }
         );
         std::io::stdout().flush()?;
         let mut answer = String::new();
@@ -430,47 +337,22 @@ pub fn edit_merge(v: &VaultConfig, c: &Conflict) -> Result<Option<Vec<u8>>> {
         fs::write(&base_tmp, "")?;
     }
     let _ = Command::new("git")
-        .args([
-            "merge-file",
-            "-L",
-            &format!("current ({})", c.current_device),
-            "-L",
-            "base",
-            "-L",
-            &format!("other ({})", c.other_device),
-        ])
+        .args(["merge-file", "-L", &format!("current ({})", c.current_device), "-L", "base", "-L", &format!("other ({})", c.other_device)])
         .arg(&work)
         .arg(&base_tmp)
         .arg(c.record_dir.join("other"))
         .status()?;
-    let editor = std::env::var("VISUAL")
-        .or_else(|_| std::env::var("EDITOR"))
-        .unwrap_or_else(|_| {
-            if cfg!(windows) {
-                "notepad".into()
-            } else {
-                "nano".into()
-            }
-        });
+    let editor = std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| if cfg!(windows) { "notepad".into() } else { "nano".into() });
     let mut parts = editor.split_whitespace();
-    let bin = parts
-        .next()
-        .ok_or_else(|| anyhow!("no editor configured"))?;
-    let status = Command::new(bin)
-        .args(parts)
-        .arg(&work)
-        .status()
-        .with_context(|| format!("starting {bin}"))?;
+    let bin = parts.next().ok_or_else(|| anyhow!("no editor configured"))?;
+    let status = Command::new(bin).args(parts).arg(&work).status().with_context(|| format!("starting {bin}"))?;
     let bytes = fs::read(&work)?;
     let _ = fs::remove_dir_all(&dir);
     if !status.success() {
         return Ok(None);
     }
     let text = String::from_utf8_lossy(&bytes);
-    if text
-        .lines()
-        .any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> "))
-    {
+    if text.lines().any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ")) {
         print!("{YELLOW}The file still contains conflict markers. Use it anyway? [y/N]{RESET} ");
         std::io::stdout().flush()?;
         let mut a = String::new();
@@ -488,10 +370,7 @@ mod tests {
 
     #[test]
     fn copy_names() {
-        assert!(
-            copy_name("daily/2026-12-16.md", "Laptop X", 0)
-                .starts_with("daily/2026-12-16 (conflict Laptop-X ")
-        );
+        assert!(copy_name("daily/2026-12-16.md", "Laptop X", 0).starts_with("daily/2026-12-16 (conflict Laptop-X "));
         assert!(copy_name("img.png", "pc", 0).ends_with(").png"));
         assert!(copy_name(".hidden", "pc", 0).starts_with(".hidden (conflict"));
     }

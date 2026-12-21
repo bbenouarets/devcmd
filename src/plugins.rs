@@ -25,10 +25,7 @@ const PARALLEL: usize = 8;
 
 /// Where plugins are installed: `<data dir>/devcmd/plugins`.
 pub fn root() -> PathBuf {
-    dirs::data_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("devcmd")
-        .join("plugins")
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("devcmd").join("plugins")
 }
 
 /// A key that loads a lazy plugin (`keys = { "<leader>x", { "X", mode = "status" } }`).
@@ -62,14 +59,7 @@ impl Lazy {
             parts.push(format!("event {}", self.events.join(", ")));
         }
         if !self.keys.is_empty() {
-            parts.push(format!(
-                "keys {}",
-                self.keys
-                    .iter()
-                    .map(|k| k.lhs.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
+            parts.push(format!("keys {}", self.keys.iter().map(|k| k.lhs.as_str()).collect::<Vec<_>>().join(", ")));
         }
         if !self.cmds.is_empty() {
             parts.push(format!("cmd {}", self.cmds.join(", ")));
@@ -110,17 +100,9 @@ pub fn resolve_url(src: &str) -> Result<String> {
     if s.contains("://") || (s.starts_with("git@") && s.contains(':')) {
         return Ok(s.to_string());
     }
-    let ok = |p: &str| {
-        !p.is_empty()
-            && !p.starts_with('.')
-            && p.chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-    };
+    let ok = |p: &str| !p.is_empty() && !p.starts_with('.') && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
     match s.split_once('/') {
-        Some((user, repo)) if ok(user) && ok(repo) => Ok(format!(
-            "https://github.com/{user}/{}.git",
-            repo.trim_end_matches(".git")
-        )),
+        Some((user, repo)) if ok(user) && ok(repo) => Ok(format!("https://github.com/{user}/{}.git", repo.trim_end_matches(".git"))),
         _ => bail!("invalid plugin source {src:?}: use user/repo or a git URL"),
     }
 }
@@ -133,54 +115,31 @@ pub fn name_of(src: &str) -> String {
 }
 
 fn valid_name(n: &str) -> bool {
-    !n.is_empty()
-        && !n.starts_with('.')
-        && n.chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    !n.is_empty() && !n.starts_with('.') && n.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
 }
 
 /// A ref name that cannot be taken for a git option.
 fn valid_ref(r: &str) -> bool {
-    !r.is_empty()
-        && !r.starts_with('-')
-        && !r.chars().any(|c| c.is_whitespace() || c.is_control())
-        && !r.contains("..")
+    !r.is_empty() && !r.starts_with('-') && !r.chars().any(|c| c.is_whitespace() || c.is_control()) && !r.contains("..")
 }
 
 impl Spec {
     /// A spec from its source and optional `dev` directory and `name`.
     pub fn new(src: &str, dev: Option<&str>, name: Option<&str>) -> Result<Spec> {
-        let dev = dev
-            .filter(|d| !d.is_empty())
-            .map(|d| PathBuf::from(crate::util::expand_tilde(d)));
-        let url = if src.is_empty() {
-            String::new()
-        } else {
-            resolve_url(src)?
-        };
+        let dev = dev.filter(|d| !d.is_empty()).map(|d| PathBuf::from(crate::util::expand_tilde(d)));
+        let url = if src.is_empty() { String::new() } else { resolve_url(src)? };
         if url.is_empty() && dev.is_none() {
             bail!("plugin spec without a source: \"user/repo\", a URL or dev = \"~/dir\"");
         }
         let name = match name {
             Some(n) => n.to_string(),
             None if !src.is_empty() => name_of(src),
-            None => dev
-                .as_ref()
-                .and_then(|d| d.file_name())
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default(),
+            None => dev.as_ref().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
         };
         if !valid_name(&name) {
             bail!("invalid plugin name {name:?} (letters, digits, - _ .)");
         }
-        Ok(Spec {
-            name,
-            src: src.to_string(),
-            url,
-            dev,
-            enabled: true,
-            ..Default::default()
-        })
+        Ok(Spec { name, src: src.to_string(), url, dev, enabled: true, ..Default::default() })
     }
 
     /// Checks branch, tag and commit (they end up as git arguments).
@@ -195,10 +154,7 @@ impl Spec {
         if let Some(c) = &self.commit
             && (c.len() < 4 || !c.chars().all(|c| c.is_ascii_hexdigit()))
         {
-            bail!(
-                "{}: commit must be a hexadecimal hash, not {c:?}",
-                self.name
-            );
+            bail!("{}: commit must be a hexadecimal hash, not {c:?}", self.name);
         }
         Ok(())
     }
@@ -268,10 +224,7 @@ pub type Lock = BTreeMap<String, LockEntry>;
 
 /// The lockfile; missing or unreadable: empty.
 pub fn read_lock(path: &Path) -> Lock {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
 pub fn write_lock(path: &Path, lock: &Lock) -> Result<()> {
@@ -288,26 +241,14 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
         .args(args)
         .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env(
-            "GIT_SSH_COMMAND",
-            std::env::var("GIT_SSH_COMMAND").unwrap_or_else(|_| "ssh -o BatchMode=yes".into()),
-        )
+        .env("GIT_SSH_COMMAND", std::env::var("GIT_SSH_COMMAND").unwrap_or_else(|_| "ssh -o BatchMode=yes".into()))
         .stdin(Stdio::null())
         .output()
         .map_err(|e| anyhow!("git: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
-        let line = err
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("failed")
-            .trim();
-        bail!(
-            "git {}: {}",
-            args.first().copied().unwrap_or(""),
-            line.trim_start_matches("fatal: ")
-        );
+        let line = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("failed").trim();
+        bail!("git {}: {}", args.first().copied().unwrap_or(""), line.trim_start_matches("fatal: "));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
@@ -319,17 +260,12 @@ pub fn head(dir: &Path) -> Result<String> {
 
 /// One-line description of a commit: `abc1234 subject (2 days ago)`.
 pub fn describe(dir: &Path, rev: &str) -> Option<String> {
-    git(dir, &["log", "-1", "--format=%h %s (%cr)", rev, "--"])
-        .ok()
-        .filter(|s| !s.is_empty())
+    git(dir, &["log", "-1", "--format=%h %s (%cr)", rev, "--"]).ok().filter(|s| !s.is_empty())
 }
 
 /// The remote's default branch (`main`).
 fn default_branch(dir: &Path) -> Option<String> {
-    git(dir, &["rev-parse", "--abbrev-ref", "origin/HEAD"])
-        .ok()
-        .map(|s| s.trim_start_matches("origin/").to_string())
-        .filter(|s| s != "origin/HEAD" && !s.is_empty())
+    git(dir, &["rev-parse", "--abbrev-ref", "origin/HEAD"]).ok().map(|s| s.trim_start_matches("origin/").to_string()).filter(|s| s != "origin/HEAD" && !s.is_empty())
 }
 
 /// The commit the spec asks for (after a fetch) and its label.
@@ -338,11 +274,7 @@ fn target(dir: &Path, spec: &Spec) -> Result<(String, String)> {
         (c.clone(), format!("commit {}", short(c)))
     } else if let Some(pat) = &spec.tag {
         let tags = git(dir, &["tag", "-l", "--sort=-v:refname", pat])?;
-        let t = tags
-            .lines()
-            .next()
-            .ok_or_else(|| anyhow!("no tag matches {pat:?}"))?
-            .to_string();
+        let t = tags.lines().next().ok_or_else(|| anyhow!("no tag matches {pat:?}"))?.to_string();
         (format!("refs/tags/{t}"), format!("tag {t}"))
     } else if let Some(b) = &spec.branch {
         (format!("refs/remotes/origin/{b}"), format!("branch {b}"))
@@ -350,20 +282,10 @@ fn target(dir: &Path, spec: &Spec) -> Result<(String, String)> {
         if default_branch(dir).is_none() {
             let _ = git(dir, &["remote", "set-head", "origin", "-a"]);
         }
-        let b = default_branch(dir)
-            .ok_or_else(|| anyhow!("cannot tell the remote's default branch – set branch = …"))?;
+        let b = default_branch(dir).ok_or_else(|| anyhow!("cannot tell the remote's default branch – set branch = …"))?;
         (format!("refs/remotes/origin/{b}"), format!("branch {b}"))
     };
-    let sha = git(
-        dir,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("{rev}^{{commit}}"),
-        ],
-    )
-    .map_err(|_| anyhow!("{label} not found"))?;
+    let sha = git(dir, &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")]).map_err(|_| anyhow!("{label} not found"))?;
     Ok((sha, label))
 }
 
@@ -372,42 +294,17 @@ fn checkout(dir: &Path, sha: &str) -> Result<()> {
 }
 
 fn fetch(dir: &Path) -> Result<()> {
-    git(
-        dir,
-        &["fetch", "-q", "--tags", "--force", "--prune", "origin"],
-    )
-    .map(|_| ())
+    git(dir, &["fetch", "-q", "--tags", "--force", "--prune", "origin"]).map(|_| ())
 }
 
 /// Commits in `from..to`, newest first (at most 50).
 fn new_commits(dir: &Path, from: &str, to: &str) -> Vec<String> {
-    git(
-        dir,
-        &[
-            "log",
-            "--format=%h %s (%cr)",
-            "-n",
-            "50",
-            &format!("{from}..{to}"),
-            "--",
-        ],
-    )
-    .map(|s| s.lines().map(str::to_string).collect())
-    .unwrap_or_default()
+    git(dir, &["log", "--format=%h %s (%cr)", "-n", "50", &format!("{from}..{to}"), "--"]).map(|s| s.lines().map(str::to_string).collect()).unwrap_or_default()
 }
 
 /// The branch to record in the lockfile.
 fn lock_branch(dir: &Path, spec: &Spec) -> String {
-    spec.branch
-        .clone()
-        .or_else(|| {
-            if spec.commit.is_none() && spec.tag.is_none() {
-                default_branch(dir)
-            } else {
-                None
-            }
-        })
-        .unwrap_or_default()
+    spec.branch.clone().or_else(|| if spec.commit.is_none() && spec.tag.is_none() { default_branch(dir) } else { None }).unwrap_or_default()
 }
 
 // ---------------------------------------------------------------- operations
@@ -459,20 +356,12 @@ pub struct Outcome {
 
 impl Outcome {
     fn new(name: &str, status: Status, msg: impl Into<String>) -> Outcome {
-        Outcome {
-            name: name.into(),
-            status,
-            msg: msg.into(),
-            log: Vec::new(),
-        }
+        Outcome { name: name.into(), status, msg: msg.into(), log: Vec::new() }
     }
 
     /// Something changed on disk.
     pub fn changed(&self) -> bool {
-        matches!(
-            self.status,
-            Status::Installed | Status::Updated | Status::Restored | Status::Removed
-        )
+        matches!(self.status, Status::Installed | Status::Updated | Status::Restored | Status::Removed)
     }
 }
 
@@ -485,12 +374,7 @@ fn say(p: &Progress, name: &str, msg: &str) {
     }
 }
 
-fn install_one(
-    spec: &Spec,
-    root: &Path,
-    lock: Option<&LockEntry>,
-    p: &Progress,
-) -> Result<Outcome> {
+fn install_one(spec: &Spec, root: &Path, lock: Option<&LockEntry>, p: &Progress) -> Result<Outcome> {
     let dir = spec.dir(root);
     if dir.is_dir() {
         return Ok(Outcome::new(&spec.name, Status::Unchanged, "installed"));
@@ -500,38 +384,12 @@ fn install_one(
     let _ = std::fs::remove_dir_all(&tmp);
     say(p, &spec.name, &format!("cloning {}", spec.url));
     let r = (|| -> Result<(String, String)> {
-        let out = Command::new("git")
-            .args(["clone", "-q", "--no-checkout", "--", &spec.url])
-            .arg(&tmp)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::null())
-            .output()?;
+        let out = Command::new("git").args(["clone", "-q", "--no-checkout", "--", &spec.url]).arg(&tmp).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).output()?;
         if !out.status.success() {
-            bail!(
-                "git clone: {}",
-                String::from_utf8_lossy(&out.stderr)
-                    .lines()
-                    .rev()
-                    .find(|l| !l.trim().is_empty())
-                    .unwrap_or("failed")
-                    .trim_start_matches("fatal: ")
-            );
+            bail!("git clone: {}", String::from_utf8_lossy(&out.stderr).lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("failed").trim_start_matches("fatal: "));
         }
         // The lockfile wins on a fresh install unless the spec pins a commit (like lazy.nvim).
-        let locked = lock
-            .filter(|l| spec.commit.is_none() && l.branch == lock_branch(&tmp, spec))
-            .and_then(|l| {
-                git(
-                    &tmp,
-                    &[
-                        "rev-parse",
-                        "--verify",
-                        "--quiet",
-                        &format!("{}^{{commit}}", l.commit),
-                    ],
-                )
-                .ok()
-            });
+        let locked = lock.filter(|l| spec.commit.is_none() && l.branch == lock_branch(&tmp, spec)).and_then(|l| git(&tmp, &["rev-parse", "--verify", "--quiet", &format!("{}^{{commit}}", l.commit)]).ok());
         let (sha, label) = match locked {
             Some(sha) => (sha, "lockfile".to_string()),
             None => target(&tmp, spec)?,
@@ -543,11 +401,7 @@ fn install_one(
     match r {
         Ok((sha, label)) => {
             std::fs::rename(&tmp, &dir)?;
-            Ok(Outcome::new(
-                &spec.name,
-                Status::Installed,
-                format!("installed {} ({label})", short(&sha)),
-            ))
+            Ok(Outcome::new(&spec.name, Status::Installed, format!("installed {} ({label})", short(&sha))))
         }
         Err(e) => {
             let _ = std::fs::remove_dir_all(&tmp);
@@ -566,57 +420,20 @@ fn update_one(spec: &Spec, root: &Path, apply: bool, p: &Progress) -> Result<Out
     let (sha, label) = target(&dir, spec)?;
     let from = head(&dir)?;
     if from == sha {
-        return Ok(Outcome::new(
-            &spec.name,
-            Status::Unchanged,
-            format!("up to date ({label})"),
-        ));
+        return Ok(Outcome::new(&spec.name, Status::Unchanged, format!("up to date ({label})")));
     }
     let log = new_commits(&dir, &from, &sha);
-    let n = if log.is_empty() {
-        format!("moves to {}", short(&sha))
-    } else {
-        format!(
-            "{} new commit{}",
-            log.len(),
-            if log.len() == 1 { "" } else { "s" }
-        )
-    };
+    let n = if log.is_empty() { format!("moves to {}", short(&sha)) } else { format!("{} new commit{}", log.len(), if log.len() == 1 { "" } else { "s" }) };
     if !apply {
-        return Ok(Outcome {
-            log,
-            ..Outcome::new(
-                &spec.name,
-                Status::UpdateAvailable,
-                format!("{n} ({label})"),
-            )
-        });
+        return Ok(Outcome { log, ..Outcome::new(&spec.name, Status::UpdateAvailable, format!("{n} ({label})")) });
     }
     say(p, &spec.name, &format!("checking out {label}"));
     checkout(&dir, &sha)?;
-    Ok(Outcome {
-        log,
-        ..Outcome::new(
-            &spec.name,
-            Status::Updated,
-            format!("{} → {} · {n} ({label})", short(&from), short(&sha)),
-        )
-    })
+    Ok(Outcome { log, ..Outcome::new(&spec.name, Status::Updated, format!("{} → {} · {n} ({label})", short(&from), short(&sha))) })
 }
 
-fn restore_one(
-    spec: &Spec,
-    root: &Path,
-    lock: Option<&LockEntry>,
-    p: &Progress,
-) -> Result<Outcome> {
-    let Some(l) = lock else {
-        return Ok(Outcome::new(
-            &spec.name,
-            Status::Skipped,
-            "not in the lockfile",
-        ));
-    };
+fn restore_one(spec: &Spec, root: &Path, lock: Option<&LockEntry>, p: &Progress) -> Result<Outcome> {
+    let Some(l) = lock else { return Ok(Outcome::new(&spec.name, Status::Skipped, "not in the lockfile")) };
     let dir = spec.dir(root);
     if !dir.is_dir() {
         return Ok(Outcome::new(&spec.name, Status::Skipped, "not installed"));
@@ -629,34 +446,21 @@ fn restore_one(
         say(p, &spec.name, "fetching");
         fetch(&dir)?;
         if !has(&dir) {
-            bail!(
-                "commit {} of the lockfile is not in the repository",
-                short(&l.commit)
-            );
+            bail!("commit {} of the lockfile is not in the repository", short(&l.commit));
         }
     }
     let from = head(&dir)?;
     let sha = git(&dir, &["rev-parse", &format!("{}^{{commit}}", l.commit)])?;
     if from == sha {
-        return Ok(Outcome::new(
-            &spec.name,
-            Status::Unchanged,
-            format!("at {}", short(&sha)),
-        ));
+        return Ok(Outcome::new(&spec.name, Status::Unchanged, format!("at {}", short(&sha))));
     }
     checkout(&dir, &sha)?;
-    Ok(Outcome::new(
-        &spec.name,
-        Status::Restored,
-        format!("{} → {}", short(&from), short(&sha)),
-    ))
+    Ok(Outcome::new(&spec.name, Status::Restored, format!("{} → {}", short(&from), short(&sha))))
 }
 
 /// Directories in `root` that no spec names (`clean` removes them).
 pub fn clean_candidates(root: &Path, specs: &[Spec]) -> Vec<PathBuf> {
-    let Ok(rd) = std::fs::read_dir(root) else {
-        return Vec::new();
-    };
+    let Ok(rd) = std::fs::read_dir(root) else { return Vec::new() };
     let mut out: Vec<PathBuf> = rd
         .filter_map(Result::ok)
         .filter(|e| {
@@ -680,19 +484,9 @@ fn remove(path: &Path) -> std::io::Result<()> {
 /// Runs `op` for the enabled plugins of `specs` (only `only`, if given):
 /// up to eight at once, steps in `progress`; the lockfile is updated after
 /// install, update and sync. Never runs plugin code.
-pub fn run(
-    op: Op,
-    specs: &[Spec],
-    only: Option<&str>,
-    root: &Path,
-    lock_path: &Path,
-    progress: &Progress,
-) -> Vec<Outcome> {
+pub fn run(op: Op, specs: &[Spec], only: Option<&str>, root: &Path, lock_path: &Path, progress: &Progress) -> Vec<Outcome> {
     let mut lock = read_lock(lock_path);
-    let chosen: Vec<&Spec> = specs
-        .iter()
-        .filter(|s| s.enabled && s.managed() && only.is_none_or(|o| o == s.name))
-        .collect();
+    let chosen: Vec<&Spec> = specs.iter().filter(|s| s.enabled && s.managed() && only.is_none_or(|o| o == s.name)).collect();
     let mut out: Vec<Outcome> = Vec::new();
     if op != Op::Clean {
         for s in &chosen {
@@ -711,43 +505,26 @@ pub fn run(
                                 Op::Update => update_one(s, root, true, progress),
                                 Op::Check => update_one(s, root, false, progress),
                                 Op::Restore => restore_one(s, root, l, progress),
-                                Op::Sync if s.installed(root) => {
-                                    update_one(s, root, true, progress)
-                                }
+                                Op::Sync if s.installed(root) => update_one(s, root, true, progress),
                                 Op::Sync => install_one(s, root, l, progress),
                                 Op::Clean => unreachable!(),
                             };
-                            let o = r.unwrap_or_else(|e| {
-                                Outcome::new(&s.name, Status::Failed, format!("{e:#}"))
-                            });
+                            let o = r.unwrap_or_else(|e| Outcome::new(&s.name, Status::Failed, format!("{e:#}")));
                             say(progress, &s.name, &format!("{} {}", mark(o.status), o.msg));
                             o
                         })
                     })
                     .collect();
-                handles
-                    .into_iter()
-                    .map(|h| {
-                        h.join()
-                            .unwrap_or_else(|_| Outcome::new("?", Status::Failed, "panicked"))
-                    })
-                    .collect()
+                handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Outcome::new("?", Status::Failed, "panicked"))).collect()
             });
             out.extend(results);
         }
     }
     if matches!(op, Op::Clean | Op::Sync) && only.is_none() {
         for path in clean_candidates(root, specs) {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             let o = match remove(&path) {
-                Ok(()) => Outcome::new(
-                    &name,
-                    Status::Removed,
-                    format!("removed {}", path.display()),
-                ),
+                Ok(()) => Outcome::new(&name, Status::Removed, format!("removed {}", path.display())),
                 Err(e) => Outcome::new(&name, Status::Failed, format!("{}: {e}", path.display())),
             };
             if !name.starts_with('.') {
@@ -761,13 +538,7 @@ pub fn run(
         for s in specs.iter().filter(|s| s.managed() && s.installed(root)) {
             if let Ok(c) = head(&s.dir(root)) {
                 let dir = s.dir(root);
-                lock.insert(
-                    s.name.clone(),
-                    LockEntry {
-                        branch: lock_branch(&dir, s),
-                        commit: c,
-                    },
-                );
+                lock.insert(s.name.clone(), LockEntry { branch: lock_branch(&dir, s), commit: c });
             }
         }
         lock.retain(|k, _| specs.iter().any(|s| s.managed() && s.name == *k));
@@ -796,23 +567,13 @@ pub fn mark(s: Status) -> &'static str {
 
 /// Plugins of the spec that `install` would clone.
 pub fn missing<'a>(specs: &'a [Spec], root: &Path) -> Vec<&'a Spec> {
-    specs
-        .iter()
-        .filter(|s| s.enabled && s.managed() && !s.installed(root))
-        .collect()
+    specs.iter().filter(|s| s.enabled && s.managed() && !s.installed(root)).collect()
 }
 
 // ---------------------------------------------------------------- CLI
 
 /// `devcmd plugins [list|install|update|sync|clean|restore|check]`.
-pub fn cli(
-    op: Option<Op>,
-    only: Option<&str>,
-    yes: bool,
-    specs: &[Spec],
-    warnings: &[String],
-    config_dir: &Path,
-) -> Result<()> {
+pub fn cli(op: Option<Op>, only: Option<&str>, yes: bool, specs: &[Spec], warnings: &[String], config_dir: &Path) -> Result<()> {
     let root = root();
     let lock_path = config_dir.join(LOCKFILE);
     for w in warnings {
@@ -825,10 +586,7 @@ pub fn cli(
     }
     let Some(op) = op else {
         if specs.is_empty() {
-            println!(
-                "No plugins – add devcmd.plugins({{ \"user/repo\" }}) to {} (docs/plugins.md).",
-                config_dir.join("init.lua").display()
-            );
+            println!("No plugins – add devcmd.plugins({{ \"user/repo\" }}) to {} (docs/plugins.md).", config_dir.join("init.lua").display());
             return Ok(());
         }
         let lock = read_lock(&lock_path);
@@ -845,37 +603,16 @@ pub fn cli(
             } else {
                 ("installed", "32")
             };
-            let commit = head(&dir)
-                .map(|c| short(&c).to_string())
-                .unwrap_or_else(|_| "-".into());
-            let locked = lock
-                .get(&s.name)
-                .map(|l| short(&l.commit).to_string())
-                .unwrap_or_else(|| "-".into());
-            let src = if s.managed() {
-                s.url.clone()
-            } else {
-                dir.display().to_string()
-            };
-            println!(
-                "\x1b[{color}m●\x1b[0m {:<24} \x1b[{color}m{state:<9}\x1b[0m {commit:<8} lock {locked:<8} {:<16} {src}",
-                s.name,
-                s.wants()
-            );
+            let commit = head(&dir).map(|c| short(&c).to_string()).unwrap_or_else(|_| "-".into());
+            let locked = lock.get(&s.name).map(|l| short(&l.commit).to_string()).unwrap_or_else(|| "-".into());
+            let src = if s.managed() { s.url.clone() } else { dir.display().to_string() };
+            println!("\x1b[{color}m●\x1b[0m {:<24} \x1b[{color}m{state:<9}\x1b[0m {commit:<8} lock {locked:<8} {:<16} {src}", s.name, s.wants());
         }
-        println!(
-            "\n{} plugins in {} · lockfile {}",
-            specs.len(),
-            root.display(),
-            lock_path.display()
-        );
+        println!("\n{} plugins in {} · lockfile {}", specs.len(), root.display(), lock_path.display());
         return Ok(());
     };
     if matches!(op, Op::Install | Op::Sync) {
-        let new: Vec<&Spec> = missing(specs, &root)
-            .into_iter()
-            .filter(|s| only.is_none_or(|o| o == s.name))
-            .collect();
+        let new: Vec<&Spec> = missing(specs, &root).into_iter().filter(|s| only.is_none_or(|o| o == s.name)).collect();
         if !new.is_empty() {
             println!("Plugins run code with your permissions. To be installed:");
             for s in &new {
@@ -925,12 +662,7 @@ pub fn cli(
             s if mark(s) == "✓" => "32",
             _ => "90",
         };
-        println!(
-            "\x1b[{c}m{}\x1b[0m {:<24} {}",
-            mark(o.status),
-            o.name,
-            o.msg
-        );
+        println!("\x1b[{c}m{}\x1b[0m {:<24} {}", mark(o.status), o.name, o.msg);
         for l in &o.log {
             println!("    {l}");
         }
@@ -940,10 +672,7 @@ pub fn cli(
         println!("Nothing to do.");
     }
     if failed > 0 {
-        bail!(
-            "{failed} plugin{} failed",
-            if failed == 1 { "" } else { "s" }
-        );
+        bail!("{failed} plugin{} failed", if failed == 1 { "" } else { "s" });
     }
     Ok(())
 }
@@ -961,20 +690,8 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&bare);
         std::fs::create_dir_all(&work).unwrap();
         let g = |args: &[&str]| {
-            let o = Command::new("git")
-                .args(args)
-                .current_dir(&work)
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@t")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@t")
-                .output()
-                .unwrap();
-            assert!(
-                o.status.success(),
-                "{args:?}: {}",
-                String::from_utf8_lossy(&o.stderr)
-            );
+            let o = Command::new("git").args(args).current_dir(&work).env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t").output().unwrap();
+            assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
         };
         g(&["init", "-q", "-b", "main"]);
         for (f, c) in files {
@@ -990,12 +707,7 @@ pub mod tests {
         g(&["commit", "-q", "-m", "second"]);
         g(&["tag", "v1.1"]);
         std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
-        let o = Command::new("git")
-            .args(["clone", "-q", "--bare"])
-            .arg(&work)
-            .arg(&bare)
-            .output()
-            .unwrap();
+        let o = Command::new("git").args(["clone", "-q", "--bare"]).arg(&work).arg(&bare).output().unwrap();
         assert!(o.status.success());
         format!("file://{}", bare.display())
     }
@@ -1004,20 +716,8 @@ pub mod tests {
     pub fn push_commit(base: &Path, name: &str, msg: &str) {
         let work = base.join("work").join(name);
         let g = |args: &[&str]| {
-            let o = Command::new("git")
-                .args(args)
-                .current_dir(&work)
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@t")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@t")
-                .output()
-                .unwrap();
-            assert!(
-                o.status.success(),
-                "{args:?}: {}",
-                String::from_utf8_lossy(&o.stderr)
-            );
+            let o = Command::new("git").args(args).current_dir(&work).env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t").output().unwrap();
+            assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
         };
         std::fs::write(work.join("CHANGELOG"), msg).unwrap();
         g(&["commit", "-q", "-am", msg]);
@@ -1027,37 +727,17 @@ pub mod tests {
 
     #[test]
     fn urls_names_modules() {
-        assert_eq!(
-            resolve_url("folke/lazy.nvim").unwrap(),
-            "https://github.com/folke/lazy.nvim.git"
-        );
-        assert_eq!(
-            resolve_url("https://example.com/a/b.git").unwrap(),
-            "https://example.com/a/b.git"
-        );
-        assert_eq!(
-            resolve_url("git@github.com:me/x.git").unwrap(),
-            "git@github.com:me/x.git"
-        );
+        assert_eq!(resolve_url("folke/lazy.nvim").unwrap(), "https://github.com/folke/lazy.nvim.git");
+        assert_eq!(resolve_url("https://example.com/a/b.git").unwrap(), "https://example.com/a/b.git");
+        assert_eq!(resolve_url("git@github.com:me/x.git").unwrap(), "git@github.com:me/x.git");
         for bad in ["", "-u/x", "a/b/c", "nope", "a b/c", "../x"] {
             assert!(resolve_url(bad).is_err(), "{bad}");
         }
-        assert_eq!(
-            name_of("https://github.com/me/devcmd-todo.git"),
-            "devcmd-todo"
-        );
+        assert_eq!(name_of("https://github.com/me/devcmd-todo.git"), "devcmd-todo");
         assert_eq!(name_of("git@host:me/x.git"), "x");
         let s = Spec::new("me/devcmd-todo", None, None).unwrap();
-        assert_eq!(
-            (s.name.as_str(), s.module()),
-            ("devcmd-todo", "todo".to_string())
-        );
-        assert_eq!(
-            Spec::new("", Some("/tmp/my.devcmd"), None)
-                .unwrap()
-                .module(),
-            "my"
-        );
+        assert_eq!((s.name.as_str(), s.module()), ("devcmd-todo", "todo".to_string()));
+        assert_eq!(Spec::new("", Some("/tmp/my.devcmd"), None).unwrap().module(), "my");
         assert!(Spec::new("", None, None).is_err());
         let mut s = Spec::new("me/x", None, None).unwrap();
         s.tag = Some("--upload-pack=evil".into());
@@ -1093,10 +773,7 @@ pub mod tests {
         let out = run(Op::Install, &specs, None, &root, &lock_path, &p);
         assert!(out.iter().all(|o| o.status == Status::Installed), "{out:?}");
         assert!(root.join("alpha/lua/alpha.lua").exists());
-        assert_eq!(
-            git(&root.join("beta"), &["describe", "--tags"]).unwrap(),
-            "v1.1"
-        );
+        assert_eq!(git(&root.join("beta"), &["describe", "--tags"]).unwrap(), "v1.1");
         let lock = read_lock(&lock_path);
         assert_eq!(lock["alpha"].branch, "main");
         assert_eq!(lock["beta"].branch, "");
@@ -1109,15 +786,8 @@ pub mod tests {
         let a = out.iter().find(|o| o.name == "alpha").unwrap();
         assert_eq!(a.status, Status::UpdateAvailable, "{out:?}");
         assert!(a.log[0].contains("third"));
-        assert_eq!(
-            out.iter().find(|o| o.name == "beta").unwrap().status,
-            Status::Unchanged
-        );
-        assert_eq!(
-            head(&root.join("alpha")).unwrap(),
-            old,
-            "check changes nothing"
-        );
+        assert_eq!(out.iter().find(|o| o.name == "beta").unwrap().status, Status::Unchanged);
+        assert_eq!(head(&root.join("alpha")).unwrap(), old, "check changes nothing");
         let out = run(Op::Update, &specs, Some("alpha"), &root, &lock_path, &p);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].status, Status::Updated);
@@ -1129,10 +799,7 @@ pub mod tests {
         lock.get_mut("alpha").unwrap().commit = old.clone();
         write_lock(&lock_path, &lock).unwrap();
         let out = run(Op::Restore, &specs, None, &root, &lock_path, &p);
-        assert_eq!(
-            out.iter().find(|o| o.name == "alpha").unwrap().status,
-            Status::Restored
-        );
+        assert_eq!(out.iter().find(|o| o.name == "alpha").unwrap().status, Status::Restored);
         assert_eq!(head(&root.join("alpha")).unwrap(), old);
 
         // A fresh install follows the lockfile; a pinned commit wins.
@@ -1140,14 +807,7 @@ pub mod tests {
         run(Op::Install, &specs, None, &root, &lock_path, &p);
         assert_eq!(head(&root.join("alpha")).unwrap(), old);
         alpha.commit = Some(git(&root.join("alpha"), &["rev-parse", "HEAD~1"]).unwrap());
-        let out = run(
-            Op::Update,
-            &[alpha.clone(), beta.clone()],
-            Some("alpha"),
-            &root,
-            &lock_path,
-            &p,
-        );
+        let out = run(Op::Update, &[alpha.clone(), beta.clone()], Some("alpha"), &root, &lock_path, &p);
         assert_eq!(out[0].status, Status::Updated, "{out:?}");
 
         // Clean removes what the spec no longer names; sync with one spec.
@@ -1156,19 +816,8 @@ pub mod tests {
         let out = run(Op::Clean, &specs, None, &root, &lock_path, &p);
         assert_eq!(out.len(), 1);
         assert!(!root.join("stray").exists());
-        let out = run(
-            Op::Sync,
-            std::slice::from_ref(&alpha),
-            None,
-            &root,
-            &lock_path,
-            &p,
-        );
-        assert!(
-            out.iter()
-                .any(|o| o.name == "beta" && o.status == Status::Removed),
-            "{out:?}"
-        );
+        let out = run(Op::Sync, std::slice::from_ref(&alpha), None, &root, &lock_path, &p);
+        assert!(out.iter().any(|o| o.name == "beta" && o.status == Status::Removed), "{out:?}");
         assert!(!read_lock(&lock_path).contains_key("beta"));
 
         // Errors are per plugin.

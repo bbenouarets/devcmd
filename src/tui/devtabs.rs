@@ -42,33 +42,21 @@ impl Container {
 
     /// The engine it runs on.
     pub fn eng(&self) -> Eng {
-        Eng {
-            name: self.device.clone(),
-            slug: self.slug.clone(),
-            host: self.host.clone(),
-        }
+        Eng { name: self.device.clone(), slug: self.slug.clone(), host: self.host.clone() }
     }
+
 }
 
 /// Value of `key` in docker's "a=1,b=2" label list.
 fn label(labels: &str, key: &str) -> String {
-    labels
-        .split(',')
-        .find_map(|kv| kv.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
-        .unwrap_or_default()
-        .to_string()
+    labels.split(',').find_map(|kv| kv.strip_prefix(key).and_then(|r| r.strip_prefix('='))).unwrap_or_default().to_string()
 }
 
 fn parse_ps(out: &str, e: &Eng) -> Vec<Container> {
     out.lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
         .map(|v| {
-            let s = |k: &str| {
-                v.get(k)
-                    .and_then(|x| x.as_str())
-                    .unwrap_or_default()
-                    .to_string()
-            };
+            let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
             Container {
                 device: e.name.clone(),
                 slug: e.slug.clone(),
@@ -101,14 +89,7 @@ pub fn containers(cfg: &Config) -> (Vec<Container>, Vec<String>) {
     crate::dockerm::per_engine(&Eng::all(cfg), |e| {
         let mut list = parse_ps(&e.run(&["ps", "-a", "--format", "{{json .}}"], 8)?, e);
         // Compose projects together, loose containers last.
-        list.sort_by(|a, b| {
-            a.project
-                .is_empty()
-                .cmp(&b.project.is_empty())
-                .then(a.project.cmp(&b.project))
-                .then(b.running().cmp(&a.running()))
-                .then(a.name.cmp(&b.name))
-        });
+        list.sort_by(|a, b| a.project.is_empty().cmp(&b.project.is_empty()).then(a.project.cmp(&b.project)).then(b.running().cmp(&a.running())).then(a.name.cmp(&b.name)));
         Ok(list)
     })
 }
@@ -123,45 +104,20 @@ pub struct PortRow {
 
 impl PortRow {
     pub fn what(&self) -> String {
-        self.l
-            .container
-            .as_ref()
-            .map(|c| format!("docker: {c}"))
-            .or_else(|| (!self.l.kind.is_empty()).then(|| self.l.kind.clone()))
-            .or_else(|| (!self.l.process.is_empty()).then(|| self.l.process.clone()))
-            .unwrap_or_else(|| "–".into())
+        self.l.container.as_ref().map(|c| format!("docker: {c}")).or_else(|| (!self.l.kind.is_empty()).then(|| self.l.kind.clone())).or_else(|| (!self.l.process.is_empty()).then(|| self.l.process.clone())).unwrap_or_else(|| "–".into())
     }
 }
 
 /// Listening ports of this device and of all paired devices that share them.
 pub fn ports(cfg: &Config) -> (Vec<PortRow>, Vec<String>) {
-    let mut rows: Vec<PortRow> = crate::ports::local()
-        .into_iter()
-        .map(|l| PortRow {
-            device: cfg.device_name(),
-            slug: None,
-            l,
-        })
-        .collect();
-    let peers: Vec<_> = cfg
-        .peers
-        .iter()
-        .filter(|p| !p.addr.is_empty())
-        .cloned()
-        .collect();
+    let mut rows: Vec<PortRow> = crate::ports::local().into_iter().map(|l| PortRow { device: cfg.device_name(), slug: None, l }).collect();
+    let peers: Vec<_> = cfg.peers.iter().filter(|p| !p.addr.is_empty()).cloned().collect();
     let results: Vec<_> = std::thread::scope(|s| {
         let hs: Vec<_> = peers
             .iter()
             .map(|p| {
                 s.spawn(move || -> Result<Vec<Listener>, String> {
-                    let (status, body) = crate::server::http(
-                        "GET",
-                        &crate::peers::endpoint(cfg, Some(p)),
-                        "/api/ports",
-                        None,
-                        Duration::from_secs(5),
-                    )
-                    .map_err(|_| "not reachable".to_string())?;
+                    let (status, body) = crate::server::http("GET", &crate::peers::endpoint(cfg, Some(p)), "/api/ports", None, Duration::from_secs(5)).map_err(|_| "not reachable".to_string())?;
                     match status {
                         200 => serde_json::from_str(&body).map_err(|e| e.to_string()),
                         404 => Err("runs an older devcmd".into()),
@@ -171,18 +127,12 @@ pub fn ports(cfg: &Config) -> (Vec<PortRow>, Vec<String>) {
                 })
             })
             .collect();
-        hs.into_iter()
-            .map(|h| h.join().unwrap_or_else(|_| Err("failed".into())))
-            .collect()
+        hs.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("failed".into()))).collect()
     });
     let mut errors = Vec::new();
     for (p, r) in peers.iter().zip(results) {
         match r {
-            Ok(list) => rows.extend(list.into_iter().map(|l| PortRow {
-                device: p.name.clone(),
-                slug: Some(p.slug.clone()),
-                l,
-            })),
+            Ok(list) => rows.extend(list.into_iter().map(|l| PortRow { device: p.name.clone(), slug: Some(p.slug.clone()), l })),
             Err(e) => errors.push(format!("{}: {e}", p.name)),
         }
     }
@@ -237,21 +187,10 @@ const MAX_LINES: usize = 20_000;
 
 impl Proc {
     /// Runs this devcmd binary with `args` in `dir`, in its own process group.
-    pub fn start(
-        kind: ProcKind,
-        title: String,
-        dir: &Path,
-        args: &[String],
-    ) -> Result<Proc, String> {
+    pub fn start(kind: ProcKind, title: String, dir: &Path, args: &[String]) -> Result<Proc, String> {
         let mut cmd = Command::new(crate::util::self_exe());
         cmd.args(args);
-        Self::spawn(
-            kind,
-            title,
-            dir,
-            cmd,
-            format!("$ devcmd {}", args.join(" ")),
-        )
+        Self::spawn(kind, title, dir, cmd, format!("$ devcmd {}", args.join(" ")))
     }
 
     /// Runs a shell command (`sh -c`) in `dir` (init.lua: `devcmd.api.shell`).
@@ -261,13 +200,7 @@ impl Proc {
         Self::spawn(ProcKind::Task, title, dir, cmd, format!("$ {command}"))
     }
 
-    fn spawn(
-        kind: ProcKind,
-        title: String,
-        dir: &Path,
-        mut cmd: Command,
-        first: String,
-    ) -> Result<Proc, String> {
+    fn spawn(kind: ProcKind, title: String, dir: &Path, mut cmd: Command, first: String) -> Result<Proc, String> {
         use std::os::unix::process::CommandExt;
         let mut child = cmd
             .current_dir(dir)
@@ -281,28 +214,13 @@ impl Proc {
         let lines = Arc::new(Mutex::new(vec![first]));
         let exit = Arc::new(Mutex::new(None));
         let ended = Arc::new(Mutex::new(None));
-        for stream in [
-            child
-                .stdout
-                .take()
-                .map(|s| Box::new(s) as Box<dyn Read + Send>),
-            child
-                .stderr
-                .take()
-                .map(|s| Box::new(s) as Box<dyn Read + Send>),
-        ]
-        .into_iter()
-        .flatten()
-        {
+        for stream in [child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>)].into_iter().flatten() {
             let lines = lines.clone();
             std::thread::spawn(move || {
                 for chunk in BufReader::new(stream).split(b'\n').map_while(|r| r.ok()) {
                     let text = String::from_utf8_lossy(&chunk);
                     // Progress lines redraw with \r: keep what is shown last.
-                    let last = text
-                        .rsplit('\r')
-                        .find(|p| !p.trim().is_empty())
-                        .unwrap_or("");
+                    let last = text.rsplit('\r').find(|p| !p.trim().is_empty()).unwrap_or("");
                     let line = crate::util::strip_ansi(last).replace('\t', "    ");
                     if let Ok(mut l) = lines.lock() {
                         l.push(line);
@@ -330,17 +248,7 @@ impl Proc {
             *d2.lock().unwrap() = Some(Instant::now());
             *e2.lock().unwrap() = Some(code);
         });
-        Ok(Proc {
-            kind,
-            title,
-            lines,
-            exit,
-            pid,
-            started: Instant::now(),
-            ended,
-            stops: 0,
-            announced: false,
-        })
+        Ok(Proc { kind, title, lines, exit, pid, started: Instant::now(), ended, stops: 0, announced: false })
     }
 
     pub fn running(&self) -> bool {
@@ -356,12 +264,7 @@ impl Proc {
     }
 
     pub fn elapsed(&self) -> Duration {
-        self.ended
-            .lock()
-            .ok()
-            .and_then(|e| *e)
-            .unwrap_or_else(Instant::now)
-            .duration_since(self.started)
+        self.ended.lock().ok().and_then(|e| *e).unwrap_or_else(Instant::now).duration_since(self.started)
     }
 
     /// Ctrl-C to the whole group (stops the remote job too); again: kill.
@@ -369,11 +272,7 @@ impl Proc {
         if !self.running() {
             return;
         }
-        let sig = if self.stops == 0 {
-            libc::SIGINT
-        } else {
-            libc::SIGKILL
-        };
+        let sig = if self.stops == 0 { libc::SIGINT } else { libc::SIGKILL };
         self.stops += 1;
         // SAFETY: plain kill(2) on our own child's process group.
         unsafe {
@@ -399,28 +298,11 @@ pub fn log_sources(cfg: &Config, slug: Option<&str>) -> Result<Vec<(String, Stri
         None => crate::logs::list_sources(),
         Some(slug) => {
             let p = cfg.peer(slug).ok_or("not paired")?;
-            let (status, body) = crate::server::http(
-                "GET",
-                &crate::peers::endpoint(cfg, Some(p)),
-                "/api/logs/sources",
-                None,
-                Duration::from_secs(10),
-            )
-            .map_err(|_| format!("{} is not reachable", p.name))?;
+            let (status, body) = crate::server::http("GET", &crate::peers::endpoint(cfg, Some(p)), "/api/logs/sources", None, Duration::from_secs(10)).map_err(|_| format!("{} is not reachable", p.name))?;
             match status {
                 200 => serde_json::from_str(&body).map_err(|e| e.to_string())?,
-                403 => {
-                    return Err(format!(
-                        "{} does not share logs – run `devcmd allow logs` there",
-                        p.name
-                    ));
-                }
-                404 => {
-                    return Err(format!(
-                        "{} runs an older devcmd – devcmd update --all",
-                        p.name
-                    ));
-                }
+                403 => return Err(format!("{} does not share logs – run `devcmd allow logs` there", p.name)),
+                404 => return Err(format!("{} runs an older devcmd – devcmd update --all", p.name)),
                 _ => return Err(body.trim().to_string()),
             }
         }
@@ -444,50 +326,14 @@ pub fn clean_roots(cfg: &Config, cwd: &Path) -> Vec<PathBuf> {
         return cfg.clean.paths.clone();
     }
     let home = dirs::home_dir().unwrap_or_default();
-    let found: Vec<PathBuf> = [
-        "Projects",
-        "projects",
-        "code",
-        "Code",
-        "src",
-        "dev",
-        "Developer",
-        "workspace",
-        "Workspace",
-        "repos",
-        "git",
-        "GitHub",
-        "github",
-        "Sites",
-        "work",
-        "Work",
-    ]
-    .iter()
-    .map(|d| home.join(d))
-    .filter(|p| p.is_dir())
-    .collect();
-    if found.is_empty() {
-        vec![cwd.to_path_buf()]
-    } else {
-        found
-    }
+    let found: Vec<PathBuf> = ["Projects", "projects", "code", "Code", "src", "dev", "Developer", "workspace", "Workspace", "repos", "git", "GitHub", "github", "Sites", "work", "Work"].iter().map(|d| home.join(d)).filter(|p| p.is_dir()).collect();
+    if found.is_empty() { vec![cwd.to_path_buf()] } else { found }
 }
 
 /// Opens `url` in the default browser.
 pub fn open_url(url: &str) -> Result<(), String> {
-    let cmd = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    Command::new(cmd)
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("{cmd}: {e}"))
+    let cmd = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    Command::new(cmd).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| format!("{cmd}: {e}"))
 }
 
 #[cfg(test)]
@@ -498,31 +344,13 @@ mod tests {
     fn ps_parsing() {
         let out = r#"{"Command":"\"docker-entrypoint.s…\"","ID":"abc123","Image":"postgres:16","Names":"db","Ports":"0.0.0.0:5432->5432/tcp","State":"running","Status":"Up 2 hours"}
 {"ID":"def","Image":"redis","Names":"cache","Ports":"","State":"exited","Status":"Exited (0) 3 days ago"}"#;
-        let list = parse_ps(
-            out,
-            &Eng {
-                name: "linux".into(),
-                ..Default::default()
-            },
-        );
+        let list = parse_ps(out, &Eng { name: "linux".into(), ..Default::default() });
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].name, "db");
         assert!(list[0].running());
         assert!(!list[1].running());
         assert_eq!(list[0].project, "");
-        assert_eq!(
-            label(
-                "com.docker.compose.project=web,com.docker.compose.service=db",
-                "com.docker.compose.project"
-            ),
-            "web"
-        );
-        assert_eq!(
-            label(
-                "com.docker.compose.project.working_dir=/x,com.docker.compose.project=web",
-                "com.docker.compose.project"
-            ),
-            "web"
-        );
+        assert_eq!(label("com.docker.compose.project=web,com.docker.compose.service=db", "com.docker.compose.project"), "web");
+        assert_eq!(label("com.docker.compose.project.working_dir=/x,com.docker.compose.project=web", "com.docker.compose.project"), "web");
     }
 }

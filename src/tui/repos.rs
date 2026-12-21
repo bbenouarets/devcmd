@@ -64,26 +64,13 @@ pub fn find(roots: &[PathBuf]) -> Vec<PathBuf> {
         if depth == 0 {
             return;
         }
-        let Ok(rd) = std::fs::read_dir(dir) else {
-            return;
-        };
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
         let mut dirs: Vec<PathBuf> = rd
             .flatten()
             .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
             .filter(|e| {
                 let n = e.file_name().to_string_lossy().to_string();
-                !n.starts_with('.')
-                    && !matches!(
-                        n.as_str(),
-                        "node_modules"
-                            | "target"
-                            | "build"
-                            | "dist"
-                            | "vendor"
-                            | "Pods"
-                            | "DerivedData"
-                            | "venv"
-                    )
+                !n.starts_with('.') && !matches!(n.as_str(), "node_modules" | "target" | "build" | "dist" | "vendor" | "Pods" | "DerivedData" | "venv")
             })
             .map(|e| e.path())
             .collect();
@@ -102,15 +89,8 @@ pub fn find(roots: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 fn inspect(path: &Path) -> RepoRow {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let mut row = RepoRow {
-        path: path.to_path_buf(),
-        name,
-        ..Default::default()
-    };
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let mut row = RepoRow { path: path.to_path_buf(), name, ..Default::default() };
     match git::status(path) {
         Ok(st) => {
             row.branch = st.branch;
@@ -121,9 +101,7 @@ fn inspect(path: &Path) -> RepoRow {
         }
         Err(e) => row.error = Some(e.to_string().lines().next().unwrap_or("").to_string()),
     }
-    row.last_commit = git::run(path, &["log", "-1", "--format=%ct"])
-        .ok()
-        .and_then(|s| s.trim().parse().ok());
+    row.last_commit = git::run(path, &["log", "-1", "--format=%ct"]).ok().and_then(|s| s.trim().parse().ok());
     row
 }
 
@@ -183,9 +161,7 @@ impl App {
     }
 
     pub(super) fn repos_tick(&mut self) -> bool {
-        let Some(rx) = &self.repo_list.rx else {
-            return false;
-        };
+        let Some(rx) = &self.repo_list.rx else { return false };
         let mut msgs = Vec::new();
         while let Ok(m) = rx.try_recv() {
             msgs.push(m);
@@ -195,24 +171,13 @@ impl App {
             match m {
                 Msg::Scanned(rows) => {
                     self.repo_list.busy = None;
-                    let sel = self
-                        .repo_list
-                        .repos
-                        .get(self.repo_list.pane.selected())
-                        .map(|r| r.path.clone());
+                    let sel = self.repo_list.repos.get(self.repo_list.pane.selected()).map(|r| r.path.clone());
                     self.repo_list.repos = rows;
                     self.repo_list.scanned = true;
-                    let keep: std::collections::HashSet<PathBuf> = self
-                        .repo_list
-                        .repos
-                        .iter()
-                        .map(|r| r.path.clone())
-                        .collect();
+                    let keep: std::collections::HashSet<PathBuf> = self.repo_list.repos.iter().map(|r| r.path.clone()).collect();
                     self.repo_list.marked.retain(|p| keep.contains(p));
                     self.repo_list.pane.set_len(self.repo_list.repos.len());
-                    if let Some(i) =
-                        sel.and_then(|p| self.repo_list.repos.iter().position(|r| r.path == p))
-                    {
+                    if let Some(i) = sel.and_then(|p| self.repo_list.repos.iter().position(|r| r.path == p)) {
                         self.repo_list.pane.select(i);
                     }
                     if self.tab == Tab::Repos {
@@ -224,11 +189,7 @@ impl App {
                     if failed.is_empty() {
                         self.toast(Level::Success, summary);
                     } else {
-                        self.modal = Some(super::app::Modal::Output {
-                            title: summary,
-                            lines: failed.into_iter().map(Line::raw).collect(),
-                            scroll: 0,
-                        });
+                        self.modal = Some(super::app::Modal::Output { title: summary, lines: failed.into_iter().map(Line::raw).collect(), scroll: 0 });
                     }
                     self.repos_scan();
                 }
@@ -239,17 +200,8 @@ impl App {
 
     /// Marked repositories, else all.
     fn repos_targets(&self) -> Vec<&RepoRow> {
-        let marked: Vec<&RepoRow> = self
-            .repo_list
-            .repos
-            .iter()
-            .filter(|r| self.repo_list.marked.contains(&r.path))
-            .collect();
-        if marked.is_empty() {
-            self.repo_list.repos.iter().collect()
-        } else {
-            marked
-        }
+        let marked: Vec<&RepoRow> = self.repo_list.repos.iter().filter(|r| self.repo_list.marked.contains(&r.path)).collect();
+        if marked.is_empty() { self.repo_list.repos.iter().collect() } else { marked }
     }
 
     fn repos_bulk(&mut self, pull: bool) {
@@ -257,63 +209,29 @@ impl App {
             return self.toast(Level::Info, "Still busy – wait a moment");
         }
         // Pull only what can fast-forward without touching local changes.
-        let targets: Vec<PathBuf> = self
-            .repos_targets()
-            .into_iter()
-            .filter(|r| !pull || (r.upstream.is_some() && r.changed == 0))
-            .map(|r| r.path.clone())
-            .collect();
+        let targets: Vec<PathBuf> = self.repos_targets().into_iter().filter(|r| !pull || (r.upstream.is_some() && r.changed == 0)).map(|r| r.path.clone()).collect();
         if targets.is_empty() {
-            return self.toast(
-                Level::Info,
-                if pull {
-                    "Nothing to pull – repos with local changes or without upstream are skipped"
-                } else {
-                    "No repositories"
-                },
-            );
+            return self.toast(Level::Info, if pull { "Nothing to pull – repos with local changes or without upstream are skipped" } else { "No repositories" });
         }
         let n = targets.len();
         let tx = self.repos_channel();
-        self.repo_list.busy = Some(format!(
-            "{} {n} repos",
-            if pull { "pulling" } else { "fetching" }
-        ));
+        self.repo_list.busy = Some(format!("{} {n} repos", if pull { "pulling" } else { "fetching" }));
         std::thread::spawn(move || {
             let res = parallel(&targets, |p| {
-                let args: &[&str] = if pull {
-                    &["pull", "--ff-only", "--quiet"]
-                } else {
-                    &["fetch", "--all", "--prune", "--quiet"]
-                };
-                git::run(p, args).map_err(|e| {
-                    format!(
-                        "{}: {}",
-                        p.file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_default(),
-                        e.to_string().lines().next().unwrap_or("")
-                    )
-                })
+                let args: &[&str] = if pull { &["pull", "--ff-only", "--quiet"] } else { &["fetch", "--all", "--prune", "--quiet"] };
+                git::run(p, args).map_err(|e| format!("{}: {}", p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), e.to_string().lines().next().unwrap_or("")))
             });
             let failed: Vec<String> = res.into_iter().filter_map(|r| r.err()).collect();
             let ok = n - failed.len();
             let verb = if pull { "Pulled" } else { "Fetched" };
-            let summary = if failed.is_empty() {
-                format!("{verb} {ok} repos")
-            } else {
-                format!("{verb} {ok} of {n} repos")
-            };
+            let summary = if failed.is_empty() { format!("{verb} {ok} repos") } else { format!("{verb} {ok} of {n} repos") };
             let _ = tx.send(Msg::Done(summary, failed));
         });
     }
 
     /// Makes `path` the TUI's repository (Status, Log, Branches … follow).
     pub(super) fn switch_repo(&mut self, path: PathBuf) {
-        self.repo_name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
+        self.repo_name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         self.cwd = path.clone();
         self.remember_repo(&path);
         self.repo = Some(path);
@@ -322,29 +240,18 @@ impl App {
         self.branch_pane = Pane::default();
         self.wt_pane = Pane::default();
         self.stash_pane = Pane::default();
-        self.detail = Detail {
-            height: self.detail.height,
-            ..Default::default()
-        };
+        self.detail = Detail { height: self.detail.height, ..Default::default() };
         self.refresh_all();
         self.tab = Tab::Status;
         self.focus = Focus::List;
         self.reload_detail(true);
         self.toast(Level::Success, format!("Switched to {}", self.repo_name));
         let (name, repo) = (self.repo_name.clone(), self.cwd.display().to_string());
-        self.fire(
-            "RepoChanged",
-            &name.clone(),
-            vec![("repo", repo), ("name", name)],
-        );
+        self.fire("RepoChanged", &name.clone(), vec![("repo", repo), ("name", name)]);
     }
 
     pub(super) fn repos_key(&mut self, key: KeyEvent) {
-        let sel = self
-            .repo_list
-            .repos
-            .get(self.repo_list.pane.selected())
-            .cloned();
+        let sel = self.repo_list.repos.get(self.repo_list.pane.selected()).cloned();
         match key.code {
             KeyCode::Enter => {
                 if let Some(r) = sel {
@@ -364,12 +271,7 @@ impl App {
                 if self.repo_list.marked.len() == self.repo_list.repos.len() {
                     self.repo_list.marked.clear();
                 } else {
-                    self.repo_list.marked = self
-                        .repo_list
-                        .repos
-                        .iter()
-                        .map(|r| r.path.clone())
-                        .collect();
+                    self.repo_list.marked = self.repo_list.repos.iter().map(|r| r.path.clone()).collect();
                 }
             }
             KeyCode::Char('f') => self.repos_bulk(false),
@@ -386,45 +288,14 @@ impl App {
     }
 
     pub(super) fn repos_detail(&mut self) {
-        let Some(r) = self
-            .repo_list
-            .repos
-            .get(self.repo_list.pane.selected())
-            .cloned()
-        else {
-            let lines = vec![Line::styled(
-                if self.repo_list.scanned {
-                    "No repositories below the project folders ([clean] paths, else ~/Projects, ~/code …)"
-                } else {
-                    "Looking for repositories …"
-                },
-                subtle(),
-            )];
-            self.detail = Detail {
-                key: "repos:".into(),
-                title: "Repository".into(),
-                lines,
-                height: self.detail.height,
-                ..Default::default()
-            };
+        let Some(r) = self.repo_list.repos.get(self.repo_list.pane.selected()).cloned() else {
+            let lines = vec![Line::styled(if self.repo_list.scanned { "No repositories below the project folders ([clean] paths, else ~/Projects, ~/code …)" } else { "Looking for repositories …" }, subtle())];
+            self.detail = Detail { key: "repos:".into(), title: "Repository".into(), lines, height: self.detail.height, ..Default::default() };
             return;
         };
         let key = format!("repos:{}", r.path.display());
-        let mut lines = vec![Line::from(vec![Span::styled(
-            r.path.display().to_string(),
-            subtle(),
-        )])];
-        let mut head = vec![Span::styled(
-            format!(
-                " {}",
-                if r.branch.is_empty() {
-                    "…"
-                } else {
-                    &r.branch
-                }
-            ),
-            bold(MAUVE),
-        )];
+        let mut lines = vec![Line::from(vec![Span::styled(r.path.display().to_string(), subtle())])];
+        let mut head = vec![Span::styled(format!(" {}", if r.branch.is_empty() { "…" } else { &r.branch }), bold(MAUVE))];
         match &r.upstream {
             Some(u) => {
                 head.push(Span::styled(format!("  → {u}"), subtle()));
@@ -443,60 +314,25 @@ impl App {
         }
         lines.push(Line::raw(""));
         if let Ok(st) = git::status(&r.path) {
-            lines.push(Line::styled(
-                if st.files.is_empty() {
-                    "No local changes".to_string()
-                } else {
-                    format!("{} changed files", st.files.len())
-                },
-                bold(if st.files.is_empty() { GREEN } else { YELLOW }),
-            ));
+            lines.push(Line::styled(if st.files.is_empty() { "No local changes".to_string() } else { format!("{} changed files", st.files.len()) }, bold(if st.files.is_empty() { GREEN } else { YELLOW })));
             for fc in st.files.iter().take(30) {
-                lines.push(Line::from(vec![
-                    Span::styled(format!("  {} ", fc.code), bold(status_color(fc.code))),
-                    Span::styled(fc.path.clone(), theme::text()),
-                ]));
+                lines.push(Line::from(vec![Span::styled(format!("  {} ", fc.code), bold(status_color(fc.code))), Span::styled(fc.path.clone(), theme::text())]));
             }
             if st.files.len() > 30 {
-                lines.push(Line::styled(
-                    format!("  … {} more", st.files.len() - 30),
-                    subtle(),
-                ));
+                lines.push(Line::styled(format!("  … {} more", st.files.len() - 30), subtle()));
             }
             lines.push(Line::raw(""));
         }
         lines.push(Line::styled("Recent commits", bold(MAUVE)));
-        if let Ok(log) = git::run(
-            &r.path,
-            &["log", "--no-color", "-n", "15", "--format=%h\t%s\t%ar"],
-        ) {
+        if let Ok(log) = git::run(&r.path, &["log", "--no-color", "-n", "15", "--format=%h\t%s\t%ar"]) {
             for l in log.lines() {
                 let mut it = l.splitn(3, '\t');
-                let (h, s, when) = (
-                    it.next().unwrap_or(""),
-                    it.next().unwrap_or(""),
-                    it.next().unwrap_or(""),
-                );
-                lines.push(Line::from(vec![
-                    Span::styled(format!("  {h} "), Style::new().fg(YELLOW)),
-                    Span::styled(s.to_string(), theme::text()),
-                    Span::styled(format!("  {when}"), subtle()),
-                ]));
+                let (h, s, when) = (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next().unwrap_or(""));
+                lines.push(Line::from(vec![Span::styled(format!("  {h} "), Style::new().fg(YELLOW)), Span::styled(s.to_string(), theme::text()), Span::styled(format!("  {when}"), subtle())]));
             }
         }
-        let scroll = if self.detail.key == key {
-            self.detail.scroll
-        } else {
-            0
-        };
-        self.detail = Detail {
-            key,
-            title: r.name.clone(),
-            lines,
-            scroll,
-            height: self.detail.height,
-            ..Default::default()
-        };
+        let scroll = if self.detail.key == key { self.detail.scroll } else { 0 };
+        self.detail = Detail { key, title: r.name.clone(), lines, scroll, height: self.detail.height, ..Default::default() };
         self.detail.scroll_by(0);
     }
 
@@ -524,26 +360,9 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
         .map(|r| {
             let marked = app.repo_list.marked.contains(&r.path);
             let mut spans = vec![
-                if marked {
-                    theme::State::Marked.span()
-                } else {
-                    Span::styled(
-                        format!("{} ", theme::State::Off.glyph()),
-                        Style::new().fg(OVERLAY),
-                    )
-                },
-                Span::styled(
-                    format!("{} ", theme::fit(&r.name, 22)),
-                    if current.as_ref() == Some(&r.path) {
-                        bold(ACCENT)
-                    } else {
-                        theme::text()
-                    },
-                ),
-                Span::styled(
-                    format!("{} ", theme::fit(&r.branch, 18)),
-                    Style::new().fg(MAUVE),
-                ),
+                if marked { theme::State::Marked.span() } else { Span::styled(format!("{} ", theme::State::Off.glyph()), Style::new().fg(OVERLAY)) },
+                Span::styled(format!("{} ", theme::fit(&r.name, 22)), if current.as_ref() == Some(&r.path) { bold(ACCENT) } else { theme::text() }),
+                Span::styled(format!("{} ", theme::fit(&r.branch, 18)), Style::new().fg(MAUVE)),
             ];
             if r.error.is_some() {
                 spans.push(Span::styled("error ", bold(RED)));
@@ -560,10 +379,7 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
             if r.upstream.is_none() && r.error.is_none() {
                 spans.push(Span::styled("local ", Style::new().fg(OVERLAY)));
             } else if r.changed == 0 && r.ahead == 0 && r.behind == 0 && r.error.is_none() {
-                spans.push(Span::styled(
-                    format!("{} ", theme::State::Ok.glyph()),
-                    Style::new().fg(GREEN),
-                ));
+                spans.push(Span::styled(format!("{} ", theme::State::Ok.glyph()), Style::new().fg(GREEN)));
             }
             if let Some(t) = r.last_commit {
                 spans.push(Span::styled(ui::ago(t), subtle()));
@@ -575,30 +391,11 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
     let behind = app.repo_list.repos.iter().filter(|r| r.behind > 0).count();
     let extra = match &app.repo_list.busy {
         Some(b) => format!("{} · {b} …", app.repo_list.repos.len()),
-        None => format!(
-            "{} · {dirty} changed · {behind} behind",
-            app.repo_list.repos.len()
-        ),
+        None => format!("{} · {dirty} changed · {behind} behind", app.repo_list.repos.len()),
     };
-    let block = ui::pane_block(
-        ui::title_line("Repositories", Some(extra), focused),
-        focused,
-    );
-    let empty = if app.repo_list.scanned {
-        "No repositories found"
-    } else {
-        "Looking for repositories …"
-    };
-    ui::render_list(
-        f,
-        app,
-        ListId::RepoList,
-        list_area,
-        block,
-        items,
-        focused,
-        empty,
-    );
+    let block = ui::pane_block(ui::title_line("Repositories", Some(extra), focused), focused);
+    let empty = if app.repo_list.scanned { "No repositories found" } else { "Looking for repositories …" };
+    ui::render_list(f, app, ListId::RepoList, list_area, block, items, focused, empty);
     ui::draw_detail(f, app, detail_area);
 }
 
@@ -610,20 +407,10 @@ mod tests {
     fn finds_nested_repos_but_not_inside_repos() {
         let tmp = std::env::temp_dir().join(format!("devcmd-repos-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
-        for d in [
-            "a/.git",
-            "group/b/.git",
-            "group/c/sub/.git",
-            "a/inner/.git",
-            "node_modules/x/.git",
-            "too/deep/for/it/.git",
-        ] {
+        for d in ["a/.git", "group/b/.git", "group/c/sub/.git", "a/inner/.git", "node_modules/x/.git", "too/deep/for/it/.git"] {
             std::fs::create_dir_all(tmp.join(d)).unwrap();
         }
-        let found: Vec<String> = find(std::slice::from_ref(&tmp))
-            .iter()
-            .map(|p| p.strip_prefix(&tmp).unwrap().display().to_string())
-            .collect();
+        let found: Vec<String> = find(std::slice::from_ref(&tmp)).iter().map(|p| p.strip_prefix(&tmp).unwrap().display().to_string()).collect();
         assert_eq!(found, vec!["a", "group/b", "group/c/sub"]);
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -638,11 +425,7 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("devcmd-repotab-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let git = |dir: &Path, args: &[&str]| {
-            std::process::Command::new("git")
-                .args(args)
-                .current_dir(dir)
-                .output()
-                .unwrap();
+            std::process::Command::new("git").args(args).current_dir(dir).output().unwrap();
         };
         for name in ["proj", "other"] {
             let d = tmp.join(name);
@@ -653,9 +436,7 @@ mod tests {
         let mut app = App::new(tmp.join("proj"));
         // Only the temporary folder, not the real project folders.
         app.cfg.clean.paths = vec![tmp.clone()];
-        let press = |app: &mut App, c: char| {
-            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE))
-        };
+        let press = |app: &mut App, c: char| app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
         app.run_action("tool.open:repos");
         assert_eq!(app.tab, Tab::Repos);
         let t = std::time::Instant::now();
@@ -664,25 +445,14 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert_eq!(app.repo_list.repos.len(), 2);
-        let other = app
-            .repo_list
-            .repos
-            .iter()
-            .position(|r| r.name == "other")
-            .unwrap();
+        let other = app.repo_list.repos.iter().position(|r| r.name == "other").unwrap();
         assert_eq!(app.repo_list.repos[other].changed, 1);
         for (w, h) in [(140, 30), (72, 24)] {
             let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
             term.draw(|f| super::super::ui::draw(f, &mut app)).unwrap();
             let buf = term.backend().buffer();
-            let text: String = (0..buf.area.height)
-                .flat_map(|y| (0..buf.area.width).map(move |x| (x, y)))
-                .map(|(x, y)| buf[(x, y)].symbol().to_string())
-                .collect();
-            assert!(
-                text.contains("Repositories") && text.contains("other"),
-                "{w}x{h}"
-            );
+            let text: String = (0..buf.area.height).flat_map(|y| (0..buf.area.width).map(move |x| (x, y))).map(|(x, y)| buf[(x, y)].symbol().to_string()).collect();
+            assert!(text.contains("Repositories") && text.contains("other"), "{w}x{h}");
             // The toolbar shows the open, unpinned tool with its key.
             assert!(text.contains("R ") && text.contains("Repos"));
         }
@@ -703,61 +473,17 @@ mod tests {
 
         // Monitor tab with data (without asking the real paired devices).
         app.tab = Tab::Monitor;
-        let st = crate::sysinfo::Stats {
-            cpu: Some(0.5),
-            cpus: 8,
-            mem_total: 16,
-            mem_available: 8,
-            disk_total: 10,
-            disk_free: 5,
-            ..Default::default()
-        };
-        let ov = crate::dashboard::Overview {
-            name: "box".into(),
-            stats: Some(st.clone()),
-            history: vec![
-                crate::health::Sample {
-                    cpu: 0.3,
-                    ..Default::default()
-                };
-                5
-            ],
-            ..Default::default()
-        };
-        let top = crate::top::Top {
-            device: "box".into(),
-            cpus: 8,
-            stats: Some(st),
-            processes: vec![crate::top::Process {
-                pid: 1,
-                cpu: 99.0,
-                command: "cargo".into(),
-                ..Default::default()
-            }],
-        };
-        app.monitor.devices = vec![DeviceLoad {
-            name: "box".into(),
-            slug: None,
-            overview: ov,
-            top: Ok(top),
-        }];
+        let st = crate::sysinfo::Stats { cpu: Some(0.5), cpus: 8, mem_total: 16, mem_available: 8, disk_total: 10, disk_free: 5, ..Default::default() };
+        let ov = crate::dashboard::Overview { name: "box".into(), stats: Some(st.clone()), history: vec![crate::health::Sample { cpu: 0.3, ..Default::default() }; 5], ..Default::default() };
+        let top = crate::top::Top { device: "box".into(), cpus: 8, stats: Some(st), processes: vec![crate::top::Process { pid: 1, cpu: 99.0, command: "cargo".into(), ..Default::default() }] };
+        app.monitor.devices = vec![DeviceLoad { name: "box".into(), slug: None, overview: ov, top: Ok(top) }];
         app.monitor.loaded = true;
         app.monitor.pane.set_len(2);
         app.reload_detail(true);
-        assert!(
-            app.detail
-                .lines
-                .iter()
-                .any(|l| l.to_string().contains("cargo"))
-        );
+        assert!(app.detail.lines.iter().any(|l| l.to_string().contains("cargo")));
         app.monitor.pane.select(1);
         app.reload_detail(true);
-        assert!(
-            app.detail
-                .lines
-                .iter()
-                .any(|l| l.to_string().contains("Last hour"))
-        );
+        assert!(app.detail.lines.iter().any(|l| l.to_string().contains("Last hour")));
         term.draw(|f| super::super::ui::draw(f, &mut app)).unwrap();
 
         // ⏎ in the Repos tab switches the TUI to that repository.
@@ -766,10 +492,7 @@ mod tests {
         app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         // Compared resolved: on macOS the temporary folder is also /private/var/….
         let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-        assert_eq!(
-            app.repo.as_deref().map(canon),
-            Some(canon(&tmp.join("other")))
-        );
+        assert_eq!(app.repo.as_deref().map(canon), Some(canon(&tmp.join("other"))));
         assert_eq!(app.tab, Tab::Status);
         assert_eq!(app.status.files.len(), 1);
         let _ = std::fs::remove_dir_all(&tmp);

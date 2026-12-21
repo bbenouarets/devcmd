@@ -38,18 +38,10 @@ pub fn bold(c: Color) -> Style {
 }
 /// The selected row of a list (without `cursorline`: bold only).
 pub fn selected() -> Style {
-    if look().cursorline {
-        Style::new().bg(SELECTION).add_modifier(Modifier::BOLD)
-    } else {
-        Style::new().add_modifier(Modifier::BOLD)
-    }
+    if look().cursorline { Style::new().bg(SELECTION).add_modifier(Modifier::BOLD) } else { Style::new().add_modifier(Modifier::BOLD) }
 }
 pub fn border(focused: bool) -> Style {
-    if focused {
-        Style::new().fg(ACCENT)
-    } else {
-        Style::new().fg(BORDER)
-    }
+    if focused { Style::new().fg(ACCENT) } else { Style::new().fg(BORDER) }
 }
 pub fn title(focused: bool) -> Style {
     if focused { bold(ACCENT) } else { bold(SUBTLE) }
@@ -71,6 +63,7 @@ pub fn status_color(code: char) -> Color {
     }
 }
 
+
 // ---------------------------------------------------------------- schemes
 //
 // The constants above are the default palette and are used everywhere. Other
@@ -85,30 +78,11 @@ use ratatui::widgets::{Block, BorderType, Borders, Padding};
 
 /// Palette slots by name, in the order of the scheme tables below.
 pub const SLOTS: [&str; 17] = [
-    "accent",
-    "green",
-    "red",
-    "yellow",
-    "mauve",
-    "teal",
-    "peach",
-    "text",
-    "subtle",
-    "border",
-    "selection",
-    "dark",
-    "mantle",
-    "overlay",
-    "add_bg",
-    "del_bg",
-    "base",
+    "accent", "green", "red", "yellow", "mauve", "teal", "peach", "text", "subtle", "border", "selection", "dark", "mantle", "overlay", "add_bg", "del_bg", "base",
 ];
 /// Editor background of the default scheme; painted only with `transparent = false`.
 const BASE: Color = Color::Rgb(30, 30, 46);
-const DEFAULT: [Color; 17] = [
-    ACCENT, GREEN, RED, YELLOW, MAUVE, TEAL, PEACH, TEXT, SUBTLE, BORDER, SELECTION, DARK, MANTLE,
-    OVERLAY, ADD_BG, DEL_BG, BASE,
-];
+const DEFAULT: [Color; 17] = [ACCENT, GREEN, RED, YELLOW, MAUVE, TEAL, PEACH, TEXT, SUBTLE, BORDER, SELECTION, DARK, MANTLE, OVERLAY, ADD_BG, DEL_BG, BASE];
 
 /// Built-in colour schemes, in the order the picker lists them. `default` is
 /// an alias of `catppuccin-mocha`.
@@ -154,17 +128,7 @@ pub fn canonical(name: &str) -> Option<&'static str> {
 
 /// Light schemes (dark text on a light background).
 pub fn is_light(name: &str) -> bool {
-    matches!(
-        canonical(name),
-        Some(
-            "catppuccin-latte"
-                | "tokyonight-day"
-                | "gruvbox-light"
-                | "rose-pine-dawn"
-                | "solarized-light"
-                | "light"
-        )
-    )
+    matches!(canonical(name), Some("catppuccin-latte" | "tokyonight-day" | "gruvbox-light" | "rose-pine-dawn" | "solarized-light" | "light"))
 }
 
 const fn hex(x: u32) -> Color {
@@ -185,23 +149,7 @@ fn blend(a: Color, b: Color, t: f32) -> Color {
 /// A scheme from its published colours, in slot order without the diff
 /// tints (derived from green / red over the background).
 #[allow(clippy::too_many_arguments)]
-fn scheme(
-    accent: u32,
-    green: u32,
-    red: u32,
-    yellow: u32,
-    mauve: u32,
-    teal: u32,
-    peach: u32,
-    text: u32,
-    subtle: u32,
-    border: u32,
-    selection: u32,
-    dark: u32,
-    mantle: u32,
-    overlay: u32,
-    base: u32,
-) -> [Color; 17] {
+fn scheme(accent: u32, green: u32, red: u32, yellow: u32, mauve: u32, teal: u32, peach: u32, text: u32, subtle: u32, border: u32, selection: u32, dark: u32, mantle: u32, overlay: u32, base: u32) -> [Color; 17] {
     let base = hex(base);
     let tint = if luminance(base) > 0.5 { 0.22 } else { 0.16 };
     [
@@ -301,51 +249,30 @@ thread_local! {
 
 /// Builds the colour map for a scheme plus overrides. Returns problems
 /// (unknown scheme, slot or colour) for a notice; the rest still applies.
-pub fn build(
-    theme: &str,
-    colors: &std::collections::BTreeMap<String, String>,
-    transparent: bool,
-) -> (ColorMap, Vec<String>) {
+pub fn build(theme: &str, colors: &std::collections::BTreeMap<String, String>, transparent: bool) -> (ColorMap, Vec<String>) {
     let mut warnings = Vec::new();
     let mut palette = builtin(theme).unwrap_or_else(|| {
-        warnings.push(format!(
-            "unknown theme \"{theme}\" (themes: default, {})",
-            THEMES.join(", ")
-        ));
+        warnings.push(format!("unknown theme \"{theme}\" (themes: default, {})", THEMES.join(", ")));
         DEFAULT
     });
     for (slot, value) in colors {
         let slot_key = slot.trim().to_lowercase().replace('-', "_");
         let Some(i) = SLOTS.iter().position(|s| *s == slot_key) else {
-            warnings.push(format!(
-                "unknown colour \"{slot}\" (colours: {})",
-                SLOTS.join(", ")
-            ));
+            warnings.push(format!("unknown colour \"{slot}\" (colours: {})", SLOTS.join(", ")));
             continue;
         };
         match value.trim().parse::<Color>() {
             Ok(c) => palette[i] = c,
-            Err(_) => warnings.push(format!(
-                "[tui.colors] {slot}: \"{value}\" is not a colour (use #rrggbb or a name like blue)"
-            )),
+            Err(_) => warnings.push(format!("[tui.colors] {slot}: \"{value}\" is not a colour (use #rrggbb or a name like blue)")),
         }
     }
-    let map = DEFAULT[..16]
-        .iter()
-        .zip(palette[..16].iter())
-        .filter(|(d, t)| d != t)
-        .map(|(d, t)| (*d, *t))
-        .collect();
+    let map = DEFAULT[..16].iter().zip(palette[..16].iter()).filter(|(d, t)| d != t).map(|(d, t)| (*d, *t)).collect();
     let base = (!transparent && palette[16] != Color::Reset).then_some(palette[16]);
     (ColorMap { map, base }, warnings)
 }
 
 /// Activates a scheme and look for all following frames.
-pub fn set(
-    theme: &str,
-    colors: &std::collections::BTreeMap<String, String>,
-    look: Look,
-) -> Vec<String> {
+pub fn set(theme: &str, colors: &std::collections::BTreeMap<String, String>, look: Look) -> Vec<String> {
     let (map, warnings) = build(theme, colors, look.transparent);
     MAP.with(|m| *m.borrow_mut() = map);
     NAME.with(|n| *n.borrow_mut() = canonical(theme).unwrap_or("catppuccin-mocha").to_string());
@@ -355,20 +282,11 @@ pub fn set(
 
 /// Canonical name of the active scheme.
 pub fn current() -> String {
-    NAME.with(|n| {
-        if n.borrow().is_empty() {
-            "catppuccin-mocha".to_string()
-        } else {
-            n.borrow().clone()
-        }
-    })
+    NAME.with(|n| if n.borrow().is_empty() { "catppuccin-mocha".to_string() } else { n.borrow().clone() })
 }
 
 fn remap(map: &[(Color, Color)], c: Color) -> Color {
-    map.iter()
-        .find(|(d, _)| *d == c)
-        .map(|(_, t)| *t)
-        .unwrap_or(c)
+    map.iter().find(|(d, _)| *d == c).map(|(_, t)| *t).unwrap_or(c)
 }
 
 /// Recolours a drawn frame with the active scheme.
@@ -394,11 +312,7 @@ pub fn apply(buf: &mut Buffer) {
 pub trait Choice: Copy + PartialEq + 'static {
     const ALL: &'static [(&'static str, Self)];
     fn name(self) -> &'static str {
-        Self::ALL
-            .iter()
-            .find(|(_, v)| *v == self)
-            .map(|(n, _)| *n)
-            .unwrap_or("")
+        Self::ALL.iter().find(|(_, v)| *v == self).map(|(n, _)| *n).unwrap_or("")
     }
     /// Parses a config value; empty is the default.
     fn parse(s: &str) -> Option<Self> {
@@ -425,13 +339,7 @@ pub enum BorderStyle {
     None,
 }
 impl Choice for BorderStyle {
-    const ALL: &'static [(&'static str, Self)] = &[
-        ("rounded", Self::Rounded),
-        ("plain", Self::Plain),
-        ("double", Self::Double),
-        ("thick", Self::Thick),
-        ("none", Self::None),
-    ];
+    const ALL: &'static [(&'static str, Self)] = &[("rounded", Self::Rounded), ("plain", Self::Plain), ("double", Self::Double), ("thick", Self::Thick), ("none", Self::None)];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -444,11 +352,7 @@ pub enum Statusline {
     Plain,
 }
 impl Choice for Statusline {
-    const ALL: &'static [(&'static str, Self)] = &[
-        ("blocks", Self::Blocks),
-        ("powerline", Self::Powerline),
-        ("plain", Self::Plain),
-    ];
+    const ALL: &'static [(&'static str, Self)] = &[("blocks", Self::Blocks), ("powerline", Self::Powerline), ("plain", Self::Plain)];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -458,11 +362,7 @@ pub enum Icons {
     Ascii,
 }
 impl Choice for Icons {
-    const ALL: &'static [(&'static str, Self)] = &[
-        ("unicode", Self::Unicode),
-        ("nerd", Self::Nerd),
-        ("ascii", Self::Ascii),
-    ];
+    const ALL: &'static [(&'static str, Self)] = &[("unicode", Self::Unicode), ("nerd", Self::Nerd), ("ascii", Self::Ascii)];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -471,10 +371,7 @@ pub enum Density {
     Compact,
 }
 impl Choice for Density {
-    const ALL: &'static [(&'static str, Self)] = &[
-        ("comfortable", Self::Comfortable),
-        ("compact", Self::Compact),
-    ];
+    const ALL: &'static [(&'static str, Self)] = &[("comfortable", Self::Comfortable), ("compact", Self::Compact)];
 }
 
 /// Styling options of `[tui]` besides the colours.
@@ -491,14 +388,7 @@ pub struct Look {
 }
 
 impl Look {
-    pub const DEFAULT: Look = Look {
-        border: BorderStyle::Rounded,
-        statusline: Statusline::Blocks,
-        icons: Icons::Unicode,
-        transparent: true,
-        density: Density::Comfortable,
-        cursorline: true,
-    };
+    pub const DEFAULT: Look = Look { border: BorderStyle::Rounded, statusline: Statusline::Blocks, icons: Icons::Unicode, transparent: true, density: Density::Comfortable, cursorline: true };
 
     /// Reads the options of `[tui]`; unknown values are reported and use the default.
     pub fn from_config(tui: &crate::config::TuiConfig) -> (Look, Vec<String>) {
@@ -506,10 +396,7 @@ impl Look {
         fn get<T: Choice>(key: &str, value: &str, warnings: &mut Vec<String>) -> T {
             T::parse(value).unwrap_or_else(|| {
                 let names: Vec<&str> = T::ALL.iter().map(|(n, _)| *n).collect();
-                warnings.push(format!(
-                    "[tui] {key} = \"{value}\" is unknown ({})",
-                    names.join(", ")
-                ));
+                warnings.push(format!("[tui] {key} = \"{value}\" is unknown ({})", names.join(", ")));
                 T::ALL[0].1
             })
         }
@@ -527,11 +414,7 @@ impl Look {
     /// Writes the options into `[tui]`, leaving defaults out of the file.
     pub fn store(self, tui: &mut crate::config::TuiConfig) {
         fn val<T: Choice>(v: T) -> String {
-            if v == T::ALL[0].1 {
-                String::new()
-            } else {
-                v.name().to_string()
-            }
+            if v == T::ALL[0].1 { String::new() } else { v.name().to_string() }
         }
         tui.border = val(self.border);
         tui.statusline = val(self.statusline);
@@ -605,11 +488,7 @@ fn border_type(b: BorderStyle) -> BorderType {
 
 /// Horizontal padding inside panes (`[tui] density`).
 pub fn pane_padding() -> Padding {
-    if look().compact() {
-        Padding::ZERO
-    } else {
-        Padding::horizontal(1)
-    }
+    if look().compact() { Padding::ZERO } else { Padding::horizontal(1) }
 }
 
 /// Segments of a status bar (title bar, footer) in the `[tui] statusline`
@@ -628,12 +507,7 @@ pub fn bar_segments(parts: &[(String, Color)], right: bool) -> Vec<Span<'static>
         Statusline::Powerline => {
             for (i, (text, color)) in parts.iter().enumerate() {
                 if right {
-                    out.push(Span::styled(
-                        "\u{e0b2}",
-                        Style::new()
-                            .fg(*color)
-                            .bg(if i == 0 { MANTLE } else { parts[i - 1].1 }),
-                    ));
+                    out.push(Span::styled("\u{e0b2}", Style::new().fg(*color).bg(if i == 0 { MANTLE } else { parts[i - 1].1 })));
                 }
                 out.push(Span::styled(format!(" {text} "), pill(*color)));
                 if !right {
@@ -755,11 +629,7 @@ pub fn fit(s: &str, w: usize) -> String {
 /// Like [`fit`], right-aligned: numbers, sizes, times.
 pub fn fit_right(s: &str, w: usize) -> String {
     let have = width(s);
-    if have >= w {
-        fit(s, w)
-    } else {
-        format!("{}{s}", " ".repeat(w - have))
-    }
+    if have >= w { fit(s, w) } else { format!("{}{s}", " ".repeat(w - have)) }
 }
 
 /// Spans cut to `w` columns (a `…` marks the cut): bars that must not wrap.
@@ -799,10 +669,7 @@ pub fn section(title: &str, count: Option<usize>, color: Color) -> ratatui::text
 pub fn key_style() -> Style {
     match look().statusline {
         Statusline::Plain => bold(ACCENT),
-        _ => Style::new()
-            .bg(SELECTION)
-            .fg(ACCENT)
-            .add_modifier(Modifier::BOLD),
+        _ => Style::new().bg(SELECTION).fg(ACCENT).add_modifier(Modifier::BOLD),
     }
 }
 
@@ -857,14 +724,7 @@ pub(crate) mod tests {
 
     #[test]
     fn states_follow_icons() {
-        set(
-            "default",
-            &Default::default(),
-            Look {
-                icons: Icons::Ascii,
-                ..Look::DEFAULT
-            },
-        );
+        set("default", &Default::default(), Look { icons: Icons::Ascii, ..Look::DEFAULT });
         assert_eq!(State::Err.glyph(), "x");
         set("default", &Default::default(), Look::DEFAULT);
         assert_eq!(State::Ok.look(), ("✓", GREEN));
@@ -873,25 +733,13 @@ pub(crate) mod tests {
 
     #[test]
     fn look_options() {
-        let mut tui = crate::config::TuiConfig {
-            border: "double".into(),
-            icons: "nerd".into(),
-            transparent: Some(false),
-            statusline: "fancy".into(),
-            ..Default::default()
-        };
+        let mut tui = crate::config::TuiConfig { border: "double".into(), icons: "nerd".into(), transparent: Some(false), statusline: "fancy".into(), ..Default::default() };
         let (look, warnings) = Look::from_config(&tui);
-        assert_eq!(
-            (look.border, look.icons, look.transparent, look.statusline),
-            (BorderStyle::Double, Icons::Nerd, false, Statusline::Blocks)
-        );
+        assert_eq!((look.border, look.icons, look.transparent, look.statusline), (BorderStyle::Double, Icons::Nerd, false, Statusline::Blocks));
         assert_eq!(warnings.len(), 1);
         assert_eq!(BorderStyle::None.cycle(1), BorderStyle::Rounded);
         assert_eq!(BorderStyle::Rounded.cycle(-1), BorderStyle::None);
         look.store(&mut tui);
-        assert_eq!(
-            (tui.border.as_str(), tui.statusline.as_str(), tui.cursorline),
-            ("double", "", None)
-        );
+        assert_eq!((tui.border.as_str(), tui.statusline.as_str(), tui.cursorline), ("double", "", None));
     }
 }

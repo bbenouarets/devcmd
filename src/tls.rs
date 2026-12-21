@@ -24,10 +24,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
-use rustls::{
-    ClientConfig, ClientConnection, DigitallySignedStruct, ServerConfig, SignatureScheme,
-    StreamOwned,
-};
+use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, ServerConfig, SignatureScheme, StreamOwned};
 
 use crate::config::Config;
 
@@ -43,11 +40,7 @@ pub(crate) fn provider() -> Arc<CryptoProvider> {
 
 /// SHA-256 of a certificate, lowercase hex.
 pub fn fingerprint(der: &[u8]) -> String {
-    ring::digest::digest(&ring::digest::SHA256, der)
-        .as_ref()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    ring::digest::digest(&ring::digest::SHA256, der).as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// `ab12cd34…` → `AB12 CD34 EF56` (for showing to people).
@@ -67,16 +60,12 @@ pub struct Identity {
 
 fn identity_paths() -> (PathBuf, PathBuf) {
     let base = Config::path();
-    (
-        base.with_file_name("tls-cert.der"),
-        base.with_file_name("tls-key.der"),
-    )
+    (base.with_file_name("tls-cert.der"), base.with_file_name("tls-key.der"))
 }
 
 /// A new certificate and key (DER) with its fingerprint.
 pub fn generate() -> Result<(Vec<u8>, Vec<u8>, String)> {
-    let generated = rcgen::generate_simple_self_signed(vec![CERT_NAME.to_string()])
-        .context("creating the TLS certificate")?;
+    let generated = rcgen::generate_simple_self_signed(vec![CERT_NAME.to_string()]).context("creating the TLS certificate")?;
     let cert = generated.cert.der().to_vec();
     let key = generated.signing_key.serialize_der();
     let fp = fingerprint(&cert);
@@ -120,11 +109,7 @@ pub fn identity() -> Result<Arc<Identity>> {
         }
     };
     let mtime = fs::metadata(&cert_path).and_then(|m| m.modified()).ok();
-    let id = Arc::new(Identity {
-        fp: fingerprint(&cert),
-        cert,
-        key,
-    });
+    let id = Arc::new(Identity { fp: fingerprint(&cert), cert, key });
     *cache = Some((cert_path, mtime, id.clone()));
     Ok(id)
 }
@@ -133,12 +118,7 @@ pub(crate) fn write_private(path: &PathBuf, data: &[u8]) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)?;
+        let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
         f.write_all(data)?;
     }
     #[cfg(not(unix))]
@@ -154,10 +134,7 @@ struct CurrentCert {
 }
 
 impl rustls::server::ResolvesServerCert for CurrentCert {
-    fn resolve(
-        &self,
-        _hello: rustls::server::ClientHello<'_>,
-    ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+    fn resolve(&self, _hello: rustls::server::ClientHello<'_>) -> Option<Arc<rustls::sign::CertifiedKey>> {
         let id = identity().ok()?;
         let mut c = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((fp, k)) = c.as_ref()
@@ -165,17 +142,8 @@ impl rustls::server::ResolvesServerCert for CurrentCert {
         {
             return Some(k.clone());
         }
-        let key = self
-            .provider
-            .key_provider
-            .load_private_key(PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
-                id.key.clone(),
-            )))
-            .ok()?;
-        let ck = Arc::new(rustls::sign::CertifiedKey::new(
-            vec![CertificateDer::from(id.cert.clone())],
-            key,
-        ));
+        let key = self.provider.key_provider.load_private_key(PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(id.key.clone()))).ok()?;
+        let ck = Arc::new(rustls::sign::CertifiedKey::new(vec![CertificateDer::from(id.cert.clone())], key));
         *c = Some((id.fp.clone(), ck.clone()));
         Some(ck)
     }
@@ -187,10 +155,7 @@ pub fn server_config() -> Result<Arc<ServerConfig>> {
     let cfg = ServerConfig::builder_with_provider(p.clone())
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()
-        .with_cert_resolver(Arc::new(CurrentCert {
-            provider: p,
-            cache: Mutex::new(None),
-        }));
+        .with_cert_resolver(Arc::new(CurrentCert { provider: p, cache: Mutex::new(None) }));
     Ok(Arc::new(cfg))
 }
 
@@ -219,11 +184,7 @@ pub struct Endpoint {
 
 impl Endpoint {
     pub fn plain(addr: impl Into<String>, token: Option<String>) -> Self {
-        Self {
-            addr: addr.into(),
-            token,
-            trust: Trust::Plain,
-        }
+        Self { addr: addr.into(), token, trust: Trust::Plain }
     }
 }
 
@@ -251,21 +212,11 @@ impl ServerCertVerifier for Verifier {
         }
     }
 
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+    fn verify_tls12_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
         rustls::crypto::verify_tls12_signature(message, cert, dss, &self.algs)
     }
 
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+    fn verify_tls13_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
         rustls::crypto::verify_tls13_signature(message, cert, dss, &self.algs)
     }
 
@@ -339,18 +290,10 @@ fn is_this_machine(host: &str) -> bool {
 pub fn connect(ep: &Endpoint, timeout: Duration) -> Result<(Stream, Option<String>)> {
     let host = ep.addr.rsplit_once(':').map(|(h, _)| h).unwrap_or(&ep.addr);
     if ep.trust == Trust::Plain && !is_this_machine(host.trim_matches(['[', ']'])) {
-        bail!(
-            "{} needs an encrypted connection, but it is not paired with this device (or was paired before encryption) – pair again: devcmd pair",
-            ep.addr
-        );
+        bail!("{} needs an encrypted connection, but it is not paired with this device (or was paired before encryption) – pair again: devcmd pair", ep.addr);
     }
-    let addr: SocketAddr = ep
-        .addr
-        .to_socket_addrs()?
-        .next()
-        .ok_or_else(|| anyhow!("cannot resolve {}", ep.addr))?;
-    let sock = TcpStream::connect_timeout(&addr, timeout.min(Duration::from_secs(3)))
-        .with_context(|| format!("cannot reach {}", ep.addr))?;
+    let addr: SocketAddr = ep.addr.to_socket_addrs()?.next().ok_or_else(|| anyhow!("cannot resolve {}", ep.addr))?;
+    let sock = TcpStream::connect_timeout(&addr, timeout.min(Duration::from_secs(3))).with_context(|| format!("cannot reach {}", ep.addr))?;
     sock.set_nodelay(true).ok();
     sock.set_read_timeout(Some(timeout))?;
     sock.set_write_timeout(Some(timeout))?;
@@ -361,11 +304,7 @@ pub fn connect(ep: &Endpoint, timeout: Duration) -> Result<(Stream, Option<Strin
     };
     let seen = Arc::new(Mutex::new(None));
     let p = provider();
-    let verifier = Verifier {
-        expect,
-        seen: seen.clone(),
-        algs: p.signature_verification_algorithms,
-    };
+    let verifier = Verifier { expect, seen: seen.clone(), algs: p.signature_verification_algorithms };
     let cfg = ClientConfig::builder_with_provider(p)
         .with_safe_default_protocol_versions()?
         .dangerous()
@@ -375,12 +314,7 @@ pub fn connect(ep: &Endpoint, timeout: Duration) -> Result<(Stream, Option<Strin
     let mut tls = StreamOwned::new(conn, sock);
     while tls.conn.is_handshaking() {
         if let Err(e) = tls.conn.complete_io(&mut tls.sock) {
-            let mismatch = e
-                .get_ref()
-                .and_then(|i| i.downcast_ref::<rustls::Error>())
-                .is_some_and(
-                    |r| matches!(r, rustls::Error::General(m) if m == "certificate mismatch"),
-                );
+            let mismatch = e.get_ref().and_then(|i| i.downcast_ref::<rustls::Error>()).is_some_and(|r| matches!(r, rustls::Error::General(m) if m == "certificate mismatch"));
             if mismatch {
                 bail!(
                     "{} presented a different certificate than at pairing – someone may be intercepting the connection, or devcmd was reinstalled there (then pair again: devcmd pair)",
@@ -388,10 +322,7 @@ pub fn connect(ep: &Endpoint, timeout: Duration) -> Result<(Stream, Option<Strin
                 );
             }
             if e.kind() == io::ErrorKind::InvalidData || e.kind() == io::ErrorKind::UnexpectedEof {
-                bail!(
-                    "{}: encrypted connection failed ({e}) – does it run an older devcmd? Update it.",
-                    ep.addr
-                );
+                bail!("{}: encrypted connection failed ({e}) – does it run an older devcmd? Update it.", ep.addr);
             }
             return Err(e).with_context(|| format!("connecting to {}", ep.addr));
         }
@@ -421,15 +352,9 @@ fn set_origin(port: u16, v: Option<(IpAddr, bool)>) {
 
 /// The real peer of a request the HTTP server received: `(ip, encrypted)`.
 pub fn origin(remote: Option<SocketAddr>) -> (Option<IpAddr>, bool) {
-    let Some(r) = remote else {
-        return (None, false);
-    };
+    let Some(r) = remote else { return (None, false) };
     if r.ip().is_loopback()
-        && let Some(v) = ORIGINS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .and_then(|m| m.get(&r.port()).copied())
+        && let Some(v) = ORIGINS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&r.port()).copied())
     {
         return (Some(v.0), v.1);
     }
@@ -457,24 +382,13 @@ impl Drop for Front {
 
 const UPGRADE_REQUIRED: &[u8] = b"HTTP/1.1 426 Upgrade Required\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\nContent-Length: 87\r\n\r\nThis device only accepts encrypted connections. Update devcmd on your device and pair.\n";
 
-pub fn start_front(
-    listener: std::net::TcpListener,
-    inner: SocketAddr,
-    log: Arc<dyn Fn(String) + Send + Sync>,
-) -> Result<Front> {
+pub fn start_front(listener: std::net::TcpListener, inner: SocketAddr, log: Arc<dyn Fn(String) + Send + Sync>) -> Result<Front> {
     let acceptor = tokio_rustls::TlsAcceptor::from(server_config()?);
     let own_ip = crate::util::primary_ip();
     listener.set_nonblocking(true)?;
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .thread_name("devcmd-tls")
-        .enable_io()
-        .enable_time()
-        .build()?;
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("devcmd-tls").enable_io().enable_time().build()?;
     rt.spawn(async move {
-        let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {
-            return;
-        };
+        let Ok(listener) = tokio::net::TcpListener::from_std(listener) else { return };
         loop {
             let (sock, peer) = match listener.accept().await {
                 Ok(c) => c,
@@ -487,13 +401,7 @@ pub fn start_front(
             let log = log.clone();
             tokio::spawn(async move {
                 if let Err(e) = front_conn(sock, peer, inner, acceptor, own_ip).await
-                    && !matches!(
-                        e.kind(),
-                        io::ErrorKind::UnexpectedEof
-                            | io::ErrorKind::ConnectionReset
-                            | io::ErrorKind::BrokenPipe
-                            | io::ErrorKind::TimedOut
-                    )
+                    && !matches!(e.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe | io::ErrorKind::TimedOut)
                 {
                     log(format!("{}: {e}", peer.ip()));
                 }
@@ -503,28 +411,18 @@ pub fn start_front(
     Ok(Front { rt: Some(rt) })
 }
 
-async fn front_conn(
-    sock: tokio::net::TcpStream,
-    peer: SocketAddr,
-    inner: SocketAddr,
-    acceptor: tokio_rustls::TlsAcceptor,
-    own_ip: Option<IpAddr>,
-) -> io::Result<()> {
+async fn front_conn(sock: tokio::net::TcpStream, peer: SocketAddr, inner: SocketAddr, acceptor: tokio_rustls::TlsAcceptor, own_ip: Option<IpAddr>) -> io::Result<()> {
     use tokio::io::AsyncWriteExt;
     sock.set_nodelay(true).ok();
     let mut first = [0u8; 1];
-    let n = tokio::time::timeout(Duration::from_secs(30), sock.peek(&mut first))
-        .await
-        .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
+    let n = tokio::time::timeout(Duration::from_secs(30), sock.peek(&mut first)).await.map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
     if n == 0 {
         return Ok(());
     }
     let local = peer.ip().is_loopback() || Some(peer.ip()) == own_ip;
     // 0x16: TLS handshake record.
     if first[0] == 0x16 {
-        let mut tls = tokio::time::timeout(Duration::from_secs(15), acceptor.accept(sock))
-            .await
-            .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
+        let mut tls = tokio::time::timeout(Duration::from_secs(15), acceptor.accept(sock)).await.map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
         let mut up = tokio::net::TcpStream::connect(inner).await?;
         up.set_nodelay(true).ok();
         let port = up.local_addr()?.port();
@@ -556,12 +454,7 @@ mod tests {
     fn upgrade_answer_length() {
         let text = std::str::from_utf8(UPGRADE_REQUIRED).unwrap();
         let (head, body) = text.split_once("\r\n\r\n").unwrap();
-        let len: usize = head
-            .lines()
-            .find_map(|l| l.strip_prefix("Content-Length: "))
-            .unwrap()
-            .parse()
-            .unwrap();
+        let len: usize = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).unwrap().parse().unwrap();
         assert_eq!(len, body.len());
     }
 

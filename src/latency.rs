@@ -13,28 +13,16 @@ const MAX: Duration = Duration::from_secs(30);
 static CACHE: Mutex<Option<BTreeMap<String, u64>>> = Mutex::new(None);
 
 fn path() -> PathBuf {
-    dirs::data_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("devcmd")
-        .join("latency.json")
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("devcmd").join("latency.json")
 }
 
 fn host(addr: &str) -> String {
-    addr.rsplit_once(':')
-        .map(|(h, _)| h)
-        .unwrap_or(addr)
-        .trim_matches(['[', ']'])
-        .to_string()
+    addr.rsplit_once(':').map(|(h, _)| h).unwrap_or(addr).trim_matches(['[', ']']).to_string()
 }
 
 fn with<R>(f: impl FnOnce(&mut BTreeMap<String, u64>) -> R) -> R {
     let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    let map = guard.get_or_insert_with(|| {
-        std::fs::read_to_string(path())
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
-    });
+    let map = guard.get_or_insert_with(|| std::fs::read_to_string(path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default());
     f(map)
 }
 
@@ -78,12 +66,8 @@ pub fn timeout(addr: &str, base: Duration) -> Duration {
 /// rather than not at all.
 pub fn is_slow(e: &anyhow::Error) -> bool {
     e.chain().any(|c| {
-        c.downcast_ref::<std::io::Error>().is_some_and(|io| {
-            matches!(
-                io.kind(),
-                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-            ) && !c.to_string().contains("cannot reach")
-        })
+        c.downcast_ref::<std::io::Error>()
+            .is_some_and(|io| matches!(io.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) && !c.to_string().contains("cannot reach"))
     }) && !e.to_string().contains("cannot reach")
 }
 
