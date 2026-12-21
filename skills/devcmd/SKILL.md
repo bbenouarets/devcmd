@@ -109,6 +109,8 @@ devcmd clip --to <device> --file x.png  # a file (text or PNG) -> its clipboard;
 devcmd ls <device>:<path>               # list a folder of its home directory; needs `allow browse` there
 devcmd fetch <device>:<path> [dest]     # copy a file or folder from there (default: Downloads; never overwrites)
 devcmd status [<device>]                # CPU load, memory, free disk, uptime
+devcmd tasks [--on <device>] [-w] [--all] [--json]  # builds, tests, dev servers running on every device: load, status (any tool, whoever started it)
+devcmd tasks stop <id> [--on <device>]  # end one with everything it started; devcmd tasks log <id>: output of devcmd jobs
 devcmd top [--on <device>] [-n 15] [-w] [-m]  # processes with the highest CPU/memory there (-m: % of the whole device, not per core)
 devcmd wake <device> [--no-wait]        # Wake-on-LAN (MAC learned while it was online)
 devcmd address <device> [host[:port]] [--remove]   # extra addresses: Tailscale name/IP, VPN, fixed IP

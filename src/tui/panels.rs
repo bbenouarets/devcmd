@@ -314,8 +314,7 @@ mod tests {
                     args.push("mac");
                 }
                 let argv = std::iter::once("devcmd").chain(args.iter().copied());
-                use clap::CommandFactory;
-                assert!(crate::Cli::command().try_get_matches_from(argv).is_ok(), "{args:?}");
+                assert!(crate::cli_command().try_get_matches_from(argv).is_ok(), "{args:?}");
             }
         }
         assert_eq!(output_line("✓ fine").style.fg, Some(GREEN));

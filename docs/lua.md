@@ -17,7 +17,7 @@ Tools open with `<leader>` sequences (leader = space by default): `␣g` Git, `�
 | `␣gs` / `␣gb` / `␣gl` | Git on Files / Branches / Commits | | `␣s` | Security |
 | `␣gz` / `␣gw` | Git on Stash / Worktrees | | `␣R` | Repos |
 | `␣h` | start screen | | `␣c` | Clean |
-| | | | `␣.` | Dotfiles |
+| `␣j` | Tasks (builds, tests) | | `␣.` | Dotfiles |
 | `␣gf` / `␣gp` / `␣gP` | git fetch / pull / push (anywhere) | | `␣t` / `␣a` | T3 Code / T3 chat |
 | `␣d` | Devices | | `␣b` | Backups |
 | `␣r` | Run | | `␣C` | Build cache |

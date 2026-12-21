@@ -59,6 +59,8 @@ pub(super) mod plugins;
 pub(super) mod t3chat;
 #[path = "sidebar.rs"]
 pub(super) mod sidebar;
+#[path = "tasksview.rs"]
+pub(super) mod tasksview;
 #[path = "skillsview.rs"]
 pub(super) mod skillsview;
 // Keymap engine glue and init.lua.
@@ -89,6 +91,7 @@ pub enum Tab {
     T3Chat,
     Backups,
     Skills,
+    Tasks,
     Cache,
     Updates,
     Commands,
@@ -578,6 +581,7 @@ pub struct App {
     pub t3chat: t3chat::ChatState,
     pub backups: backups::BackupsState,
     pub skills: skillsview::SkillsState,
+    pub tasks: tasksview::TasksState,
     pub plugins: plugins::PluginsState,
     pub panels: panels::PanelsState,
     pub commands: commands::CommandsState,
@@ -748,6 +752,7 @@ impl App {
             t3chat: Default::default(),
             backups: Default::default(),
             skills: Default::default(),
+            tasks: Default::default(),
             plugins: Default::default(),
             panels: Default::default(),
             commands: Default::default(),

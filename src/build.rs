@@ -1148,6 +1148,35 @@ fn run_job(req: Request, client: &str, job: Job, log: &dyn Fn(String)) -> Result
     let mut guard = JobGuard { child, done: false, record };
     let mut mem = limit.map(crate::procguard::MemGuard::new);
     let mut over = false;
+    // `sh -c "npm ci && npm run build"`: the script; else the program itself.
+    let argv: Vec<String> = std::iter::once(program.to_string_lossy().to_string()).chain(args.iter().cloned()).collect();
+    let direct = crate::tasks::classify(&argv);
+    let command = if direct.is_some() { argv.join(" ") } else { shown_cmd.clone() };
+    let (kind, title) = match (direct.or_else(|| crate::tasks::describe(&shown_cmd)), job.action) {
+        (Some((k, t)), Action::Exec) => (k, t),
+        (found, a) => {
+            let kind = match a {
+                Action::Build => crate::tasks::Kind::Build,
+                Action::Test => crate::tasks::Kind::Test,
+                Action::Run => crate::tasks::Kind::Run,
+                Action::Exec => crate::tasks::Kind::Other,
+            };
+            (kind, found.map(|f| f.1).unwrap_or_else(|| if a == Action::Exec { util::clip(&shown_cmd, 40) } else { describe(lang, a) }))
+        }
+    };
+    let asked_by = (client != "local").then(|| Config::load().ok()?.peers.into_iter().find(|p| p.id == client).map(|p| p.name)).flatten();
+    let task = crate::tasks::start(crate::tasks::Start {
+        pid: pgid,
+        kind,
+        title,
+        command,
+        project: job.project.rsplit_once('-').map(|(n, _)| n).unwrap_or(&job.project).to_string(),
+        dir: &workdir,
+        client,
+        from: asked_by.as_ref().map(|n| format!("devcmd · {n}")).unwrap_or_else(|| "devcmd".into()),
+        // Only dev servers have a memory limit; their session starts them again.
+        kept: job.memory.is_some().then(|| format!("this dev server is kept running by devcmd dev{} – stop it there: devcmd dev stop", asked_by.map(|n| format!(" on {n}")).unwrap_or_default())),
+    });
 
     let tool = program.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let ws_dir = ws.dir.to_string_lossy().to_string();
@@ -1183,6 +1212,7 @@ fn run_job(req: Request, client: &str, job: Job, log: &dyn Fn(String)) -> Result
             // Collect what is still in the pipe; helpers may keep it open.
             let until = Instant::now() + Duration::from_secs(2);
             while let Ok(data) = rx.recv_timeout(Duration::from_millis(300)) {
+                task.output(&data);
                 frame(&mut out, b'o', &data)?;
                 if Instant::now() > until {
                     break;
@@ -1206,12 +1236,16 @@ fn run_job(req: Request, client: &str, job: Job, log: &dyn Fn(String)) -> Result
             }
         }
         match rx.recv_timeout(Duration::from_secs(1)) {
-            Ok(data) => frame(&mut out, b'o', &data)?,
+            Ok(data) => {
+                task.output(&data);
+                frame(&mut out, b'o', &data)?
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => frame(&mut out, b'h', &[])?,
             Err(mpsc::RecvTimeoutError::Disconnected) => break guard.child.wait()?,
         }
     };
     guard.done = true;
+    task.finish(status.code());
 
     let mut exit = Exit { code: status.code().unwrap_or(-1), secs: began.elapsed().as_secs_f64(), ..Default::default() };
     let has_out = job.action == Action::Exec && fs::read_dir(ws.out()).is_ok_and(|mut d| d.next().is_some());

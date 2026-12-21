@@ -369,6 +369,10 @@ fn handle(ctx: &Ctx, mut req: Request) {
             let password = basic_password(&req);
             crate::skills::serve(req, ctx.opts.token.as_deref(), password)
         }
+        (Method::Get, "/api/tasks" | "/api/tasks/log") | (Method::Post, "/api/tasks/stop") if ctx.opts.peers => {
+            let password = basic_password(&req);
+            crate::tasks::serve(req, &path, &query, ctx.opts.token.as_deref(), password)
+        }
         (Method::Get, "/api/top") if ctx.opts.peers => {
             let password = basic_password(&req);
             crate::top::serve(req, &query, ctx.opts.token.as_deref(), password)

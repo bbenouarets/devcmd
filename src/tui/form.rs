@@ -1,5 +1,5 @@
 //! Command form: the arguments and flags of any devcmd subcommand, read from
-//! clap's command tree (`crate::Cli::command()`) so it never goes stale.
+//! clap's command tree (`crate::cli_command()`) so it never goes stale.
 //! Flags are toggles, options inputs (device fields open a device picker),
 //! choices cycle. Submitting asks for confirmation and runs the command as a
 //! Run entry with live output – or in the terminal for interactive commands.
@@ -7,7 +7,6 @@
 //! Also the small helpers the registered tools share: prompts, pickers and
 //! devcmd runs in the background.
 
-use clap::CommandFactory;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Position, Rect};
@@ -70,7 +69,7 @@ pub struct Form {
 
 /// The clap command at `path` (`["db", "copy"]`).
 pub fn command(path: &[&str]) -> Option<clap::Command> {
-    let mut c = crate::Cli::command();
+    let mut c = crate::cli_command();
     for p in path {
         c = c.find_subcommand(p)?.clone();
     }
@@ -204,7 +203,7 @@ impl Form {
     /// clap's verdict on the arguments (the first lines of its error).
     pub fn validate(&self) -> Result<(), String> {
         let argv = std::iter::once("devcmd".to_string()).chain(self.args());
-        crate::Cli::command().try_get_matches_from(argv).map(drop).map_err(|e| {
+        crate::cli_command().try_get_matches_from(argv).map(drop).map_err(|e| {
             let text = crate::util::strip_ansi(&e.render().to_string());
             let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("Usage:") && !l.starts_with("For more")).collect();
             lines.join(" ").trim_start_matches("error: ").to_string()

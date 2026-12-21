@@ -407,8 +407,21 @@ pub(crate) fn run_local(dir: &Path, script: &str, memory: Option<&str>, record: 
     let mut child = cmd.spawn()?;
     let pgid = child.id();
     crate::procguard::record(record, pgid, script);
+    let (kind, title) = crate::tasks::describe(script).unwrap_or((crate::tasks::Kind::Run, crate::util::clip(script, 40)));
+    let task = crate::tasks::start(crate::tasks::Start {
+        pid: pgid,
+        kind,
+        title,
+        command: script.to_string(),
+        project: dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+        dir,
+        client: "local",
+        from: "devcmd dev".into(),
+        kept: Some("this dev server is kept running by devcmd dev – stop it with: devcmd dev stop".into()),
+    });
     for r in [child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>)].into_iter().flatten() {
         let w = write.clone();
+        let t = task.sink();
         std::thread::spawn(move || {
             let mut r = r;
             let mut buf = [0u8; 8192];
@@ -416,6 +429,7 @@ pub(crate) fn run_local(dir: &Path, script: &str, memory: Option<&str>, record: 
                 if n == 0 {
                     break;
                 }
+                t.output(&buf[..n]);
                 w(&buf[..n]);
             }
         });
@@ -429,6 +443,7 @@ pub(crate) fn run_local(dir: &Path, script: &str, memory: Option<&str>, record: 
     loop {
         if let Some(st) = child.try_wait()? {
             let _ = fs::remove_file(record);
+            task.finish(st.code());
             return Ok(st.code().unwrap_or(-1));
         }
         if stop.load(Ordering::SeqCst) {

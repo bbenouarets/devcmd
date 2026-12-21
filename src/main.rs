@@ -42,6 +42,7 @@ mod skills;
 mod sync;
 mod sysinfo;
 mod t3;
+mod tasks;
 mod t3client;
 mod t3link;
 mod t3doctor;
@@ -311,6 +312,9 @@ enum Cmd {
     /// in T3 Code there and continues with its context
     #[command(subcommand)]
     T3(T3Cmd),
+    /// Task manager for builds, tests, linters and dev servers on every device:
+    /// load, status, output, stop
+    Tasks(TasksArgs),
     /// The processes that use the most CPU – here or on another device
     Top {
         /// Device to look at (default: this one)
@@ -1292,6 +1296,38 @@ enum ServiceCmd {
     Run,
 }
 
+#[derive(clap::Args)]
+struct TasksArgs {
+    #[command(subcommand)]
+    cmd: Option<TasksCmd>,
+    /// Only this device (default: all)
+    #[arg(long, global = true)]
+    on: Option<String>,
+    /// Refresh every 2 seconds
+    #[arg(short, long)]
+    watch: bool,
+    /// Everything that ended lately, not only the last 5
+    #[arg(short, long)]
+    all: bool,
+    /// Machine-readable
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Subcommand)]
+enum TasksCmd {
+    /// End a running task with everything it started
+    Stop {
+        /// ID from `devcmd tasks`
+        id: String,
+    },
+    /// The output of a job devcmd runs or ran
+    Log {
+        /// ID from `devcmd tasks`
+        id: String,
+    },
+}
+
 #[derive(Subcommand)]
 enum SkillsCmd {
     /// Linked skills here and on the paired devices, and what is missing here
@@ -1463,6 +1499,13 @@ fn main() {
     }
 }
 
+/// The command tree of the CLI (forms and command list of the TUI). Built on a
+/// thread of its own: unoptimised, the generated function needs more stack
+/// than a thread gets by default.
+pub(crate) fn cli_command() -> clap::Command {
+    std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(<Cli as clap::CommandFactory>::command).ok().and_then(|h| h.join().ok()).unwrap_or_else(<Cli as clap::CommandFactory>::command)
+}
+
 fn real_main() -> Result<()> {
     let cli = Cli::parse();
     // Every installation is server and client: make sure the service runs.
@@ -1615,6 +1658,11 @@ fn real_main() -> Result<()> {
             ScheduleCmd::Log { name } => schedule::Action::Log { name },
         }),
         Some(Cmd::Dashboard { watch, web }) => dashboard::run(web, watch),
+        Some(Cmd::Tasks(TasksArgs { cmd, on, watch, all, json })) => match cmd {
+            None => tasks::list(on, all, watch, json),
+            Some(TasksCmd::Stop { id }) => tasks::run_stop(on, &id),
+            Some(TasksCmd::Log { id }) => tasks::run_log(on, &id),
+        },
         Some(Cmd::Top { on, count, watch, machine }) => top::run(on, count, watch, machine),
         Some(Cmd::T3(T3Cmd::List { on })) => t3::list(on.as_deref()),
         Some(Cmd::T3(T3Cmd::Proxy { cmd })) => match cmd {

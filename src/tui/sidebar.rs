@@ -40,7 +40,7 @@ pub const GROUPS: [(&str, &[&str], bool); 6] = [
     ("Workspace", &["start", "git", "run", "ports", "docker", "commands"], false),
     ("Devices", &["devices", "sync", "repos", "backups", "skills"], false),
     ("T3 Code", &["t3", "t3chat"], false),
-    ("System", &["monitor", "security", "clean", "cache", "updates"], false),
+    ("System", &["tasks", "monitor", "security", "clean", "cache", "updates"], false),
     ("Customize", &["dotfiles", "themes", "plugins"], false),
     ("More", &[], true),
 ];
@@ -118,6 +118,7 @@ pub fn badge(app: &App, tool: &Tool) -> Option<(String, ratatui::style::Color)> 
         Tab::Status if !app.status.files.is_empty() => Some((app.status.files.len().to_string(), YELLOW)),
         Tab::Sync if !app.conflicts.is_empty() => Some((app.conflicts.len().to_string(), PEACH)),
         Tab::Run if app.procs.iter().any(|p| p.running()) => Some((app.procs.iter().filter(|p| p.running()).count().to_string(), YELLOW)),
+        Tab::Tasks if app.tasks.running() > 0 => Some((app.tasks.running().to_string(), YELLOW)),
         _ => None,
     }
 }

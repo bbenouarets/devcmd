@@ -24,6 +24,7 @@
 | [Dev servers & ports](ports.md) | `devcmd ports` – running dev servers here and on other devices |
 | [Development tools](dev-tools.md) | `up` (.devcmd.toml), tests on push, `test --split`, `bench`, `release`, `profile`, `devcontainer` |
 | [Data & services](data-services.md) | `image push/pull`, database snapshots, `expose` with a QR code |
+| [Tasks](tasks.md) | `devcmd tasks` – a task manager for builds, tests and dev servers on every device |
 | [Overview & everyday use](overview.md) | `dashboard`, `schedule`, battery and `--on auto`, `session` handover |
 | [macOS app](../apps/macos/README.md) | The SwiftUI app: build, run, pages |
 | [TUI](tui.md) | The git interface in the terminal: tools, keys, mouse, command palette, notifications, themes; dotfiles editor, T3 Code, backups and every devcmd command as a form |

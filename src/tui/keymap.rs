@@ -168,6 +168,7 @@ pub static GLOBAL_DEFS: &[Def] = &[
     d("<leader>k", "tool.open:docker", "Docker", ""),
     d("<leader>v", "tool.open:sync", "Sync (vaults)", ""),
     d("<leader>m", "tool.open:monitor", "Monitor", ""),
+    d("<leader>j", "tool.open:tasks", "Tasks (builds, tests)", ""),
     d("<leader>s", "tool.open:security", "Security", ""),
     d("<leader>R", "tool.open:repos", "Repos", ""),
     d("<leader>c", "tool.open:clean", "Clean", ""),

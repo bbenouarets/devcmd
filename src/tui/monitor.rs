@@ -93,7 +93,7 @@ pub fn spark(values: &[f64], width: usize) -> String {
         .collect()
 }
 
-fn share_color(v: f64) -> ratatui::style::Color {
+pub fn share_color(v: f64) -> ratatui::style::Color {
     if v > 0.85 {
         RED
     } else if v > 0.6 {
@@ -369,6 +369,7 @@ impl App {
     pub(super) fn tick_extra_tabs(&mut self) -> bool {
         let a = self.monitor_tick();
         let b = self.repos_tick();
+        super::app::tasksview::tick(self);
         a || b
     }
 

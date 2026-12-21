@@ -1116,6 +1116,35 @@ mod flows {
 
     /// The sidebar: shapes by width, <C-b> / <C-w>b, the keyboard in the
     /// tree, folding groups and Git panels, mouse.
+    /// The Tasks tool: list, details, asks before it stops something.
+    #[test]
+    fn tasks_tool() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let (base, mut app) = tui_app("tasks");
+        super::app::tasksview::tests::sample(&mut app);
+        app.run_action("tool.open:tasks");
+        app.reload_detail(true);
+        let draw = |app: &mut App, w: u16, h: u16| {
+            let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+            term.draw(|f| super::ui::draw(f, app)).unwrap();
+            rows(&term).join("\n")
+        };
+        let s = draw(&mut app, 170, 40);
+        println!("{s}");
+        for want in ["1 running", "cargo test", "50 %", "1m05s", "failed (exit 2)", "rustc serde", "running 3 tests", "peak", "offline"] {
+            assert!(s.contains(want), "{want}\n{s}");
+        }
+        let s = draw(&mut app, 80, 24);
+        println!("{s}");
+        assert!(s.contains("cargo test"));
+        app.on_user_key(KeyEvent::from(KeyCode::Char('x')));
+        assert!(app.modal.is_some() && draw(&mut app, 120, 30).contains("Stop cargo test (shop) on a?"));
+        app.on_user_key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.modal.is_none() && app.tasks.running() == 1);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
     #[test]
     fn sidebar() {
         use crate::tui::layout::Sidebar;

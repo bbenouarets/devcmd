@@ -16,7 +16,7 @@ use ratatui::Frame;
 use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::Rect;
 
-use super::app::{App, Hint, Pane, Tab, backups, skillsview, commands, docker, dotfiles, gitview, panels, plugins, start, t3, t3chat};
+use super::app::{App, Hint, Pane, Tab, backups, skillsview, commands, docker, dotfiles, gitview, panels, plugins, start, t3, t3chat, tasksview};
 
 /// Nerd Font and Unicode glyph of a tool (`[tui] icons`; ascii shows none).
 #[derive(Debug, Clone, Copy)]
@@ -200,6 +200,15 @@ pub static TOOLS: &[Tool] = &[
         needs_repo: false,
         kind: Kind::View(Tab::Monitor, BUILTIN),
         help: &[("", ""), ("All devices", ""), ("first row", "warnings + top processes of every device"), ("", "refreshes every 10 s while open")],
+    },
+    Tool {
+        id: "tasks",
+        title: "Tasks",
+        icon: icon("\u{f0ae}", "▤"),
+        description: "Task manager for builds, tests, linters and dev servers on every device: load, status, processes, output, stop",
+        needs_repo: false,
+        kind: Kind::View(Tab::Tasks, View { draw: tasksview::draw, key: tasksview::key, hints: tasksview::hints, open: tasksview::open, detail: tasksview::detail, pane: Some(|a| &mut a.tasks.pane), refresh: Some(tasksview::refresh), capture: None }),
+        help: &[("x", "stop the task with everything it started (asks)"), ("a", "everything that ended lately / the last 5 per device"), ("%", "CPU per core ⇄ share of the device"), ("", "refreshes every 2 s while open")],
     },
     Tool {
         id: "security",

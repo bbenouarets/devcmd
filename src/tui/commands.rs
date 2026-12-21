@@ -2,7 +2,6 @@
 //! its help; ⏎ opens its form (form.rs) and runs it as a Run entry. Covers
 //! every CLI feature, also those without a view of their own.
 
-use clap::CommandFactory;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
@@ -60,7 +59,7 @@ pub fn entries() -> Vec<Entry> {
         }
     }
     let mut out = Vec::new();
-    walk(&crate::Cli::command(), &mut Vec::new(), &mut out);
+    walk(&crate::cli_command(), &mut Vec::new(), &mut out);
     out
 }
 
